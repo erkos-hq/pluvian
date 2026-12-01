@@ -6,6 +6,8 @@
 
 ## Status at a glance
 
+*(refreshed 2026-12-01 — v2.4.4)*
+
 **144 rules across 8 presets** (`coreSecurity`, `cisAws`, `cisAzure`, `cisGcp`,
 `pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~3,200 resource/data
 types** recognized across AWS, Azure, and GCP · **822 unit + 45 integration
@@ -16,8 +18,20 @@ cloudposse) · 3 output formats (terminal, JSON, SARIF 2.1.0) · a working
 subnet") — the one class of control static per-resource tools don't cover ·
 since **v2.1.0** the engine is also a **public library** (`check` + report
 types from the package index) and ships an in-editor **VS Code extension**
-(`packages/vscode`, spec 11 — published on the VS Code Marketplace since
-v2.2.2; Open VSX pending).
+(`packages/vscode`, spec 11 — **published on the VS Code Marketplace AND
+Open VSX since v2.4.0/v2.4.1**: same staged-closure VSIX on both stores,
+covers Cursor/Windsurf/VSCodium; ignore Quick Fix shipped v2.4.0).
+
+**Brand layer (2026-11/12):** the erkos identity is applied end-to-end —
+extension icon `/p` in real Red Hat Display glyph paths at 64% of canvas
+(v2.4.2/v2.4.3), brand-led READMEs with the `/pluvian` wordmark on GitHub
+and npm (v2.4.4), GitHub org avatar `.e` + repo social preview, and the
+**erkos.dev site live on its own domain** (Cloudflare Pages, CI/CD on
+push, SSL) — landing + `/pluvian` product page + `/engyos` placeholder.
+Asset generators are deterministic glyph-path pipelines:
+`packages/vscode/scripts/icon.mjs` (icon) and erkos-dev
+`brand/{generate,wordmark}.mjs` (avatar/social/OG/wordmarks). Brandbook:
+`erkos-dev/docs/DESIGN.md`.
 
 The engine is feature-complete for static Terraform governance. What
 follows is the detailed dogfood log that got it there — useful for
@@ -1103,6 +1117,16 @@ a strategic pivot — listed by category, not priority.
 - **VS Code extension (inline `.tf` findings).** Larger lift; surfaces violations in-editor as the author writes Terraform — the highest-friction-reduction lever for spec adoption. Reuses the engine's JSON output; the work is the extension shell (diagnostics provider, debounce, `.zen/` detection). Consider only if SARIF + adoption traction warrants the investment.
 
 ### Adoption — ecosystem (non-code)
+
+> **Ecosystem update (2026-12-01, v2.4.4):** the distribution/brand layer is
+> done — Open VSX live (Cursor/Windsurf/VSCodium, trusted via PAT pipeline),
+> extension icon `/p` (glyph-path pipeline, `scripts/icon.mjs`), GitHub org
+> dressed (avatar `.e`, social preview), brand-led READMEs with wordmark
+> (GitHub + npm), and **erkos.dev live on its own domain** (Cloudflare
+> Pages, CI/CD on push; brandbook at erkos-dev/docs/DESIGN.md). **Tool #2
+> is named — `/engyos`** (identity governance for AI agents; placeholder
+> page live; design doc + @erkos/engyos npm reservation still to do).
+> Next ecosystem moves: launch post, engyos design doc.
 
 - **Dogfood breadth.** Run v1.9.20 across more real module repos (cloudposse, terraform-aws-modules, FaztWeb, etc.) and publish the noise-floor / catch-rate. The engine has had 0 false positives since round 6 across 35+ repos — broader data strengthens the adoption story.
 - **Spec registry / community specs.** ✅ **DONE (v1.9.30-pre → v1.9.36):
