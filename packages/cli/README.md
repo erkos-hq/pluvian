@@ -1,11 +1,25 @@
-# pluvian
+<div align="center">
 
-**Prose as Code.** Governance for AI-generated Terraform — AWS, Azure, and GCP.
+# /pluvian
 
-_pluvian — the crocodile bird: the little bird that cleans the beast's teeth. An [erkos](https://erkos.dev) tool — we clean your AI's Terraform._
+**Terraform governance that reads like policy.**
+
+[![npm](https://img.shields.io/npm/v/@erkos/pluvian?color=4DB6AC&label=npm)](https://www.npmjs.com/package/@erkos/pluvian)
+[![VS Code](https://img.shields.io/badge/VS%20Code-extension-4DB6AC?logo=visualstudiocode&logoColor=white)](https://marketplace.visualstudio.com/items?itemName=erkos.pluvian-vscode)
+[![Open VSX](https://img.shields.io/badge/Open%20VSX-Cursor%20%C2%B7%20Windsurf-4DB6AC)](https://open-vsx.org/extension/erkos/pluvian-vscode)
+[![CI](https://github.com/erkos-hq/pluvian/actions/workflows/ci.yml/badge.svg)](https://github.com/erkos-hq/pluvian/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-gray)](LICENSE)
+
+Same verdicts in your editor, CI, and agent's loop — one engine, three gates.
+
+**[erkos.dev](https://erkos.dev)** · part of the `.erkos` ecosystem
+
+</div>
+
+*pluvian — the crocodile bird: the little bird that cleans the beast's teeth. An [erkos](https://erkos.dev) tool — we clean your AI's Terraform.*
 
 ```bash
-npx @erkos/pluvian@2 check
+npx @erkos/pluvian@2 init
 ```
 
 ![pluvian flagging an EFS mount target placed in a public subnet](https://raw.githubusercontent.com/erkos-hq/pluvian/main/docs/assets/demo.gif)
