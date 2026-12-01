@@ -1,6 +1,5 @@
 <div align="center">
-
-# /pluvian
+<p><img src="https://raw.githubusercontent.com/erkos-hq/pluvian/main/docs/assets/pluvian-wordmark.png" alt="/pluvian — Terraform governance" width="430"></p>
 
 **Terraform governance that reads like policy.**
 
