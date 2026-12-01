@@ -255,3 +255,27 @@ Then read `docs/ROADMAP.md` (remaining items + dogfood log) + this file (session
 
 **Next resume step:**
 - `npm run context` from `packages/cli/`; the user-side blockers are the P3 accounts (Marketplace + Open VSX) — everything code-side is ready. If charax name gets locked instead: reserve scope, DECISIONS entry, then design doc (IR first, builder second).
+
+## Session N+10 — 2026-11-27→30 — v2.4.2/v2.4.3 icon pipeline + erkos.dev live
+
+**Goal:** fix the extension icon's font rendering, finish GitHub brand assets, and ship erkos.dev on its own domain.
+
+**Shipped:**
+- **v2.4.2 (#62, tag v2.4.2):** icon rendered from real Red Hat Display Bold glyph paths (opentype.js, `/p` as one string for kerning); `icon-paths.svg` committed as regeneration source. Root cause of the 2.4.1 fallback: sharp/librsvg can't load Google Fonts — paths are the only deterministic route.
+- **v2.4.3 (#63, tag v2.4.3):** `/p` enlarged to 64% of canvas (`packages/vscode/scripts/icon.mjs` — committed generator, takes fill-ratio arg); stale text-based `icon.svg` deleted.
+- **LESSONS (in #62):** opentype.js `roundDecimal` NaN cache poisons SVG path data (string-concat "e+2" trick breaks on denormal decimal noise; NaN cached forever per decimal key) → local serializer required. Also: ink-extent checks can't see interior missing glyphs — use per-column ink profiles / full transcription.
+- **Renovate #58** merged (dev deps, lockfiles only).
+- **erkos.dev brand assets** (erkos-hq/erkos.dev repo, `brand/`): org avatar `.e` (1024, dot tight to the e, optical center weighted to the e), amber-dot variant, GitHub social preview 1280×640, site OG 1200×630 — all via `brand/generate.mjs` (glyph-path pipeline, per-glyph `<path>` elements, own serializer). Fonts TTFs committed under `brand/fonts/` (OFL).
+- **erkos.dev site work:** heading optical-balance system (DP partition in Base.astro — fewest lines → equal lines biased fuller-first-line → orphan guard <35%; CSS `text-wrap:balance` provably does NOT equalize line lengths, and SplitType inline-block words defeat wrapping entirely); per-line reveals; CTA craft (explicit transition properties, npx button in JetBrains Mono + click-copies-to-clipboard, UA `<button>` reset, focus radius snap fixed); mobile fixes (scroll-hint overlap on stacked CTAs, stats SSR final values, progress bar native-scroll listener + moved outside the reduced-motion branch); counters+bar+pulse exempt from prefers-reduced-motion (spatial motion gated; value/opacity transitions and functional indicators are not).
+- **erkos.dev DEPLOYED:** Cloudflare Pages project `erkos` (erkos-7ks.pages.dev), zone erkos.dev Active (NS jasmine/merlin via Namecheap), custom domains erkos.dev + www → CNAME erkos-7ks.pages.dev (imported Namecheap parking records were the blocker — "CNAME record not set"), Universal SSL, http→301→https. Verified: /, /pluvian/, /engyos/, og-image all 200.
+- **erkos.dev docs:** `docs/DESIGN.md` (brandbook/design system), `docs/LESSONS.md` (site design lessons), `docs/SESSION_HANDOFF.md` — this repo now keeps its own memory.
+
+**Deferred / blocked:**
+- GitHub org avatar `.e` + repo social preview: manual uploads, user's hands (paths in brand/github/).
+- npm README with new brand identity — not started.
+- www→apex 301 (cosmetic; both serve 200).
+- Pages CI/CD via GitHub integration (deploys are manual `wrangler pages deploy` today); wrangler OAuth token lives in wrangler config, refresh via `npx wrangler login`.
+- engyos design doc + @erkos/engyos npm reservation — untouched.
+
+**Next resume step:**
+- erkos.dev: pick up at `docs/SESSION_HANDOFF.md` in erkos-hq/erkos.dev (design docs are the entry point). pluvian: nothing mid-flight — next natural move is the npm README refresh or engyos design doc.
