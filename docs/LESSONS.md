@@ -258,3 +258,15 @@ REST update verbs — the rulesets API is PUT-based.
 - **KEEP**: `Path.toPathData`/`toSVG` from opentype.js is NOT safe for glyph runs at accumulated float offsets. Its `roundDecimal` builds scientific notation by string concat (`decimalPart + "e+2"`) and caches per-decimal-part in a GLOBAL map; a coordinate with denormal decimal noise (e.g. `101.00000000000001`) makes the string unparsable → `Math.round` = NaN → **NaN cached forever for that decimal part**. Later coordinates sharing the noise inherit NaN into the `d` attribute, and librsvg (sharp) silently drops the path — mid-word ("Governanc", "Prose a"). Fix: serialize commands with a local `Math.round(v*100)/100` formatter, one `<path>` per glyph so one bad element can't eat a line. Lives in erkos-dev `brand/generate.mjs` with the full writeup.
 - **KEEP**: ink-extent checks (min/max pixel) do NOT catch interior missing glyphs — a mid-word dropout doesn't move the extremes. Verify rendered text with per-column ink profiles (longest internal gap ≤ space width) and/or full transcription, not just extents.
 - **AVOID**: trusting a visual pass that doesn't transcribe every line — the first social-preview review "passed" a truncated subtitle it never read out.
+
+## 2026-12-01 — release — npm freezes the README per version
+
+- **KEEP:** docs changes that must appear on npmjs ship as a version bump
+  (2.4.4 pattern): bump lockstep, CHANGELOG one-liner, PR, tag — pipeline
+  publishes and the page updates in minutes. Repo README renders at merge;
+  npm README only at publish.
+- **KEEP:** `mergeStateStatus` is the merge truth — a stuck-pending check-run
+  (gitleaks, job green) left `gh pr checks` exit≠0 while GitHub said CLEAN.
+- **AVOID:** plain-text H1s for branded products in READMEs — a wordmark PNG
+  (transparent, brand color, absolute raw.githubusercontent URL so npm
+  renders it) matches the site and survives GitHub light/dark themes.
