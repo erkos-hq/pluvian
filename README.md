@@ -16,7 +16,7 @@ Same verdicts in your editor, CI, and agent's loop — one engine, three gates.
 
 </div>
 
-*pluvian — the crocodile bird: the little bird that cleans the beast's teeth. An [erkos](https://erkos.dev) tool — we clean your AI's Terraform.*
+_pluvian — the crocodile bird: the little bird that cleans the beast's teeth. An [erkos](https://erkos.dev) tool — we clean your AI's Terraform._
 
 ```bash
 npx @erkos/pluvian@2 init
@@ -24,7 +24,7 @@ npx @erkos/pluvian@2 init
 
 ![pluvian flagging an EFS mount target placed in a public subnet](https://raw.githubusercontent.com/erkos-hq/pluvian/main/docs/assets/demo.gif)
 
-*One rule, evaluated per mount target: `public_mt` violates (public subnet → Internet Gateway), `private_mt` passes. Walkthrough in [`demo/`](https://github.com/erkos-hq/pluvian/tree/main/demo).*
+_One rule, evaluated per mount target: `public_mt` violates (public subnet → Internet Gateway), `private_mt` passes. Walkthrough in [`demo/`](https://github.com/erkos-hq/pluvian/tree/main/demo)._
 
 A zero-install governance layer that catches policy violations in Terraform HCL —
 especially the kind AI code-gen tools produce when they don't know your
@@ -36,8 +36,8 @@ reviewed by a security architect who has never written code:
 rule()
   .resource(AwsResource.SecurityGroup)
   .denyIngress(Port.SSH, Port.RDP)
-  .message('SSH and RDP must not be open to the internet')
-  .rationale('CIS AWS Foundations Benchmark v1.4, control 5.2')
+  .message("SSH and RDP must not be open to the internet")
+  .rationale("CIS AWS Foundations Benchmark v1.4, control 5.2");
 ```
 
 Every finding is **`block`** (fails the build), **`warn`**, or **`require_approval`**
@@ -74,7 +74,7 @@ access. The same directness that creates the risk is what makes it detectable.
 
 ### How it's different
 
-|                                  | OPA / Rego              | HashiCorp Sentinel    | tfsec / Checkov               | **pluvian**                                |
+|                                  | OPA / Rego              | HashiCorp Sentinel    | tfsec / Checkov               | **pluvian**                               |
 | -------------------------------- | ----------------------- | --------------------- | ----------------------------- | ----------------------------------------- |
 | Authoring audience               | Engineers who know Rego | Same                  | Nobody — rules hardcoded/YAML | **Security architects**, via readable DSL |
 | Local pre-commit check           | High-friction           | Cloud/Enterprise only | Yes                           | **Yes, zero-install `npx`**               |
@@ -206,7 +206,7 @@ this as authorable rules. pluvian does:
 rule()
   .resource(AwsResource.EfsMountTarget)
   .denyIfReachable(AwsResource.InternetGateway)
-  .message('EFS mount targets must not be in a public subnet')
+  .message("EFS mount targets must not be in a public subnet");
 ```
 
 The graph walks the reference chain bidirectionally — forward and reverse — to
@@ -277,7 +277,13 @@ enterprise bundle + PCI. (Browse/copy templates in
 **2. Edit** `.pluvian/spec.ts` — add rules / switch presets to fit your org:
 
 ```ts
-import { coreSecurity, cisAws, rule, AwsResource, Effect } from '@erkos/pluvian'
+import {
+  coreSecurity,
+  cisAws,
+  rule,
+  AwsResource,
+  Effect,
+} from "@erkos/pluvian";
 
 export const spec = [
   ...coreSecurity, // secure-by-default baseline
@@ -285,9 +291,9 @@ export const spec = [
 
   rule()
     .resource(AwsResource.S3Bucket)
-    .mustHaveTags('Application', 'Owner') // use an OrgTag enum in real specs
-    .message('Buckets must carry ownership tags'),
-]
+    .mustHaveTags("Application", "Owner") // use an OrgTag enum in real specs
+    .message("Buckets must carry ownership tags"),
+];
 ```
 
 **3. Check.** Run the spec against your Terraform (zero install, no credentials,

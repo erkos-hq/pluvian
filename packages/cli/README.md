@@ -16,7 +16,7 @@ Same verdicts in your editor, CI, and agent's loop — one engine, three gates.
 
 </div>
 
-*pluvian — the crocodile bird: the little bird that cleans the beast's teeth. An [erkos](https://erkos.dev) tool — we clean your AI's Terraform.*
+_pluvian — the crocodile bird: the little bird that cleans the beast's teeth. An [erkos](https://erkos.dev) tool — we clean your AI's Terraform._
 
 ```bash
 npx @erkos/pluvian@2 init
