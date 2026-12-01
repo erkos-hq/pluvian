@@ -9,6 +9,13 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.4.4
+
+**Docs: brand-led README.** The package README (and the repo's) now opens
+with the `/pluvian` wordmark — Red Hat Display Bold glyph paths in teal,
+the same stance as erkos.dev — plus the site tagline, npm/VS Code/Open
+VSX/CI/MIT badges, and the erkos ecosystem line. No functional changes.
+
 ## 2.4.3
 
 **Extension: icon `/p` enlarged.** The mark now fills 64% of the icon
