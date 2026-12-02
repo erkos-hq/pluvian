@@ -270,3 +270,39 @@ REST update verbs — the rulesets API is PUT-based.
 - **AVOID:** plain-text H1s for branded products in READMEs — a wordmark PNG
   (transparent, brand color, absolute raw.githubusercontent URL so npm
   renders it) matches the site and survives GitHub light/dark themes.
+
+## 2026-12-02 — audit — a fresh critical advisory blocks every open PR
+
+- **KEEP:** when a required check fails on an unrelated PR, read the
+  failing job's log before touching the PR — `audit` had tripped on a
+  same-day critical (cross-spawn GHSA-ghv9-86vm-4v8m, a transitive dev
+  dep under eslint + stryker). Fix it from `main` as its own
+  lockfile-only PR (`npm audit fix`, 3 changed lines), merge, then
+  `gh pr update-branch <n>` on the blocked PR: CI re-runs green and the
+  docs PR stays docs-only.
+- **AVOID:** reading `gh pr checks` exit 1 + "no checks reported" as a
+  lost webhook. GitHub Actions was in major outage; #70's runs appeared
+  ~25 min after the push with no retrigger at all, and the empty "ci:
+  retrigger" commit pushed on #71 proved nothing. Check
+  `githubstatus.com/api/v2/summary.json`, poll `gh run list --branch <b>`
+  from a background loop, and trust `mergeStateStatus` (the merge truth).
+
+## 2026-12-02 — vscode — staged VSIX must carry LICENSE and a .vscodeignore
+
+- **KEEP:** `package.mjs` copies the repo-root LICENSE into `.vsce-pack/`
+  (packed as `extension/LICENSE.txt`) and writes a one-line
+  `.vscodeignore` — the staged tree is already an explicit closure, so
+  the file changes nothing. CI job annotations: 2 → 0; smoke still green.
+- **AVOID:** letting `vsce package` warnings ride as "harmless" — they
+  show up as annotations on every PR, which trains everyone to ignore the
+  annotations panel.
+
+## 2026-12-02 — Renovate — "All repositories" installs are born Silent
+
+- **KEEP:** for any new erkos repo, the first Renovate check is the Mend
+  dashboard's "Dependency Updates (Renovate)" setting, not the Dependency
+  Dashboard issue. Full entry: erkos-dev `docs/LESSONS.md` 2026-12-02.
+- **AVOID:** assuming all-repositories mode means "nothing needs
+  activating per repo" — Mend defaults those installs to Silent (no PRs,
+  no issues). pluvian delivers PRs because it was a selected-repo
+  install.
