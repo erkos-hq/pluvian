@@ -286,6 +286,13 @@ REST update verbs — the rulesets API is PUT-based.
   retrigger" commit pushed on #71 proved nothing. Check
   `githubstatus.com/api/v2/summary.json`, poll `gh run list --branch <b>`
   from a background loop, and trust `mergeStateStatus` (the merge truth).
+- **AVOID:** fixing one package's lockfile and calling the advisory done.
+  The cross-spawn fix (#71) touched `packages/cli` only, although the
+  09-16 entry above already says to audit BOTH packages. Nine hours later
+  Dependabot reported the same critical in
+  `packages/vscode/package-lock.json`, which the `vscode` CI job never
+  audits by that entry's own decision. Grep LESSONS for the topic before
+  fixing, not after.
 
 ## 2026-12-02 — vscode — staged VSIX must carry LICENSE and a .vscodeignore
 
