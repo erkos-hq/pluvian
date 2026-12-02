@@ -83,6 +83,11 @@ jobs:
         run: npm run build
         working-directory: packages/cli
       - run: npm install --no-audit --no-fund
+      # Same floor as the cli `audit` job (added 2026-12-02 — DECISIONS): a
+      # critical cross-spawn advisory sat in this lockfile for a day because
+      # the job had no audit step. Moderates don't fail it — the minimatch
+      # under @vscode/vsce has no non-breaking fix.
+      - run: npm audit --audit-level=high
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
