@@ -306,3 +306,15 @@ REST update verbs — the rulesets API is PUT-based.
   activating per repo" — Mend defaults those installs to Silent (no PRs,
   no issues). pluvian delivers PRs because it was a selected-repo
   install.
+
+## 2026-12-02 — security — a Renovate rule with nothing to read
+
+- **KEEP:** when a config consumes a platform feed, check the feed is on:
+  `gh api repos/<r>/vulnerability-alerts -i` answers 404 = Dependabot
+  alerts off, 204 = on; the same path with `-X PUT` enables them and does
+  not turn on Dependabot's own PRs (`dependabot_security_updates` stays
+  as it was — re-read it after).
+- **AVOID:** copying `vulnerabilityAlerts` into `renovate.json` and
+  assuming it works. With Dependabot alerts off on pluvian the rule had
+  nothing to act on; the gap surfaced only when a critical advisory
+  failed `npm audit` on an unrelated PR.
