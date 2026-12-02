@@ -58,10 +58,14 @@ writeFileSync(
   JSON.stringify(stagedManifest, null, 2) + '\n',
 )
 cpSync(path.join(pkgRoot, 'README.md'), path.join(pack, 'README.md'))
+cpSync(path.join(pkgRoot, '..', '..', 'LICENSE'), path.join(pack, 'LICENSE'))
 cpSync(path.join(pkgRoot, 'icon.png'), path.join(pack, 'icon.png'))
 cpSync(path.join(pkgRoot, 'dist'), path.join(pack, 'dist'), {
   recursive: true,
 })
+// .vsce-pack/ is already an explicit staged closure; a minimal .vscodeignore
+// silences vsce's missing-ignore warning without altering the closure.
+writeFileSync(path.join(pack, '.vscodeignore'), '*.vsix\n')
 
 // Engine (dereference the file: link; prod surface only).
 const engine = path.join(pack, 'node_modules', '@erkos', 'pluvian')
