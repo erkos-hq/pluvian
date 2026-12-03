@@ -386,3 +386,106 @@ describe('evaluate — denyIfAssociated / mustHaveAssociated module-scope isolat
     expect(r.violations).toHaveLength(2)
   })
 })
+
+describe('evaluate — cross-resource links across FILES of one module instance', () => {
+  // A Terraform module (a root dir, or one call of a followed module) spans
+  // every .tf file in its directory. A child in encryption.tf that references
+  // a bucket in storage.tf is in the SAME module — the link must hold. Before
+  // the 2.5.0 fix the index was keyed per file: a false violation for
+  // mustHaveAssociated and a silent false pass for denyIfAssociated.
+  const at = (r: NormalizedResource, file: string): NormalizedResource => ({
+    ...r,
+    file,
+  })
+  const sseRule: Rule = {
+    id: 's3-sse',
+    target: { kind: 'resource', types: [AwsResource.S3Bucket] },
+    conditions: [
+      {
+        kind: 'mustHaveAssociated',
+        childType: AwsResource.S3BucketServerSideEncryptionConfiguration,
+        via: AwsAttribute.Bucket,
+      },
+    ],
+    effect: Effect.Block,
+    message: 'sse',
+  }
+  const noInlineRule: Rule = {
+    id: 'no-inline-policy',
+    target: { kind: 'resource', types: [AwsResource.IamRole] },
+    conditions: [
+      {
+        kind: 'denyIfAssociated',
+        childType: AwsResource.IamRolePolicy,
+        via: AwsAttribute.Role,
+      },
+    ],
+    effect: Effect.Block,
+    message: 'no inline policy',
+  }
+  const bucket = base(AwsResource.S3Bucket, 'data')
+  const sse = base(
+    AwsResource.S3BucketServerSideEncryptionConfiguration,
+    'data',
+    {
+      bucket: ref('${aws_s3_bucket.data.id}', {
+        type: 'aws_s3_bucket',
+        name: 'data',
+      }),
+    },
+  )
+  const role = base(AwsResource.IamRole, 'this')
+  const inline = base(AwsResource.IamRolePolicy, 'this', {
+    role: ref('${aws_iam_role.this.id}', {
+      type: 'aws_iam_role',
+      name: 'this',
+    }),
+  })
+
+  it('mustHaveAssociated: a child in another file of the same root satisfies the parent', () => {
+    const r = evaluate(
+      [sseRule],
+      [at(bucket, 'tf/storage.tf'), at(sse, 'tf/encryption.tf')],
+    )
+    expect(r.violations).toHaveLength(0)
+    expect(r.passed).toBe(1)
+  })
+
+  it('denyIfAssociated: a child in another file of the same root is caught', () => {
+    const r = evaluate(
+      [noInlineRule],
+      [at(role, 'tf/iam.tf'), at(inline, 'tf/policies.tf')],
+    )
+    expect(r.violations).toHaveLength(1)
+  })
+
+  it('links across files of ONE followed-module call', () => {
+    const r = evaluate(
+      [sseRule],
+      [
+        at(bucket, 'env/prd › modules/s3/bucket.tf (s3)'),
+        at(sse, 'env/prd › modules/s3/encryption.tf (s3)'),
+      ],
+    )
+    expect(r.violations).toHaveLength(0)
+  })
+
+  it('does NOT link across two calls of the same module', () => {
+    const r = evaluate(
+      [sseRule],
+      [
+        at(bucket, 'env/prd › modules/s3/bucket.tf (a)'),
+        at(sse, 'env/prd › modules/s3/encryption.tf (b)'),
+      ],
+    )
+    expect(r.violations).toHaveLength(1)
+  })
+
+  it('does NOT link across two roots', () => {
+    const r = evaluate(
+      [sseRule],
+      [at(bucket, 'env/dev/storage.tf'), at(sse, 'env/prd/encryption.tf')],
+    )
+    expect(r.violations).toHaveLength(1)
+  })
+})

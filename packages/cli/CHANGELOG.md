@@ -9,6 +9,37 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.5.0 (unreleased)
+
+### Fixed — cross-resource links between `.tf` files of one module
+
+The association index (`mustHaveAssociated` / `denyIfAssociated`) and the
+graph (`denyIfReachable` / `denyIfSharedWith` / `denyIfReachableAttr`) were
+keyed by **file** since v1.9.21, on the assumption that a file trace
+identifies a module instance. It does not: a Terraform module is a
+directory, and the idiomatic layout splits it across `network.tf`,
+`storage.tf`, `encryption.tf`… Every link between resources in different
+files of one root (or one module call) was lost:
+
+- **False violation:** an S3 bucket in `storage.tf` whose
+  `aws_s3_bucket_server_side_encryption_configuration` lives in
+  `encryption.tf` failed `mustHaveAssociated`.
+- **Silent false pass:** an EFS mount target / DB in `storage.tf` placed in
+  a public subnet declared in `network.tf` passed `denyIfReachable` (no
+  violation, no could-not-evaluate). `denyIfAssociated` missed inline
+  policies in another file the same way.
+
+Both are now keyed by **module instance** — the file trace with its last
+`.tf` replaced by that file's directory (`hcl/trace.ts` `moduleInstance`).
+The v1.9.21 isolation is preserved: two calls of one module, two roots,
+and a root vs a module it calls never link. Verdicts change only for
+projects that split a module across files.
+
+Internal: the graph layer moved from `engine/evaluate.ts` to
+`engine/graph.ts` (no behavior change). New tests: `hcl/trace.test.ts`,
+multi-file cases in `evaluate.crossresource` / `evaluate.graph`, and the
+`multi-file` integration fixture (a split root + a split followed module).
+
 ## 2.4.4
 
 **Docs: brand-led README.** The package README (and the repo's) now opens

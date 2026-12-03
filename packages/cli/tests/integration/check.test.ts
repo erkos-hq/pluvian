@@ -827,6 +827,27 @@ describe('check (end-to-end)', () => {
   })
 })
 
+describe('check — a module spans every .tf file in its directory', () => {
+  // Cross-resource links (association index + graph) must hold between
+  // resources declared in DIFFERENT files of one root / one module call.
+  // Before 2.5.0 they were keyed per file: the S3 bucket false-violated
+  // (its SSE config lives in encryption.tf) and both public-subnet
+  // placements silently passed (the chain crosses network.tf).
+  it('links resources across files of a root and of a followed module', async () => {
+    const r = await check(fixture('multi-file'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const flagged = r.value.violations
+      .map((v) => `${v.ruleId} ${v.resource} @ ${v.file}`)
+      .sort()
+    expect(flagged).toEqual([
+      'efs-not-public aws_db_instance.public @ env/prd › modules/net/db.tf (net)',
+      'efs-not-public aws_efs_mount_target.mt @ terraform/storage.tf',
+    ])
+    expect(r.value.couldNotEvaluate).toHaveLength(0)
+  })
+})
+
 describe('check version pin (pluvian.json `version`)', () => {
   // The fixture pins "1.2.3". Default behavior: any other running version
   // is an error (CI must refuse). `enforcePin: false` (the VS Code

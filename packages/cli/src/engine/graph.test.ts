@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildGraph } from './evaluate'
+import { buildGraph, scopeKey } from './graph'
 import { ListInfo, NormalizedResource, NormalizedValue } from '../hcl/model'
 
 /** Build a NormalizedResource with the given type/name/file + attributes. */
@@ -31,9 +31,9 @@ const ref = (expr: string, type: string, name: string): NormalizedValue => ({
   resolvedRef: { type, name },
 })
 
-/** A scoped address key matching the engine's internal `assocKey`. */
+/** The engine's scoped node key for a resource declared in `file`. */
 const addr = (type: string, name: string, file = 'main.tf') =>
-  `${file}\0${type}.${name}`
+  scopeKey(file, `${type}.${name}`)
 
 describe('buildGraph — graph construction', () => {
   it('builds a forward edge from a resolvedRef attribute', () => {

@@ -74,9 +74,12 @@ or condition changes behavior.
 ### Nodes
 
 Each node is a normalized resource, identified by its scoped address
-(`${file}|${type}.${name}`). The file-trace scope (from `followModules`)
-isolates module instances — the same isolation principle as the v1.9.21
-association-index fix (`assocKey`). A graph edge from a root resource cannot
+(`${moduleInstance(file)}\0${type}.${name}`, built by `scopeKey` in
+`engine/graph.ts`). The module-instance scope (the file trace with its last
+`.tf` replaced by its directory — `hcl/trace.ts`) isolates module instances —
+the same isolation principle as the v1.9.21 association-index fix. *(As
+shipped through 2.4.4 the key was the raw file trace, which also split one
+module across its `.tf` files and broke cross-file chains; fixed in 2.5.0.)* A graph edge from a root resource cannot
 traverse into a submodule's resources (and vice-versa) unless connected
 through a module-output edge (reserved for a future iteration).
 
@@ -329,8 +332,8 @@ rule()
 
 ## Module boundaries
 
-Edges are scoped by `assocKey(file, address)` — the same file-trace scope
-as the v1.9.21 association-index fix. A forward edge from a root resource
+Edges are scoped by `scopeKey(file, address)` — the module-instance scope
+shared with the association index (2.5.0; the v1.9.21 fix keyed by file). A forward edge from a root resource
 can only reach resources in the same module instance. Cross-module
 references (via `module.x.y` outputs) are a future edge type
 (`module-output`) — not in v1.
@@ -345,7 +348,7 @@ for associations: a submodule's `aws_iam_role_policy` referencing
 |---|---|
 | `buildAssociations` (single-hop) | The graph generalizes it (multi-hop). Both coexist; existing conditions use associations, new conditions use graph. |
 | `resolvedRef` / `RESOURCE_REF` | Reused unchanged — the graph's edges come from the same resolution mechanism. |
-| `assocKey` (file-trace scoping) | Reused unchanged — module isolation for graph edges. |
+| `scopeKey` (module-instance scoping; `assocKey` before 2.5.0) | Shared — module isolation for graph edges and associations. |
 | `conditionalBlocks` / `unresolvableCandidates` | Same degradation principle (conditional → CNE) extended to graph edges. |
 | `EvalContext` | Gets a new `graph` field alongside `associations` / `literalLinks` / `unresolvableCandidates`. |
 
