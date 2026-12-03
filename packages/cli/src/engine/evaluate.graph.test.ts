@@ -527,3 +527,84 @@ describe('evaluate — Azure VM → NIC → public IP (cross-cloud graph rule)',
     expect(r.couldNotEvaluate).toHaveLength(1)
   })
 })
+
+describe('evaluate — graph edges across FILES of one module instance', () => {
+  // The idiomatic layout splits a root across network.tf / db.tf. Before the
+  // 2.5.0 fix graph nodes were keyed per file, so a chain crossing files was
+  // silently broken: a DB in a public subnet PASSED. Same chain as above.
+  const chain = (files: {
+    db: string
+    net: string
+    igw: string
+  }): NormalizedResource[] => [
+    res(
+      'aws_db_instance',
+      'db',
+      { subnet_id: ref('${aws_subnet.public.id}', 'aws_subnet', 'public') },
+      files.db,
+    ),
+    res('aws_subnet', 'public', {}, files.net),
+    res(
+      'aws_route_table_association',
+      'rta',
+      {
+        subnet_id: ref('${aws_subnet.public.id}', 'aws_subnet', 'public'),
+        route_table_id: ref(
+          '${aws_route_table.rt.id}',
+          'aws_route_table',
+          'rt',
+        ),
+      },
+      files.net,
+    ),
+    res(
+      'aws_route_table',
+      'rt',
+      {
+        gateway_id: ref(
+          '${aws_internet_gateway.igw.id}',
+          'aws_internet_gateway',
+          'igw',
+        ),
+      },
+      files.net,
+    ),
+    res('aws_internet_gateway', 'igw', {}, files.igw),
+  ]
+
+  it('violates when the chain crosses files of one root', () => {
+    const r = evaluate(
+      [noIgwRule],
+      chain({ db: 'tf/db.tf', net: 'tf/network.tf', igw: 'tf/igw.tf' }),
+    )
+    expect(r.violations).toHaveLength(1)
+    expect(r.violations[0]?.detail).toMatch(/aws_internet_gateway\.igw/)
+    // The rendered chain shows bare addresses, never the internal scope key.
+    expect(r.violations[0]?.detail).not.toMatch(/\0|tf\//)
+  })
+
+  it('violates when the chain crosses files of one followed-module call', () => {
+    const m = 'env/prd › modules/net'
+    const r = evaluate(
+      [noIgwRule],
+      chain({
+        db: `${m}/db.tf (net)`,
+        net: `${m}/network.tf (net)`,
+        igw: `${m}/igw.tf (net)`,
+      }),
+    )
+    expect(r.violations).toHaveLength(1)
+  })
+
+  it('does NOT connect resources of two different roots', () => {
+    const r = evaluate(
+      [noIgwRule],
+      chain({
+        db: 'env/dev/db.tf',
+        net: 'env/prd/network.tf',
+        igw: 'env/prd/igw.tf',
+      }),
+    )
+    expect(r.violations).toHaveLength(0)
+  })
+})

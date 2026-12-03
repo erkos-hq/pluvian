@@ -84,3 +84,33 @@ Choice: Dependabot alerts enabled on erkos-hq/pluvian via API (`PUT /repos/{r}/v
 
 ## 2026-12-02 — CI — the vscode job audits its lockfile at the high floor
 Choice: `npm audit --audit-level=high` added to the `vscode` CI job, right after its `npm install`. Why: the job had no audit step since 2026-09-16, when the toolchain carried a no-fix advisory; that advisory is no longer reported, and the gap let the critical cross-spawn advisory sit in `packages/vscode/package-lock.json` for a day while every check was green (#71 fixed the cli lockfile only; Dependabot, enabled that day, found the rest). The `high` floor keeps the moderates (minimatch under `@vscode/vsce`) from blocking. Supersedes the "no audit step in the vscode job" stance of LESSONS 2026-09-16. Rejected: a separate `audit-vscode` job (one more check name to wire into the ruleset; a step inside an existing job needs none); an unfloored audit (the 09-16 breakage returns with the next no-fix moderate).
+
+## 2026-12-03 — engine — cross-resource scope = module instance, not file
+Choice: the association index and the graph key resources by MODULE INSTANCE (the file trace with its last `.tf` replaced by that file's directory — a root dir, or one call of a followed module), not by file. Why: v1.9.21 keyed by `res.file` believing file-trace == module instance; it is not, so a root/module split across `.tf` files lost every cross-file link — reproduced: false violation on `mustHaveAssociated` (S3 SSE config in another file) and a silent false pass on `denyIfReachable` (EFS mount target → public subnet across files). The instance key keeps the v1.9.21 cross-module isolation. Rejected: per-file (the bug); per-root without module labels (re-opens the v1.9.21 cross-module aliasing).
+
+## 2026-12-03 — ignores — a `# pluvian:ignore` in a module file covers every instantiation
+Choice: ignore matching uses the LAST trace hop minus its `(label)` (the module file), so one directive in a module file suppresses that finding in every call of the module. Why: what check.ts's own comment and the extension Quick Fix already assumed; today such directives never match (they are compared with the FIRST trace segment). Rejected: caller-block-only ignores (forces exceptions per call); both forms now (per-instantiation ignores deferred until someone asks).
+
+## 2026-12-03 — cli — re-exec the pinned version instead of refusing
+Choice: when `pluvian.json`'s `version` differs from the running engine, the CLI runs `npx --yes @erkos/pluvian@<pin>` with the same args (one-line stderr notice), guarded by an env var against loops; if npx fails (offline, unknown version) it falls back to today's VersionMismatch refusal + fix command; `PLUVIAN_NO_REEXEC=1` opts out (air-gapped CI). Why: with `npx @erkos/pluvian@2` + an exact pin, every 2.x release made every user's CI refuse until a manual bump; re-exec keeps `pluvian.json` the single source of truth and makes doc 03's alias claim true. The extension keeps notify-and-run (in-process, no re-exec). Rejected: keep refusing (per-release CI breakage); exact `@x.y.z` in CI templates (two places to keep in sync).
+
+## 2026-12-03 — docs — code + CHANGELOG are authoritative over specs
+Choice: where `docs/specs/*`, skills or README disagree with the code, the code and CHANGELOG win; specs stay as design history with "as shipped" notes. Rejected: specs as normative (the code has moved on deliberately).
+
+## 2026-12-03 — dsl — keep the closed `Environment` and `Approver` enums
+Choice: no free-string escape for environments or approvers; add members on demand. Why: `pluvian.json` maps any folder name onto the three environments, which keeps `.environment(Production)` portable across orgs and presets; approvers are informational only (the CI gate reads a boolean). Rejected: the `string & {}` org-extension pattern for these two.
+
+## 2026-12-03 — parse errors — CLI fails hard, the editor keeps the last good diagnostics
+Choice: an unparseable `.tf` stays `ParseFailed` / exit 2 in the CLI. The extension keeps the project's last good diagnostics, shows the parse error as an Error diagnostic on the failing file (parser line when available, else line 1) + a status-bar ⚠, and shows a popup only on a manual "Check Project". Why: a governance gate must not pass on unreadable input, but a half-typed file must not wipe the editor. Rejected: per-file degradation in the engine.
+
+## 2026-12-03 — refactor — split the large files only where touched
+Choice: `evaluate.ts` (~2.6k lines) and `normalize.ts` (~3k) are split opportunistically (the graph moves to `engine/graph.ts` with the scope fix). Rejected: a dedicated refactor pass.
+
+## 2026-12-03 — release — one 2.5.0 carrying the pin re-exec and all fixes
+Choice: ship the scope fix, module-ignore fix, re-exec, CI-template fix, config-shape validation, extension parse-error UX and doc fixes together. Why: a release without re-exec breaks every `@2` + exact-pin CI once more; the release that contains it breaks nobody, so it must be in the first one. Rejected: a 2.4.5 patch first; re-exec alone first.
+
+## 2026-12-03 — dogfood — committed harness, measured claims
+Choice: commit a pinned repo list (fixed SHAs, incl. multi-file roots) + a script that runs `check` and summarizes; run it by hand before releases (not CI); update README/ROADMAP false-positive claims from the measured run. Why: the "0 false positives across 35+ repos" claim was not reproducible from the repo and missed the multi-file layout. Rejected: ad-hoc reruns; softening the claim without measuring.
+
+## 2026-12-03 — docs — README counts are generated
+Choice: rule / condition / resource-type counts are generated into the README by `gen-docs` and guarded by `check-docs`; the test count is dropped from the README. Why: the stats block drifted (v2.0.0/144/42/801 vs 2.4.4/147/44/822). Rejected: hand updates; removing the numbers.

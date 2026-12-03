@@ -325,3 +325,21 @@ REST update verbs — the rulesets API is PUT-based.
   assuming it works. With Dependabot alerts off on pluvian the rule had
   nothing to act on; the gap surfaced only when a critical advisory
   failed `npm audit` on an unrelated PR.
+
+## 2026-12-03 — engine — a module is a directory, not a file
+
+- **KEEP:** check the equivalence "same Terraform in one file vs split across
+  files" — it must give identical verdicts. Doing exactly that exposed a
+  bug three dogfood rounds missed; the `multi-file` integration fixture
+  (a split root + a split followed module) now guards it.
+- **KEEP:** derive scope keys from one tested helper (`hcl/trace.ts`
+  `moduleInstance`) and make tests import the engine's key function
+  (`scopeKey`) instead of rebuilding the key format by hand —
+  `graph.test.ts` had hard-coded `${file}\0…` and would have kept
+  asserting the old scope.
+- **AVOID:** using `res.file` as a proxy for "module instance". v1.9.21
+  did, to stop cross-module aliasing; it also cut every link between `.tf`
+  files of one module (false violation on `mustHaveAssociated`, silent
+  false pass on `denyIfReachable`). Dogfood repos missed it because
+  module repos often keep each module in one `main.tf` — fixture corpora
+  must include the split-file layout.
