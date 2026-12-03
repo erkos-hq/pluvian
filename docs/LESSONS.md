@@ -386,6 +386,13 @@ REST update verbs — the rulesets API is PUT-based.
   address in every graph violation inside a followed module; the verdict was
   right, so no test noticed — the existing test asserted only `toHaveLength(1)`.
   Assert on the RENDERED output of anything you re-key.
+- **AVOID:** writing hostile characters literally in a test. CI's Semgrep
+  (`bidi.contains-bidirectional-characters`, blocking) scans test files too: a
+  raw U+202E/U+2066/U+2028 in a string literal failed PR #78 after four green
+  local gates, because Semgrep is not installed locally. Write them as `\uXXXX`
+  escape TEXT, and before pushing scan `packages/cli/src` for raw
+  `[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]` (the local gate cannot
+  run Semgrep — a local check that cannot run counts as unchecked, not clean).
 - **KEEP:** feed the security gate the question "how could this suppress
   something it shouldn't?" for any change to suppression/ignore logic; it
   found what the green tests could not.

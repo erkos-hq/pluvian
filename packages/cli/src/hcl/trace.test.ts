@@ -161,7 +161,7 @@ describe('trace escapes — the printed trace is unambiguous', () => {
   })
 
   it('control and bidi characters are escaped (no terminal / report spoofing)', () => {
-    const nasty = 'a\r\n\u001b\u0000 ‮⁦b'
+    const nasty = 'a\r\n\u001b\u0000\u2028\u202e\u2066b'
     for (const esc of [tracePath, traceRootPath, traceLabel]) {
       expect(esc(nasty)).toBe('a%0D%0A%1B%00%E2%80%A8%E2%80%AE%E2%81%A6b')
     }
