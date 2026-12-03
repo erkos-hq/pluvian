@@ -76,7 +76,10 @@ or condition changes behavior.
 Each node is a normalized resource, identified by its scoped address
 (`${moduleInstance(file)}\0${type}.${name}`, built by `scopeKey` in
 `engine/graph.ts`). The module-instance scope (the file trace with its last
-`.tf` replaced by its directory — `hcl/trace.ts`) isolates module instances —
+`.tf` replaced by its directory — `hcl/trace.ts`) isolates module instances;
+a root directory and a followed-module instance live in disjoint key spaces
+(a module key carries a NUL before its call label, so a root directory named
+`foo (bar)` never aliases module `foo` called as `bar`) —
 the same isolation principle as the v1.9.21 association-index fix. *(As
 shipped through 2.4.4 the key was the raw file trace, which also split one
 module across its `.tf` files and broke cross-file chains; fixed in 2.5.0.)* A graph edge from a root resource cannot

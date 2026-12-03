@@ -40,6 +40,52 @@ Internal: the graph layer moved from `engine/evaluate.ts` to
 multi-file cases in `evaluate.crossresource` / `evaluate.graph`, and the
 `multi-file` integration fixture (a split root + a split followed module).
 
+### Fixed — `# pluvian:ignore` in a followed module's file now suppresses
+
+Findings inside a followed module carry the trace
+`env/prd › modules/sg/main.tf (sg)`, but directives were recorded under the
+module file's own path (`modules/sg/main.tf`) and compared with the **first**
+trace segment (`env/prd`), so a directive in a module file never matched
+anything — including the one the VS Code "insert ignore" Quick Fix writes.
+
+A module file's directives are now recorded **once per call, under that call's
+exact trace**, and matched by plain string equality (`cli/ignores.ts`): **one
+directive in a module file covers that finding in every call of the module**
+(rule-scoped and unscoped forms alike). Directives in root files are
+unaffected. Matching deliberately never parses a trace back into a file path:
+a module label or `for_each` key is free text and could imitate another file's
+trace, letting a finding borrow an unrelated directive — the `ignore-forged`
+fixture pins that.
+
+Exact matching is only sound if two different call chains can never print the
+same trace, so traces are now **injective**: where `parse.ts` builds one, `%`
+and the hop separator `›` are escaped in paths, `()` in the root directory,
+and `()[]` in labels / `for_each` keys, plus control characters (C0/C1), bidi
+and invisible format marks everywhere (`hcl/trace.ts`) — so a trace carries
+nothing a terminal acts on. Ordinary names are untouched: normal traces (and
+SARIF) are byte-identical. Adjacent collisions closed the same way:
+the default `terraform {}` settings finding of a root directory is stored under
+its escaped name, never ending in `.tf` or `)` (a directory called
+`modules/sg/main.tf (sg)` or `y.tf` could borrow a module file's / another
+root's directive); a root directory and a followed-module instance can
+no longer share a scope key (`foo (bar)` vs module `foo` called `bar`); and the
+real `for_each` keys `""` / `"?"` are tagged `[]` / `[?]` instead of printing
+like "no key". New: `ignore-module`, `ignore-forged`,
+`ignore-collide-label|key|dir|root|rootfile` and `scope-collide-root|key` integration
+fixtures, `ignores.test.ts` and the `trace escapes` unit tests.
+
+### Fixed — an unresolvable module `for_each` no longer binds `each.key = "?"`
+
+`module "m" { for_each = var.protos }` (no default) is followed once with no
+`each.*` bindings — but the module-level expansion still handed the child the
+synthetic key `?`, so a rule like `protocol = each.key` saw the literal `?` and
+passed silently, with no could-not-evaluate entry, and `protocol = each.value`
+crashed the engine with a `TypeError` (resource-level `for_each` already
+degraded correctly). The "no concrete key" case is now an explicit flag
+(`ForEachElement.unkeyed`), used for both the trace tag and the `each.*`
+binding; the child's `each.key` stays unresolved and the finding degrades to
+could-not-evaluate. Fixture: `module-each-key-unresolved`.
+
 ## 2.4.4
 
 **Docs: brand-led README.** The package README (and the repo's) now opens

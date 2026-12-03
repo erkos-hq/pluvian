@@ -967,6 +967,13 @@ export interface ForEachElement {
   readonly key: string
   /** Raw element value (threaded into the scope as `each.value`). */
   readonly value: unknown
+  /**
+   * `true` for the single iteration that has NO concrete key: no `for_each`,
+   * or an unresolvable one. It is what decides whether a module instance's
+   * trace carries a `[key]` tag — never the key text, so a real map key `""`
+   * or `"?"` is still a distinct, tagged instance.
+   */
+  readonly unkeyed?: true
 }
 
 /**
@@ -976,10 +983,10 @@ export interface ForEachElement {
  *  - `null`  → no `for_each`: one iteration, no `each.*` bindings.
  *  - `[]`    → `for_each = toset([])` / empty literal — no instances (silent).
  *  - `[{…}]` → one entry per element; `each.value` / `each.key` get threaded.
- *  - `[{key: '?'}]` (single, key '?') → unresolvable; follow once honestly
+ *  - `[{key: '?', unkeyed: true}]` → unresolvable; follow once honestly
  *    without `each.*` (the engine degrades dependent checks to
- *    could-not-evaluate). Distinguishable from a real one-element set by the
- *    synthetic key '?' used only on the unresolvable path.
+ *    could-not-evaluate). Distinguishable from a real one-element set (even
+ *    one whose key is `"?"`) by the `unkeyed` flag — never by the key text.
  *
  * List-yielding function calls (`toset`/`tolist`/`concat`/`flatten`) are
  * resolved via `resolveListExpr` — so `for_each = toset(["dev","prd"])` now
@@ -1018,9 +1025,9 @@ export function expandForEach(
     }
     // Unresolvable (no default, unknown function, compound expression) →
     // follow once honestly, no `each.*` bindings.
-    return [{ key: '?', value: undefined }]
+    return [{ key: '?', value: undefined, unkeyed: true }]
   }
-  return [{ key: '?', value: undefined }]
+  return [{ key: '?', value: undefined, unkeyed: true }]
 }
 
 /** Substitute `<iterator>.value[.field]` references with the element value. */

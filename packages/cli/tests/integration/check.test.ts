@@ -550,6 +550,133 @@ describe('check (end-to-end)', () => {
     }
   })
 
+  it('a pluvian:ignore in a followed MODULE file suppresses every call of that module', async () => {
+    // The directive lives in modules/sg/main.tf, but findings carry the trace
+    // `env/prd › modules/sg/main.tf (a|b)`. Matching used the FIRST trace
+    // segment (`env/prd`), so a module-file directive never suppressed
+    // anything. `open` and `wrong_rule` stay flagged (no / wrong-rule ignore),
+    // once per call; `bastion` (rule-scoped) and `silenced` (unscoped) go.
+    const r = await check(fixture('ignore-module'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const flagged = r.value.violations
+      .map((v) => `${v.resource} (${v.file})`)
+      .sort()
+    expect(flagged).toEqual([
+      'aws_security_group.open (env/prd › modules/sg/main.tf (a))',
+      'aws_security_group.open (env/prd › modules/sg/main.tf (b))',
+      'aws_security_group.wrong_rule (env/prd › modules/sg/main.tf (a))',
+      'aws_security_group.wrong_rule (env/prd › modules/sg/main.tf (b))',
+    ])
+  })
+
+  it("a forged module label cannot borrow another file's ignore directive", async () => {
+    // `modules/victim/main.tf` carries an approved directive at line 2. A
+    // module LABEL is free text: one that imitates the victim's trace string
+    // must not make modules/sg/main.tf:2 (same line, NO directive) suppressed.
+    const r = await check(fixture('ignore-forged'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.violations.map((v) => v.resource)).toEqual([
+      'aws_security_group.sneaky',
+    ])
+  })
+
+  // A trace is `<root> › <module file> (<label>[<key>]) › …`. Labels, for_each
+  // keys and directory names are free text: if two different call chains could
+  // print the SAME trace, one file's `pluvian:ignore` would suppress a finding
+  // in another. In each fixture `sneaky` sits in a file WITHOUT a directive,
+  // at the same line as the approved directive in `victim`.
+  const onlySneaky = async (name: string, count: number) => {
+    const r = await check(fixture(name), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.violations.map((v) => v.resource)).toEqual(
+      Array(count).fill('aws_security_group.sneaky'),
+    )
+  }
+
+  it("a module LABEL cannot print another call chain's trace", async () => {
+    // `module "o) › modules/victim/main.tf (v"` imitates the nested victim trace.
+    await onlySneaky('ignore-collide-label', 2)
+  })
+
+  it("a for_each KEY cannot print another call chain's trace", async () => {
+    // key `k1]) › modules/victim/main.tf (v[kv` (valid Terraform).
+    await onlySneaky('ignore-collide-key', 2)
+  })
+
+  it("a DIRECTORY NAME cannot print another call chain's trace", async () => {
+    // a directory literally named `prd › modules` next to `env/prd`.
+    await onlySneaky('ignore-collide-dir', 1)
+  })
+
+  it("a ROOT directory cannot print a module call's trace (default settings finding)", async () => {
+    // A second root directory literally named `modules/sg/main.tf (sg)` has no
+    // `terraform {}` block, so the engine synthesizes a default-settings entry
+    // stored under that directory name — which must not equal the trace of
+    // `module "sg"` (whose main.tf carries an approved directive on line 1).
+    const r = await check(fixture('ignore-collide-root'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.violations.map((v) => v.resource)).toEqual(['terraform'])
+  })
+
+  it("a ROOT directory named like another root's FILE cannot borrow its directive", async () => {
+    // Roots `x%25` and `x%/y.tf` (a DIRECTORY named y.tf): the second root's
+    // default-settings entry used to be stored as `x%25/y.tf` — exactly the
+    // raw path of the first root's file, whose line 1 carries an approved
+    // directive.
+    const r = await check(fixture('ignore-collide-rootfile'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.violations.map((v) => v.resource)).toEqual([
+      'terraform',
+      'terraform',
+    ])
+  })
+
+  it('a module for_each that cannot be resolved binds no each.* in the child', async () => {
+    // `for_each = var.protos` (no default): the child reads `each.key` (`l`)
+    // and `each.value` (`v`). `each.key` used to be the literal "?" — a silent
+    // pass with no could-not-evaluate — and `each.value` crashed the engine
+    // (a TypeError inside denyValue). The resolvable instance still violates.
+    const r = await check(fixture('module-each-key-unresolved'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.violations.map((v) => `${v.resource} ${v.file}`)).toEqual([
+      'aws_lb_listener.l modules/m/main.tf (resolvable[HTTP])',
+      'aws_lb_listener.v modules/m/main.tf (resolvable[HTTP])',
+    ])
+    const cne = r.value.couldNotEvaluate
+      .filter((u) => u.file.includes('modules/m/main.tf (unresolvable)'))
+      .map((u) => u.resource)
+      .sort()
+    expect(cne).toEqual(['aws_lb_listener.l', 'aws_lb_listener.v'])
+  })
+
+  it('a ROOT directory and a module instance never share a scope', async () => {
+    // Root dir `foo (bar)` vs module `foo` called as `bar`: both used to key as
+    // `foo (bar)`, so the root's SSE resource satisfied the module's bucket.
+    const r = await check(fixture('scope-collide-root'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.violations.map((v) => v.resource)).toEqual([
+      'aws_s3_bucket.b',
+    ])
+  })
+
+  it('for_each keys "" and "?" are real keys, distinct from "no key"', async () => {
+    // `{ "?" = 0, "" = 1 }` — the two instances printed the same trace as each
+    // other (and as an unresolvable for_each), so their scopes aliased.
+    const r = await check(fixture('scope-collide-key'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.violations.map((v) => v.resource)).toEqual([
+      'aws_s3_bucket.b',
+    ])
+  })
+
   it('CIS AWS preset fires on real violations and passes compliant resources (#24 e2e)', async () => {
     // A SMOKE test: run the real cisAws preset against a fixture with known
     // violations + known compliant resources. Proves the preset produces

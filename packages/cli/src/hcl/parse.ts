@@ -3,6 +3,7 @@ import * as path from 'path'
 import { parse as hcl2json } from '@cdktf/hcl2json'
 import { Result, ok, err } from '../result/result'
 import { EngineError } from '../result/errors'
+import { traceLabel, tracePath, traceRootDir, traceRootPath } from './trace'
 import {
   NormalizedResource,
   NormalizedOutput,
@@ -351,7 +352,7 @@ async function followModules(
 
         // Expand for_each (or fall back to a single iteration).
         const elements = expandForEach(block.for_each, callerScope) ?? [
-          { key: '', value: undefined },
+          { key: '', value: undefined, unkeyed: true },
         ]
         // An empty resolved collection (e.g. `for_each = toset([])`) →
         // no instances: skip silently (correct, like count=0).
@@ -371,7 +372,11 @@ async function followModules(
             )
           }
           // Thread each.* into the module scope when expanded from for_each.
-          if (el.key !== '') {
+          // An `unkeyed` element (no for_each, or an unresolvable one) has no
+          // each.*: binding the synthetic '?' would hand the child a literal
+          // that no rule objects to, so the check would pass silently instead
+          // of degrading to could-not-evaluate.
+          if (!el.unkeyed) {
             moduleScope.set('each.value', el.value)
             moduleScope.set('each.key', el.key)
           }
@@ -413,10 +418,12 @@ async function followModules(
             inheritedRegions,
             providerRegions(parsedModule.value.map((f) => f.parsed)),
           )
-          // Per-instance trace. for_each expansions append `[key]`; the
-          // synthetic '?' marks an unresolvable for_each (one iteration, no
-          // each bindings) and is omitted from the label.
-          const keyTag = el.key && el.key !== '?' ? `[${el.key}]` : ''
+          // Per-instance trace. for_each expansions append `[key]`. An
+          // `unkeyed` element (no for_each, or an unresolvable one: one
+          // iteration, no each bindings) has no tag — decided by the marker,
+          // never by the key text, so the real keys `""` and `"?"` stay
+          // distinct instances (`[]`, `[?]`).
+          const keyTag = el.unkeyed ? '' : `[${traceLabel(el.key)}]`
           // Cross-file index of the child module's own
           // `data.aws_iam_policy_document` policies (data sources are
           // module-local in Terraform — a child does NOT inherit the
@@ -432,15 +439,19 @@ async function followModules(
           // grandchild moduleOutputPolicies.
           let childTraceRoot = ''
           for (const m of parsedModule.value) {
-            const modRel = toPosix(path.relative(projectRoot, m.file))
+            const modRel = tracePath(
+              toPosix(path.relative(projectRoot, m.file)),
+            )
             const base = traceRoot ? `${traceRoot} › ${modRel}` : modRel
             if (!childTraceRoot) childTraceRoot = base
           }
           if (!childTraceRoot) {
-            const modRel = toPosix(path.relative(projectRoot, moduleDir))
+            const modRel = tracePath(
+              toPosix(path.relative(projectRoot, moduleDir)),
+            )
             childTraceRoot = traceRoot ? `${traceRoot} › ${modRel}` : modRel
           }
-          childTraceRoot = `${childTraceRoot} (${label}${keyTag})`
+          childTraceRoot = `${childTraceRoot} (${traceLabel(label)}${keyTag})`
 
           // Recurse: the child's OWN `module {}` calls (nested modules) — FIRST,
           // so the child can consume / re-export their outputs.
@@ -477,8 +488,9 @@ async function followModules(
           // resource consume a nested module's policy output.
           for (const m of parsedModule.value) {
             const modRel = toPosix(path.relative(projectRoot, m.file))
-            const base = traceRoot ? `${traceRoot} › ${modRel}` : modRel
-            const trace = `${base} (${label}${keyTag})`
+            const tracedRel = tracePath(modRel)
+            const base = traceRoot ? `${traceRoot} › ${tracedRel}` : tracedRel
+            const trace = `${base} (${traceLabel(label)}${keyTag})`
             out.push(
               ...normalize(
                 m.parsed,
@@ -502,10 +514,11 @@ async function followModules(
             bindings.push(...normalizeBindings(m.parsed, trace, m.text))
             // Settings (terraform block) declared in the followed module.
             settings.push(...normalizeSettings(m.parsed, trace, m.text))
-            // Inline ignores in the module file — keyed by the PHYSICAL file
-            // path (modRel, before the › trace) so they match findings from
-            // every instantiation of this module.
-            ignores.push(...scanIgnores(m.text, modRel))
+            // Inline ignores in the module file — keyed by this call's exact
+            // TRACE (the same string its findings carry), once per call, so
+            // one directive covers every instantiation and matching is plain
+            // string equality (never a parse of the display trace).
+            ignores.push(...scanIgnores(m.text, trace))
             // Ungoverned resources in the followed module file.
             ungoverned.push(...collectUngoverned(m.parsed, trace, m.text))
           }
@@ -584,7 +597,7 @@ export async function parseTf(
   // indexes from ALL resources, so order does not affect verdicts).
   const followed = await followModules(
     parsedFiles.value,
-    rootRel,
+    traceRootPath(rootRel),
     projectRoot,
     scope,
     environmentOverride,
@@ -648,7 +661,10 @@ export async function parseTf(
       requiredVersion: undefined,
       requiredProviders: [],
       backend: undefined,
-      file: rootRel,
+      // A bare directory name: it must equal neither a followed module's
+      // trace (`modules/sg/main.tf (sg)` as a DIR) nor a root file's path
+      // (a dir called `y.tf`) — see `traceRootDir`.
+      file: traceRootDir(rootRel),
       line: 1,
     })
   }
