@@ -267,11 +267,17 @@ npx @erkos/pluvian@2 init --presets coreSecurity,cisAws,pciDss  # à la carte (a
 enterprise bundle + PCI. (Browse/copy templates in
 [`examples/`](https://github.com/erkos-hq/pluvian/tree/main/examples) too.)
 
-> **Version pinning:** the install (`@1`) floats within major 1; `pluvian.json`
-> is the **enforcement** pin — the engine does an exact match and refuses to run
-> on a mismatch, printing the corrective command. That's also what makes `@1`
-> safe in CI: a newer `1.x` than `pluvian.json` pins → loud refusal → intentional
-> bump, no silent drift. (`@latest` is never used — unbounded across majors.)
+> **Version pinning:** the install (`@2`) floats within major 2; `pluvian.json`
+> is the **enforcement** pin — the version in it is the version that runs. If
+> the engine you launched differs, it re-runs the pinned one for you
+> (`npm install` of that exact version into a temporary directory, then it runs it with the same arguments — one line on stderr), so a
+> platform team bumping the pin never breaks everyone's CI. Output and exit code
+> are the pinned engine's. Only an exact `x.y.z` pin is ever re-run; offline,
+> unknown version, or `PLUVIAN_NO_REEXEC=1` (air-gapped CI) → it refuses instead,
+> printing the corrective command. A repository `.npmrc` is honoured by the
+> re-run only when `npx` itself fetched the engine you launched (it already read
+> that file); for a pre-installed engine the re-run ignores it and uses your user-level npm config.
+> (`@latest` is never used — unbounded across majors.)
 
 **2. Edit** `.pluvian/spec.ts` — add rules / switch presets to fit your org:
 
