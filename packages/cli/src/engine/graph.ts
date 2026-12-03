@@ -524,10 +524,11 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
 
 /** Format a graph edge chain into a readable string for violation detail.
  *  E.g. "db.subnet_id → aws_subnet.public ←(subnet_id) rta →(route_table_id) rt →(gateway_id) igw" */
-const cleanAddr = (addr: string): string => {
-  const seg = addr.includes('\0') ? addr.split('\0')[1] : addr
-  return seg ?? addr
-}
+const cleanAddr = (addr: string): string =>
+  // A scope key is `<instance>\0<type.name>`, and a module instance itself
+  // contains a NUL (`<dir>\0 (label)`): the address is always what follows
+  // the LAST NUL (it can contain none — types are gated by KNOWN_TYPES).
+  addr.slice(addr.lastIndexOf('\0') + 1)
 
 export function formatPath(start: string, path: readonly GraphEdge[]): string {
   if (path.length === 0) return cleanAddr(start)

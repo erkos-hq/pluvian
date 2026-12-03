@@ -343,3 +343,50 @@ REST update verbs — the rulesets API is PUT-based.
   false pass on `denyIfReachable`). Dogfood repos missed it because
   module repos often keep each module in one `main.tf` — fixture corpora
   must include the split-file layout.
+
+## 2026-12-03 — ignores — a feature is done when the whole loop closes
+
+- **KEEP:** test the loop end to end, not the halves: the extension's Quick
+  Fix inserted a directive the engine had never honored for module files,
+  and each half passed its own tests. The `ignore-module` fixture runs one
+  module called twice with scoped, unscoped and wrong-rule directives.
+- **KEEP:** when a code comment says two things "must not be unified", write
+  down what proves they differ. The extension's "different job from the
+  CLI's split" comment papered over the CLI's bug for three months.
+- **AVOID:** documenting a directive placement without running it. The
+  how-to put `# pluvian:ignore` INSIDE the block, but an own-line directive
+  targets the NEXT block-start line — so the documented form suppresses the
+  following, unrelated resource and leaves the intended one flagged
+  (reproduced 2026-12-03; open, see SESSION_HANDOFF).
+- **AVOID:** recovering structured data by parsing a display string that embeds
+  user-controlled text. The first module-ignore fix parsed the trace back
+  into a file path; the security gate forged a match with a module label
+  (`module "a › modules/victim/main.tf (z"`). Record the key where the string
+  is built and compare for equality — suppression logic must be unforgeable.
+- **KEEP:** "compare strings for equality" is only as safe as the strings are
+  INJECTIVE. After the redesign the gate found the same hole one level down:
+  a label, a `for_each` key or a directory named `env/prd › modules` could
+  print the same trace as another call chain. The fix is to escape the
+  delimiters (`%`, `›`, `()`, `[]`) where the trace is built, with red
+  regression fixtures first (`ignore-collide-*`) — and to test injectivity
+  directly (`traceLabel('a%29') !== traceLabel('a)')`).
+- **KEEP:** escaping only makes strings injective WITHIN one producer. The
+  third gate pass found the seams BETWEEN producers: a bare directory name
+  (root settings entry) equal to a module trace, and a root dir `foo (bar)`
+  equal to module `foo` called `bar`. Make the key spaces disjoint by
+  construction (a delimiter no producer can emit — NUL) instead of hoping each
+  producer's escaping lines up, and pin each seam with a fixture whose names
+  collide. Don't trust marker values inside free text either: "no key" must be
+  a flag (`unkeyed`), not the key `""`/`"?"` — and when a marker becomes a
+  flag, move EVERY consumer of the old convention in the same change (the
+  module-level `each.*` binding still tested `key !== ''`).
+- **AVOID:** changing the shape of an internal key without grepping every
+  consumer of it. The module-instance key gained a second NUL and
+  `cleanAddr`'s `split('\0')[1]` started printing the call label instead of the
+  address in every graph violation inside a followed module; the verdict was
+  right, so no test noticed — the existing test asserted only `toHaveLength(1)`.
+  Assert on the RENDERED output of anything you re-key.
+- **KEEP:** feed the security gate the question "how could this suppress
+  something it shouldn't?" for any change to suppression/ignore logic; it
+  found what the green tests could not.
+

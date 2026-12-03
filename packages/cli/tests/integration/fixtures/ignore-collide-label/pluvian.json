@@ -1,0 +1,1 @@
+{ "spec": ".pluvian/spec.ts", "terraform": "./env/prd" }

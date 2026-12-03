@@ -40,8 +40,13 @@ const TRACE_LABEL = /\s*\([^)]*\)\s*$/
  * The physical .tf file a finding should squiggle in. Findings inside
  * followed modules carry `<root> › <module file> (label[+key])` — the LAST
  * ` › ` hop is the file the resource lives in (same label convention the
- * SARIF renderer strips). NOTE: this is a different job from the CLI's
- * ignore-matching split (first segment) — don't unify them.
+ * SARIF renderer strips). This is for squiggle placement only; the CLI does
+ * NOT parse traces to match `pluvian:ignore` directives (it records each
+ * module file's directives per call under the exact trace — `cli/ignores.ts`),
+ * so the Quick Fix's directive, inserted in this file, covers every call.
+ * The engine escapes `%`, `›` and label delimiters in traces (`hcl/trace.ts`);
+ * a module directory containing `%` or `›` therefore prints escaped here
+ * (known limitation, tracked in SESSION_HANDOFF — squiggle placement only).
  */
 export function physicalFile(f: string): string {
   const last = f.split(' › ').pop()!

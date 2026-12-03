@@ -594,6 +594,12 @@ describe('evaluate — graph edges across FILES of one module instance', () => {
       }),
     )
     expect(r.violations).toHaveLength(1)
+    // The chain shows bare addresses, never the scope key's pieces (the key
+    // of a module instance carries a NUL and the call label).
+    const detail = r.violations[0]?.detail ?? ''
+    expect(detail).toMatch(/aws_subnet\.public/)
+    expect(detail).toMatch(/aws_internet_gateway\.igw/)
+    expect(detail).not.toMatch(/\0|\(net\)|modules\//)
   })
 
   it('does NOT connect resources of two different roots', () => {

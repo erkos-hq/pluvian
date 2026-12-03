@@ -9,6 +9,7 @@ import {
   IgnoreDirective,
   UngovernedResource,
 } from '../hcl/parse'
+import { buildIgnoreMatcher } from './ignores'
 import { evaluate, CheckReport, Unevaluable } from '../engine/evaluate'
 import {
   NormalizedResource,
@@ -109,22 +110,11 @@ export async function check(
   )
 
   // Apply inline `pluvian:ignore` directives — suppress findings (violations +
-  // could-not-evaluate) whose PHYSICAL file + block-start line match an
-  // ignore. The physical file is the segment before any `›` trace so an ignore
-  // in a module file suppresses findings from every instantiation of it.
-  // A directive WITH a ruleId (`# pluvian:ignore rule-5: reason`) suppresses
-  // ONLY that rule on the block; without a ruleId, suppresses ALL findings.
-  const allIgnores = ignores.filter((d) => !d.ruleId)
-  const perRuleIgnores = ignores.filter((d) => d.ruleId)
-  const allIgnored = new Set(allIgnores.map((d) => `${d.file}::${d.line}`))
-  const physicalFile = (f: string) => f.split(' › ')[0]!
-  const isIgnored = (file: string, line: number, ruleId: string) => {
-    const key = `${physicalFile(file)}::${line}`
-    if (allIgnored.has(key)) return true
-    return perRuleIgnores.some(
-      (d) => `${d.file}::${d.line}` === key && d.ruleId === ruleId,
-    )
-  }
+  // could-not-evaluate) whose file + block-start line match a directive
+  // EXACTLY (see `buildIgnoreMatcher`). A module file's directives are recorded
+  // once per call under that call's trace, so one directive in a module file
+  // covers the finding in every call of the module.
+  const isIgnored = buildIgnoreMatcher(ignores)
   return ok({
     violations: report.violations.filter(
       (v) => !isIgnored(v.file, v.line, v.ruleId),

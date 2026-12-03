@@ -1,5 +1,15 @@
 import { describe, it, expect } from 'vitest'
-import { moduleInstance } from './trace'
+import {
+  moduleInstance,
+  traceLabel,
+  tracePath,
+  traceRootDir,
+  traceRootPath,
+} from './trace'
+
+// A followed-module instance key is `<dir>␀ (label)`: the NUL keeps it disjoint
+// from any root directory (whose raw name may look like `foo (bar)`).
+const NUL = '\0'
 
 describe('moduleInstance — the module instance a file trace belongs to', () => {
   it('a root file → its directory', () => {
@@ -19,10 +29,12 @@ describe('moduleInstance — the module instance a file trace belongs to', () =>
 
   it('a followed module file → its directory, keeping the call label', () => {
     expect(moduleInstance('env/prd › modules/sg/main.tf (sg)')).toBe(
-      'env/prd › modules/sg (sg)',
+      `env/prd › modules/sg${NUL} (sg)`,
     )
     // Root at the project root: the trace has no `›` but still a label.
-    expect(moduleInstance('modules/sg/main.tf (sg)')).toBe('modules/sg (sg)')
+    expect(moduleInstance('modules/sg/main.tf (sg)')).toBe(
+      `modules/sg${NUL} (sg)`,
+    )
   })
 
   it('files of ONE module call share the instance', () => {
@@ -59,21 +71,150 @@ describe('moduleInstance — the module instance a file trace belongs to', () =>
   it('nested modules: only the LAST hop is collapsed to its directory', () => {
     const outer = 'env/prd › modules/outer/main.tf (db)'
     expect(moduleInstance(`${outer} › modules/inner/a.tf (inner[k])`)).toBe(
-      `${outer} › modules/inner (inner[k])`,
+      `${outer} › modules/inner${NUL} (inner[k])`,
     )
     expect(moduleInstance(`${outer} › modules/inner/a.tf (inner[k])`)).toBe(
       moduleInstance(`${outer} › modules/inner/b.tf (inner[k])`),
     )
   })
 
-  it('labels with parentheses or ".tf" in a for_each key survive', () => {
-    expect(moduleInstance('modules/sg/main.tf (sg[a (b).tf])')).toBe(
-      'modules/sg (sg[a (b).tf])',
+  it('an ESCAPED label or key (parentheses, brackets, .tf) survives', () => {
+    expect(
+      moduleInstance(
+        `modules/sg/main.tf (${traceLabel('sg')}[${traceLabel('a (b).tf')}])`,
+      ),
+    ).toBe(`modules/sg${NUL} (sg[a %28b%29.tf])`)
+  })
+
+  it('a directory name containing " (" does not confuse the split', () => {
+    expect(moduleInstance('env/prd › modules/old (v1)/main.tf (sg)')).toBe(
+      `env/prd › modules/old (v1)${NUL} (sg)`,
     )
+    expect(moduleInstance('modules/victim.tf (x)/main.tf (a)')).toBe(
+      `modules/victim.tf (x)${NUL} (a)`,
+    )
+  })
+
+  it('a root FILE whose own name contains " › " or " (" keeps one instance', () => {
+    expect(moduleInstance('x › y.tf')).toBe('.')
+    expect(moduleInstance('x › y.tf')).toBe(moduleInstance('main.tf'))
+    expect(moduleInstance('a (b)/c › d/e.tf')).toBe('a (b)/c › d')
   })
 
   it('synthetic / non-file locations are returned unchanged', () => {
     expect(moduleInstance('<project>')).toBe('<project>')
     expect(moduleInstance('env/prd')).toBe('env/prd')
+  })
+})
+
+describe('malformed hops are returned unchanged (never mis-scoped)', () => {
+  it('a hop with an unterminated label is not a recognized .tf hop', () => {
+    expect(moduleInstance('modules/sg/main.tf (sg')).toBe(
+      'modules/sg/main.tf (sg',
+    )
+  })
+
+  it('a non-.tf hop is returned unchanged', () => {
+    expect(moduleInstance('env/prd › modules/sg/main.json (sg)')).toBe(
+      'env/prd › modules/sg/main.json (sg)',
+    )
+  })
+})
+
+describe('trace escapes — the printed trace is unambiguous', () => {
+  it('leaves ordinary names untouched (no change for normal repos)', () => {
+    expect(tracePath('env/prd/modules/sg/main.tf')).toBe(
+      'env/prd/modules/sg/main.tf',
+    )
+    expect(traceRootPath('env/prd')).toBe('env/prd')
+    expect(traceLabel('sg')).toBe('sg')
+    expect(traceLabel('us-east-1')).toBe('us-east-1')
+  })
+
+  it('a path never contains the hop separator or an unescaped %', () => {
+    expect(tracePath('env/prd › modules/victim/main.tf')).toBe(
+      'env/prd %E2%80%BA modules/victim/main.tf',
+    )
+    expect(tracePath('100%/main.tf')).toBe('100%25/main.tf')
+  })
+
+  it('a root directory is also made paren-free (it can never look like a hop)', () => {
+    expect(traceRootPath('a.tf (b)')).toBe('a.tf %28b%29')
+    // …but a followed module FILE path keeps its parentheses (readable, and
+    // the last " (" of a hop is always where the label starts).
+    expect(tracePath('modules/old (v1)/main.tf')).toBe(
+      'modules/old (v1)/main.tf',
+    )
+  })
+
+  it('a label / key never contains the separator, parens, brackets or %', () => {
+    expect(traceLabel('o) › modules/victim/main.tf (v')).toBe(
+      'o%29 %E2%80%BA modules/victim/main.tf %28v',
+    )
+    expect(traceLabel('k1]) › x (v[kv')).toBe('k1%5D%29 %E2%80%BA x %28v%5Bkv')
+    expect(traceLabel('50%')).toBe('50%25')
+  })
+
+  it('is injective: distinct inputs never print the same text', () => {
+    expect(traceLabel('a%29')).not.toBe(traceLabel('a)'))
+    expect(tracePath('x%E2%80%BAy')).not.toBe(tracePath('x›y'))
+  })
+
+  it('control and bidi characters are escaped (no terminal / report spoofing)', () => {
+    const nasty = 'a\r\n\u001b\u0000 ‮⁦b'
+    for (const esc of [tracePath, traceRootPath, traceLabel]) {
+      expect(esc(nasty)).toBe('a%0D%0A%1B%00%E2%80%A8%E2%80%AE%E2%81%A6b')
+    }
+    // Ordinary non-ASCII text stays readable.
+    expect(traceLabel('prd-é')).toBe('prd-é')
+  })
+
+  it('C1 controls, invisible format marks and tag characters are escaped too', () => {
+    // U+009B is a one-character CSI for some terminals; the zero-width and
+    // tag characters would let two different labels PRINT identically.
+    for (const c of ['\u0080', '\u009b', '\u009d', '\u009f']) {
+      expect(traceLabel(`a${c}b`)).toMatch(/^a%C2%[89][0-9A-F]b$/)
+    }
+    for (const c of [
+      '\u061c',
+      '\u180e',
+      '\u200b',
+      '\u200f',
+      '\u2060',
+      '\u2064',
+      '\ufeff',
+      '\u{e0041}',
+    ]) {
+      expect(traceLabel(`a${c}b`)).not.toContain(c)
+      expect(traceLabel(`a${c}b`)).toMatch(/^a(%[0-9A-F]{2})+b$/)
+    }
+  })
+})
+
+describe('traceRootDir — a bare root directory never looks like a file or a trace', () => {
+  it('ordinary directories are unchanged', () => {
+    expect(traceRootDir('env/prd')).toBe('env/prd')
+    expect(traceRootDir('.')).toBe('.')
+  })
+
+  it('never ends in `.tf` (a root FILE) or `)` (a module trace)', () => {
+    expect(traceRootDir('x%/y.tf')).toBe('x%25/y.tf/')
+    expect(traceRootDir('a.tf (b)')).toBe('a.tf %28b%29')
+    for (const d of ['x.tf', 'a/b.tf', 'x (y)', 'n.tf)']) {
+      const t = traceRootDir(d)
+      expect(t.endsWith('.tf')).toBe(false)
+      expect(t.endsWith(')')).toBe(false)
+    }
+  })
+})
+
+describe('moduleInstance — a root directory is never a module instance', () => {
+  it('root dir `foo (bar)` ≠ module `foo` called as `bar`', () => {
+    expect(moduleInstance('foo (bar)/sse.tf')).not.toBe(
+      moduleInstance('foo/main.tf (bar)'),
+    )
+    expect(moduleInstance('env/prd › foo (bar)/sse.tf')).not.toBe(
+      moduleInstance('env/prd › foo/main.tf (bar)'),
+    )
   })
 })
