@@ -223,8 +223,10 @@ already did:
   environment is inherited — so repo-configured mirrors, scopes and auth keep
   working. The one exception: when that `.npmrc` is the user's *own* file (HOME
   is npm's "local prefix" for a repo below a `node_modules` in HOME), nothing is
-  copied — user config is read natively. A symlinked, non-regular or oversized
-  (>256 KiB) `.npmrc` is not copied either; the install then simply has no
+  copied — user config is read natively. A symlinked (POSIX; Windows has no
+  `O_NOFOLLOW`, so a symlink is followed there), non-regular or oversized
+  (>256 KiB) `.npmrc` is not copied either — the file is opened once with
+  `O_NOFOLLOW | O_NONBLOCK` and judged by its descriptor, never stat-then-open; the install then simply has no
   project config and, if that was needed, fails as "could not install".
   The copy is mode 0600 in a 0700 `mkdtemp` directory and is removed when the
   run ends; a crash or `SIGKILL` skips that, so the next run sweeps any

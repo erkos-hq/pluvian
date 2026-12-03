@@ -313,19 +313,34 @@ function sweepStale(root: string, now: number): void {
 /**
  * Copy `.npmrc` privately. Nothing but a plain file of sane size is copied: a
  * missing file, a symlink, a FIFO or a directory is skipped (never followed,
- * never blocked on) — then the re-run simply has no project config.
+ * never blocked on) — then the re-run simply has no project config. On Windows
+ * `O_NOFOLLOW` does not exist, so a symlinked `.npmrc` is followed there (it
+ * can only point the copy at another file the same user can read; it is parsed
+ * as npm config in a private directory and never executed).
+ *
+ * There is no stat-then-open by path (a race: the file could be swapped in
+ * between). The open itself refuses a symlink (`O_NOFOLLOW`) and cannot block
+ * on a FIFO (`O_NONBLOCK`: a read-only FIFO open returns at once instead of
+ * waiting for a writer); what was opened is then judged through its
+ * descriptor, which cannot be swapped.
  */
 function seedNpmrc(dir: string, file: string): void {
   let fd: number | undefined
   try {
-    if (!fs.lstatSync(file).isFile()) return
-    const noFollow = (fs.constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0
-    fd = fs.openSync(file, fs.constants.O_RDONLY | noFollow)
+    const c = fs.constants as { O_NOFOLLOW?: number; O_NONBLOCK?: number }
+    fd = fs.openSync(
+      file,
+      fs.constants.O_RDONLY | (c.O_NOFOLLOW ?? 0) | (c.O_NONBLOCK ?? 0),
+    )
     const st = fs.fstatSync(fd)
     if (!st.isFile() || st.size > MAX_NPMRC_BYTES) return
     const content = Buffer.alloc(st.size)
-    fs.readSync(fd, content, 0, st.size, 0)
-    fs.writeFileSync(path.join(dir, '.npmrc'), content, { mode: 0o600 })
+    // Copy what was actually read: a file that shrank since fstat must not
+    // leave a NUL-padded config behind.
+    const read = fs.readSync(fd, content, 0, st.size, 0)
+    fs.writeFileSync(path.join(dir, '.npmrc'), content.subarray(0, read), {
+      mode: 0o600,
+    })
   } catch {
     // no project .npmrc (or unreadable): nothing to carry over
   } finally {

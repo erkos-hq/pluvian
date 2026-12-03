@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
@@ -17,6 +17,20 @@ import {
   startedViaNpx,
   trustedPath,
 } from './reexec'
+
+// Off by default: every other test here runs against the real filesystem. The
+// short-read test flips it to make `readSync` return half of what was read.
+const halveReads = vi.hoisted(() => ({ on: false }))
+vi.mock('fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('fs')>()
+  return {
+    ...actual,
+    readSync: ((...args: Parameters<typeof actual.readSync>) => {
+      const n = actual.readSync(...args)
+      return halveReads.on ? Math.floor(n / 2) : n
+    }) as typeof actual.readSync,
+  }
+})
 
 const ARGV = ['check', '.', '--format', 'json']
 
@@ -929,7 +943,9 @@ describe('the temporary --prefix directory (real filesystem)', () => {
     fs.writeFileSync(path.join(base, 'huge'), Buffer.alloc(300 * 1024, 97))
     const seeds = ['missing', 'link', 'dir', 'huge']
     if (process.platform !== 'win32') {
-      // A FIFO opened for reading blocks until a writer shows up — never open it.
+      // A FIFO opened for reading blocks until a writer shows up: the code opens
+      // it O_NONBLOCK and rejects it by fstat. (If that flag is lost this test
+      // HANGS the worker instead of failing — the open is synchronous.)
       const mk = defaultSpawn('mkfifo', [path.join(base, 'fifo')], {
         stdio: ['ignore', 'ignore', 'ignore'],
       })
@@ -940,6 +956,24 @@ describe('the temporary --prefix directory (real filesystem)', () => {
       const dir = defaultIsolatedDir.create(path.join(base, seed))
       made.push(dir)
       expect(fs.readdirSync(dir)).toEqual([])
+    }
+  })
+
+  it('copies exactly the bytes it read: a short read must not leave a NUL-padded .npmrc', () => {
+    const base = scratch()
+    const src = path.join(base, '.npmrc')
+    fs.writeFileSync(src, 'registry=https://mirror.example/')
+    // The file shrinks between fstat and read (a concurrent writer, an odd
+    // filesystem): the read returns fewer bytes than fstat promised.
+    halveReads.on = true
+    try {
+      const dir = defaultIsolatedDir.create(src)
+      made.push(dir)
+      const copy = fs.readFileSync(path.join(dir, '.npmrc'), 'utf8')
+      expect(copy).not.toContain('\u0000')
+      expect(copy).toBe('registry=https://mirror.example/'.slice(0, 16))
+    } finally {
+      halveReads.on = false
     }
   })
 
