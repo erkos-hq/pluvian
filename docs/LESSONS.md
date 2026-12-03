@@ -397,3 +397,62 @@ REST update verbs — the rulesets API is PUT-based.
   something it shouldn't?" for any change to suppression/ignore logic; it
   found what the green tests could not.
 
+## 2026-12-03 — cli — a wrapper cannot read its child's exit code as a diagnosis
+(Final form: no `npx` at all — an `npm install` that fails is "could not fetch", the engine's exit code is only ever its own; see DECISIONS "not npx".)
+
+- **AVOID:** deciding "the tool failed" from a child's exit status when the child's own
+  success codes overlap with the launcher's failure codes. `npx` exits 1 for "could not
+  fetch" and pluvian exits 1 for "violations found": a fallback keyed on exit 1 would
+  have silently re-run a refusal over a real result. Probe availability separately
+  (`npm view`) so a non-zero code from the child almost always means the child — "almost":
+  a failure after a successful probe still exits 1, so say "narrows", never "never".
+- **KEEP:** a fake `npm`/`npx` on PATH plus the real `main.ts` as a subprocess (jiti) pins
+  the whole contract — forwarded args, stdout passthrough, exit code, guard env, every
+  fallback — without a network; then ONE real run against the published package
+  confirms the fakes' assumptions (`npm view` hit prints the version / miss exits 1).
+- **AVOID:** testing "does the repo's `.npmrc` apply?" from a cwd that is not the project
+  (npm never reads it there) or with a version already in npm's cache (`--prefer-offline`
+  never consults a registry): the check passes for the wrong reason. `cd` into the
+  project and use a version nobody has fetched. And npm's per-flow trust differs:
+  `npm_command` is `exec` under npx, `run` under `npm run`, unset in a plain shell — but
+  `exec` also appears when npx merely RUNS an installed engine (no fetch), so "started via
+  npx" needs the engine's own path (`_npx/<hash>/node_modules`) as well.
+- **AVOID:** assuming a CLI flag overrides config: npm's ENVIRONMENT (`npm_config_*`, which
+  `npm run` fills with the merged project config) outranks `--prefix`. Isolation = flag AND
+  scrubbed env, and a test that plants `npm_config_registry` in the env proves it.
+- **AVOID:** `npx`/`npm exec` to run a package inside a trust boundary, even with a cleaned
+  PATH: npm prepends `<cwd>/node_modules/.bin` and every ancestor's AFTER yours (so `sh -c`
+  and the bin's `#!/usr/bin/env node` resolve a committed `node`/`sh`), and `--prefix` does
+  not stop it. Install into an empty `--prefix` (`--ignore-scripts`), then run
+  `process.execPath <installed bin>` yourself — which also turns "npx failed" vs "the tool
+  reported violations" (both exit 1) into a failed install vs an exit code. (A bare
+  `npx <pkg>@<ver>` is also first tried as a local bin of that literal name in every ancestor.)
+- **AVOID:** spawning `npm`/`npx`/any tool by bare name from inside an npm-launched process:
+  npm prepends `<cwd>/node_modules/.bin` and every ancestor's to PATH, so a file COMMITTED
+  there wins — silently (the preflight's stderr is ignored). A feature that spawns is new
+  attack surface for a tool that never did. Strip repo-controlled PATH entries
+  (`trustedPath`) and plant a fake `node_modules/.bin/npm` in an e2e test (cwd = the repo).
+- **AVOID:** letting the project directory be npm's local tree for a fetch: a committed
+  `node_modules/@erkos/pluvian` (or a root package.json of that name) short-circuits it.
+  Always `--prefix <empty dir>`; what npm exports to children as `npm_config_*` is NOT the
+  whole config (no `@scope:registry`, no auth) — carry the `.npmrc` file itself.
+- **AVOID:** fakes that lean on commands missing from their own restricted PATH. The fake `npm`
+  ran with `PATH=<fakes only>`, so `$(ls -A dir)` was empty and "the --prefix dir is empty"
+  passed vacuously for rounds; builtins only (`[ -e ]`, `read`), and break the code on
+  purpose (mutation) to prove each assertion can fail.
+- **KEEP:** run Semgrep locally with the CI command (`uvx semgrep scan --config auto --error
+  …`) before pushing any first-of-its-kind code (`child_process`): "Semgrep clean" was
+  asserted for three rounds and never measured; the `nosemgrep` comments live on the line
+  BEFORE the match, one rule id each, with a one-line why.
+- **KEEP:** when a value from the repo reaches a package manager (`pluvian.json` →
+  `npx`), validate it against the narrowest grammar that works (exact semver), not
+  against a blocklist.
+- **AVOID:** `--prefer-offline` on an install whose version was published recently: it serves
+  the cached packument without revalidating, so a pin newer than the cache entry fails with
+  `ETARGET` and no network request is made (real npm 11; the registry's own
+  `max-age=300` makes this the normal case on a warm laptop or persistent runner). Tarballs
+  come from the cache by integrity without it, so the flag buys almost nothing here.
+- **KEEP:** state what a trust boundary does NOT cover. "This first hop never trusted the
+  repo's npm config" was false: `npm run` and `npx` apply the project `.npmrc`
+  (`script-shell`, `node-options`) before our code starts. Docs now say the boundary governs
+  only what the re-run adds.

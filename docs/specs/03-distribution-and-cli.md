@@ -149,30 +149,124 @@ export function enforceVersion<T extends { version?: string }>(
 
 Since v2.1.0, embedders may pass `check(..., { enforcePin: false })` to
 run despite a mismatch and surface it themselves (the VS Code extension
-notifies and runs; CLI/CI keep refusing).
+notifies and runs in-process; it never re-execs).
 
-This means:
-- The developer never needs to be manually notified when the platform
-  team bumps the version — the tool tells them, at the exact moment
-  they run it, with the exact fix command.
-- CI and local always agree, because both read the same committed
-  `pluvian.json`.
-- The Slack-bot / Renovate-bot / broadcast-message notification schemes
-  considered during design remain **optional conveniences for polyrepo
-  setups** (see `/docs/specs/04-governance-model.md`) — they are not
-  required infrastructure for v1.
+**Pin re-exec (v2.5.0).** The CLI no longer stops at the refusal. On
+`VersionMismatch` it hands the run to the pinned version
+(`src/cli/reexec.ts`):
 
-### Recommended developer shell alias
-
-```bash
-alias pluvian='npx @erkos/pluvian'
+```text
+npm install --prefix <empty temp dir> --ignore-scripts --no-save --no-package-lock \
+            --no-audit --no-fund --loglevel=error @erkos/pluvian@<pin>
+<this node> <the installed bin> <the same arguments>   # stdio inherited, PLUVIAN_REEXEC_FROM set
 ```
 
-With this alias, `pluvian check` always resolves the correct pinned
-version via the `pluvian.json` mechanism above, with no version string
-in the command at all. Document this in the README as the recommended
-workflow, but the raw `npx @erkos/pluvian@x.y.z` form must always work
-too (it's what CI configs should use explicitly).
+Deliberately **not** `npx`/`npm exec`: `npm exec` prepends `<cwd>/node_modules/.bin`
+and every ancestor's to the PATH of what it runs (`sh -c`, the bin's
+`#!/usr/bin/env node`), so a file committed there named `node` or `sh` would run
+inside the gate — and no argument or environment variable switches that off.
+Installing first also separates the two failures `npx` conflates: a failed install
+means "could not fetch" and is reported as such; the pinned engine's own exit code
+(1 = violations) is only ever its own. No `--prefer-offline`: with a warm npm cache
+it serves the cached package metadata without revalidating, so a pin published after
+that cache entry was written fails with `ETARGET` and the refusal returns (verified
+with real npm; tarballs still come from the cache by integrity either way).
+
+One line goes to stderr (npm's own output is discarded); stdout (incl. `--format
+json|sarif`) and the exit code are the pinned engine's. The guards, each falling
+back to the original refusal (plus a `note:` line saying why):
+
+- only a strict **`x.y.z[-prerelease]`** pin is handed to npm — never a tag,
+  range, URL, path or build metadata (the pin is repository content and the result
+  is executed);
+- `PLUVIAN_NO_REEXEC` (any affirmative value; `0`/`false`/`no`/`off`/empty do not
+  count) opts out — air-gapped CI that must fail loudly;
+- `PLUVIAN_REEXEC_FROM` is set in the child, so it never re-execs again;
+- the pinned package must install, and the installed `package.json` must be
+  exactly `@erkos/pluvian@<pin>` with a `bin` that is a file inside the package,
+  *before* anything is announced or run; no install scripts run
+  (`--ignore-scripts`) and no `package.json`/lockfile is written;
+- `--prefix <empty temp dir>` is passed **in every mode**: the project directory
+  must never be npm's local tree, or a committed `node_modules/@erkos/pluvian` of
+  the pinned version (or a root `package.json` with that name) would stand in for
+  the fetch;
+- `npm` is looked up on a **PATH stripped of repository-controlled entries**
+  (`trustedPath`): empty and relative entries, any `node_modules/.bin` (after
+  normalising `.`/`..`, case-folded), anything inside the working directory — npm
+  itself fills the PATH with `<cwd>/node_modules/.bin` and every ancestor's, so a
+  committed file named `npm` there would otherwise be what we execute. The running
+  node's own directory is appended last (npm sits next to it). The check is
+  lexical: it does not follow symlinks, and a PATH entry the operator themselves
+  put elsewhere in the checkout (cwd a subdirectory, entry in a sibling) is kept.
+  The same cleaned PATH is what the pinned engine inherits;
+- the pinned engine is started as `<the node running us> <installed bin> <args>` —
+  an argv array, no PATH lookup of `node`, **no shell on any platform**: the
+  user's arguments (spaces and shell characters included) are forwarded verbatim.
+  Only the fixed `npm install` tokens go through the shell on Windows (`npm` is a
+  `.cmd`), and those, like the temporary directory's path, must be shell-inert.
+
+This is what makes `npx @erkos/pluvian@2` in CI true: the install floats within
+the major, `pluvian.json` decides what runs. That also means whoever can edit
+`pluvian.json` chooses which published engine runs the gate — including an older
+release with known bugs. Put `pluvian.json` under the same CODEOWNERS rule as
+`.pluvian/spec.ts`.
+
+**Trust boundary.** A repository's `.npmrc` (registry, scopes, auth) can
+substitute the package, so the re-run only honours it where the first hop
+already did:
+
+- **`npx` fetched this engine** (`npx @erkos/pluvian@2` in CI, the documented
+  flow): the first hop already read this repository's `.npmrc`, so the re-run
+  gets the same npm configuration — the file is **copied into the empty
+  `--prefix` directory** (from npm's own local prefix, `npm_config_local_prefix`,
+  else the working directory; a symlink or a non-file is not followed) and the
+  environment is inherited — so repo-configured mirrors, scopes and auth keep
+  working. The one exception: when that `.npmrc` is the user's *own* file (HOME
+  is npm's "local prefix" for a repo below a `node_modules` in HOME), nothing is
+  copied — user config is read natively. A symlinked (POSIX; Windows has no
+  `O_NOFOLLOW`, so a symlink is followed there), non-regular or oversized
+  (>256 KiB) `.npmrc` is not copied either — the file is opened once with
+  `O_NOFOLLOW | O_NONBLOCK` and judged by its descriptor, never stat-then-open; the install then simply has no
+  project config and, if that was needed, fails as "could not install".
+  The copy is mode 0600 in a 0700 `mkdtemp` directory and is removed when the
+  run ends; a crash or `SIGKILL` skips that, so the next run sweeps any
+  `pluvian-npm-isolated-*` directory of ours older than six hours.
+  Protect `.npmrc` with the same CODEOWNERS rule as `pluvian.json` and
+  `.pluvian/`, as you already must for this flow. "Fetched" is established by
+  two facts together — `npm_command=exec` *and* the running engine living in
+  npm's npx cache (`…/_npx/<hash>/node_modules/…`) — because `npx` exports
+  `npm_command=exec` even when it merely runs an engine that was already
+  installed, without ever consulting the registry. An unrecognised layout
+  isolates (fails safe).
+- **Anything else** (global install, CI image, `npm run`, a bare binary, an
+  installed engine launched through `npx`): `npx` did not fetch this engine from
+  the repo's configured registry, and before 2.5.0 a mismatch meant "refuse". The
+  re-run therefore does not read the project's npm config and passes an EMPTY `--prefix` directory **and removes the lowercase
+  `npm_config_*` variables from the environment** of the install and the pinned engine: npm
+  exports the merged config — this repo's `.npmrc` included — to `npm run`
+  scripts as exactly those variables, and the environment outranks `--prefix`.
+  User-level config (`~/.npmrc`) and uppercase `NPM_CONFIG_*` variables still
+  apply. If no registry is reachable without the project's file, the CLI
+  refuses as before, with a `note:`. Configure your mirror in the user-level
+  npm config of the image (or an uppercase `NPM_CONFIG_REGISTRY`), or let
+  `npx` fetch the engine.
+
+**What the first hop does regardless (npm's behavior, not something the re-run
+adds or can remove).** `npm run` and `npx` — even for an engine that is already
+installed — read the project's `.npmrc` for themselves (`script-shell` and
+`node-options` take effect before pluvian starts) and put `<cwd>/node_modules/.bin`
+and every ancestor's on the PATH of what they run, so a committed `sh` or `node`
+there would execute. The trust boundary above governs only what the *re-run* adds.
+The documented CI form can avoid both by starting `npx` outside the checkout —
+`cd "$RUNNER_TEMP" && npx @erkos/pluvian@2 check "$GITHUB_WORKSPACE"` (verified:
+nothing planted in the repository ran, and the re-run still succeeded) — at the
+price that the repository's `.npmrc` is then not used for the first fetch either
+(configure the mirror in the runner's user-level npm config).
+
+On Windows the temporary directory's path must itself be shell-inert; a path
+with spaces, `~` (8.3 short names such as `RUNNER~1`) or non-ASCII characters
+falls back to the refusal, with its own `note:`. Organizations that cannot
+guarantee either setup set `PLUVIAN_NO_REEXEC=1` and keep the refusal.
 
 ## Package structure
 

@@ -56,7 +56,7 @@ pluvian's exit code makes the three outcomes distinguishable for CI:
 | ----- | ----------------------------------------------------------------------------------------------------------------- |
 | **0** | Ok — no `block` violations (warnings / could-not-evaluate / require_approval do not fail)                         |
 | **1** | Ok run, but one or more `block` violations fired — **CI fails**                                                   |
-| **2** | Operational error (config not found, version mismatch, spec invalid, parse failure) — pluvian could not do its job |
+| **2** | Operational error (config not found, version mismatch it could not re-run past, spec invalid, parse failure) — pluvian could not do its job |
 
 Note: `warn` and `require_approval` do **not** fail the build (exit 0). `require_approval` instead emits a signal for a downstream manual-approval gate (see below).
 

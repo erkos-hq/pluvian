@@ -11,6 +11,52 @@ whether re-reading their spec is warranted.
 
 ## 2.5.0 (unreleased)
 
+### Changed — a pin mismatch re-runs the pinned version instead of refusing
+
+`pluvian.json`'s `version` is the version that runs. When the engine you launched
+differs (CI says `npx @erkos/pluvian@2`, the repo pins `2.4.4`), the CLI now
+installs that exact version into a temporary directory (`npm install --prefix
+<empty dir> --ignore-scripts …`) and runs it — with the same node and the same
+arguments — instead of failing every CI until someone bumps the pin by hand: one
+line on stderr, the pinned engine's stdout (`--format json|sarif` stays clean) and
+exit code.
+
+It is deliberately not `npx`: `npm exec` prepends the repository's
+`node_modules/.bin` (and every ancestor's) to the PATH of what it runs, so a
+committed `node` or `sh` would execute inside the gate; and `npx` shares exit 1 with
+every npm failure. A failed install is reported as "could not install", never
+confused with the engine's own exit 1.
+
+Safety, because the pin is repo content and the result is executed:
+
+- only a strict `x.y.z[-prerelease]` pin is ever handed to npm (no tags, ranges,
+  URLs, paths or build metadata), and the installed package must be exactly that
+  `@erkos/pluvian@<pin>`; no install scripts run;
+- a loop guard (`PLUVIAN_REEXEC_FROM`) stops the child re-execing; the user's
+  arguments never touch a shell on any platform (only the fixed `npm install` does,
+  on Windows);
+- `--prefix` is always an EMPTY temp directory, so a committed
+  `node_modules/@erkos/pluvian` can never stand in for the fetch; `npm` is looked up
+  on a PATH stripped of repository-controlled entries (`node_modules/.bin`, relative
+  or in-repo directories), so a committed `npm` there is never what we run (the
+  filter is lexical: a symlinked PATH entry is not followed);
+- **trust boundary:** the repository's `.npmrc` is honoured only where the first hop
+  already did. When `npx` itself fetched the engine you launched (`npm_command=exec`
+  AND the engine sits in npm's `_npx` cache) the file is copied into that empty
+  directory (registry, scopes, auth) — protect `.npmrc` like `pluvian.json` and
+  `.pluvian/`, as `npx @erkos/pluvian@2` already requires. For an installed engine
+  (global, CI image, `npm run`, or launched through `npx` without being fetched)
+  the re-run adds no such exposure — it used to refuse on a mismatch: nothing is copied and the
+  lowercase `npm_config_*` variables npm exports under `npm run` are dropped (the
+  environment outranks the flag). If no registry is reachable that way it refuses as
+  before, with a `note:` saying so.
+
+Offline, an unknown version, a non-exact pin, or **`PLUVIAN_NO_REEXEC=1`** (any
+affirmative value; for air-gapped CI) → today's `VersionMismatch` refusal, now with a
+`note:` line saying why. The VS Code extension is unchanged: it notifies and runs
+in-process. New: `cli/reexec.ts`, unit tests, and an end-to-end test with a fake
+`npm` that plants hostile `node_modules/.bin` entries.
+
 ### Fixed — cross-resource links between `.tf` files of one module
 
 The association index (`mustHaveAssociated` / `denyIfAssociated`) and the

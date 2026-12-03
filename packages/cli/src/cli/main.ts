@@ -19,6 +19,12 @@ import {
   isValidProfile,
 } from './profiles'
 import { CI_TEMPLATE_HINT } from '../templates/ci-templates'
+import {
+  defaultInstalledBin,
+  defaultIsolatedDir,
+  defaultSpawn,
+  reexec,
+} from './reexec'
 
 /** The output format for `pluvian check`. `sarif` emits the SARIF 2.1.0
  *  interchange format for CI security dashboards (GitHub Code Scanning,
@@ -181,6 +187,29 @@ export async function run(argv: string[]): Promise<number> {
   const info = engineInfo()
   const result = await check(root, info.version)
   if (!result.ok) {
+    if (result.error.kind === 'VersionMismatch') {
+      // pluvian.json is the source of truth for the version: hand the run to
+      // the pinned engine instead of refusing (doc 03). Any reason not to —
+      // opted out, offline, unknown version, non-exact pin — falls through to
+      // the refusal below, with the reason underneath.
+      const out = reexec(result.error.required, info.version, argv, {
+        spawn: defaultSpawn,
+        isolatedDir: defaultIsolatedDir,
+        installedBin: defaultInstalledBin,
+        env: process.env,
+        // Where this engine is installed: tells an engine `npx` just fetched
+        // (trusted the repo's .npmrc already) from an installed one.
+        enginePath: fs.realpathSync(__dirname),
+        cwd: process.cwd(),
+        execPath: process.execPath,
+        platform: process.platform,
+        stderr: (text) => process.stderr.write(text),
+      })
+      if (out.ran) return out.code
+      process.stderr.write(renderError(result.error) + '\n')
+      if (out.skip !== 'opted-out') process.stderr.write(`  note: ${out.why}\n`)
+      return 2
+    }
     process.stderr.write(renderError(result.error) + '\n')
     return 2
   }
