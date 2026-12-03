@@ -291,3 +291,30 @@ Then read `docs/ROADMAP.md` (remaining items + dogfood log) + this file (session
   erkos-dev `brand/wordmark.mjs` — glyph-path pipeline).
 - CI quirk met: a gitleaks check-run sat `pending` forever (job reported
   success; `gh pr view --json mergeStateStatus` = CLEAN was the truth).
+
+## Session N+11 — 2026-12-03 — whole-project review + v2.5.0 correctness plan (IN PROGRESS)
+
+**Goal:** understand the project end to end (fresh model), grill the user on what the code contradicts, then execute the agreed plan. Decisions: `docs/DECISIONS.md` 2026-12-03 entries.
+
+**Found (all reproduced against the built CLI):**
+1. Cross-resource scope was per FILE, not per module instance → multi-file roots/modules: false violation (`mustHaveAssociated`) + silent false pass (`denyIfReachable`).
+2. `# pluvian:ignore` inside a followed module file never matches (check.ts compares the FIRST trace segment); the extension Quick Fix inserts exactly that kind.
+3. CI templates emit `npx @erkos/pluvian@1` (no 1.x on npm) and `init` points at `src/templates/ci-templates.ts` (not in the tarball).
+4. `pluvian.json` missing `spec` → raw TypeError (`✗ unexpected error`), not `ConfigInvalid`.
+5. One unparseable `.tf` → the extension clears all diagnostics + pops an error on every save.
+6. Doc drift: ADR decision line + engine-dev skill (parser), doc 02 (`const enum`), doc 08 (count / each.value.field limits), README stats + `@1`, doc 01 `@1`.
+
+**Plan — one 2.5.0 (branch `fix/2.5.0-module-instance-scope` for steps 1–2). Model per step is the user's request: STOP and ask the user to switch models at the marked points.**
+1. [Opus] Record decisions + this plan. — DONE
+2. [Opus] Module-instance scope fix (test-first: multi-file unit + integration fixtures), graph moved to `engine/graph.ts`. — DONE (uncommitted on the branch; gate PASS ×3: 841 unit + 46 integration + 31 vscode, coverage ok, Semgrep/gitleaks/audit clean; `moduleInstance` uses string ops, not a regex — the security scan measured the regex as quadratic). → then **STOP: ask the user to switch to Sonnet** for steps 3–7.
+3. [Sonnet] Module-file ignore matching (last hop minus label; reproduction in the N+11 findings).
+4. [Sonnet] Pin re-exec (loop guard, npx-failure fallback to the refusal, `PLUVIAN_NO_REEXEC=1`).
+5. [Sonnet] CI templates `@2` + `init` hint points at a docs page; `pluvian.json` shape validation → `ConfigInvalid`.
+6. [Sonnet] Extension parse-error UX (keep last good diagnostics, Error diagnostic on the failing file, status ⚠, popup only on manual check).
+7. [Sonnet] Doc reconciliation (finding 6) + generated README counts guarded by `check-docs`.
+8. [Sonnet builds + runs, Opus judges] Dogfood harness (pinned repos incl. multi-file roots + script). **STOP after the run: ask the user to switch to Opus** to classify findings (real vs false positive) and rewrite the claims. Ask whether the launch posts (`docs/launch/launch-post.md`) are already published — if so, they need a correction.
+9. Release prep for 2.5.0 (pluvian-release skill). **Ask the user before tagging** (publishes npm + both marketplaces).
+
+Every step: test-first, then the three gate subagents in parallel; commits/PRs only when the user asks.
+
+Note: `graphify-out/` (and `.codegraph/`, `.zcode/`) are untracked and NOT gitignored; `graphify-out/cache/stat-index.json` trips gitleaks `generic-api-key` (content hashes keyed by `*secrets*.tf` names) — never `git add -A` on this tree.
