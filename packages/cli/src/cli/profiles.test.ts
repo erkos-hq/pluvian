@@ -82,6 +82,13 @@ describe('composeSpec — generated spec.ts content', () => {
     expect(spec).toMatch(/export const spec = \[/)
   })
 
+  it('the header names a versioned command, never the unversioned one (= latest)', () => {
+    for (const spec of [composeSpec(), composeSpec({ profile: 'startup' })]) {
+      expect(spec).toContain('run `npx @erkos/pluvian@2 check`')
+      expect(spec).not.toMatch(/npx @erkos\/pluvian check/)
+    }
+  })
+
   it('--presets only: spreads exactly the requested presets (no implicit coreSecurity)', () => {
     const spec = composeSpec({ presets: ['cisAws', 'pciDss'] })
     expect(spec).toContain('...cisAws,')

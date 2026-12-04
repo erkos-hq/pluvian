@@ -3,6 +3,7 @@ import {
   reportExitCode,
   renderError,
   renderTerminal,
+  renderUnexpected,
   renderJson,
   JSON_SCHEMA_VERSION,
 } from './report'
@@ -160,5 +161,212 @@ describe('report', () => {
     it('requiresApproval is derived and present', () => {
       expect(json.requiresApproval).toBe(false)
     })
+  })
+})
+
+describe('renderError — text from pluvian.json is data, not a command or a terminal sequence', () => {
+  // Built from code points so this file never contains the raw characters.
+  const ESC = String.fromCodePoint(0x1b)
+  const BIDI = String.fromCodePoint(0x202e)
+  const CONTROL = new RegExp(
+    '[' + ESC + BIDI + String.fromCodePoint(0x7, 0xd) + ']',
+  )
+
+  it('suggests the corrective command for an exact pin', () => {
+    const out = renderError({
+      kind: 'VersionMismatch',
+      required: '2.4.4',
+      running: '2.5.0',
+    })
+    expect(out).toContain('run: npx @erkos/pluvian@2.4.4 check')
+  })
+
+  it.each(['2.4.3; touch /tmp/x # check', '^2.4.4', 'latest', '2.4.4 --yes'])(
+    'never builds a copy-paste command from the non-exact pin %j',
+    (required) => {
+      const out = renderError({
+        kind: 'VersionMismatch',
+        required,
+        running: '2.5.0',
+      })
+      expect(out).not.toMatch(/^\s*run:/m)
+      expect(out).not.toContain('npx @erkos/pluvian@' + required)
+      expect(out).toMatch(/exact version/i)
+    },
+  )
+
+  it('escapes terminal control and bidi characters in a pin and in the running version', () => {
+    const out = renderError({
+      kind: 'VersionMismatch',
+      required: ESC + '[2J' + BIDI + 'x',
+      running: '2.5.0' + ESC,
+    })
+    expect(out).not.toMatch(CONTROL)
+    expect(out).toContain('\\x1b[2J')
+  })
+
+  it('escapes every field it echoes, for every error kind', () => {
+    const evil = `${ESC}]0;pwned${String.fromCodePoint(7)}${BIDI}`
+    const errors = [
+      { kind: 'ConfigNotFound', path: evil },
+      { kind: 'ConfigInvalid', path: evil, detail: evil },
+      { kind: 'SpecLoadFailed', path: evil, detail: evil },
+      { kind: 'SpecInvalid', errors: [{ ruleIndex: 0, problem: evil }] },
+      { kind: 'PathNotFound', path: evil },
+      { kind: 'ParseFailed', file: evil, detail: evil },
+    ] as const
+    for (const e of errors) {
+      const out = renderError(e as unknown as Parameters<typeof renderError>[0])
+      expect(out, e.kind).not.toMatch(CONTROL)
+      expect(out, e.kind).toContain('\\x1b]0;pwned')
+    }
+  })
+
+  it('keeps a multi-line detail (a code frame) readable while still escaping control characters in it', () => {
+    const out = renderError({
+      kind: 'SpecLoadFailed',
+      path: 'p',
+      detail: 'line one\n  line two' + ESC + '[31m',
+    })
+    // Continuation lines are indented under the message, so text in the detail
+    // can never start a line of its own (a forged `  run: …` suggestion).
+    expect(out).toContain('line one\n      line two')
+    expect(out).not.toMatch(CONTROL)
+  })
+
+  it('cannot forge a top-level line from inside a multi-line detail', () => {
+    const out = renderError({
+      kind: 'ConfigInvalid',
+      path: 'p',
+      detail: 'Unexpected token\nrun: npx evil check',
+    })
+    expect(out.split('\n').filter((l) => /^\s{0,3}run:/.test(l))).toEqual([])
+  })
+
+  it('shows a CRLF detail (a spec checked out on Windows) as plain lines', () => {
+    const out = renderError({
+      kind: 'SpecLoadFailed',
+      path: 'p',
+      detail: 'one\r\ntwo',
+    })
+    expect(out).toContain('one\n    two')
+    expect(out).not.toMatch(CONTROL)
+  })
+})
+
+describe('renderTerminal — names from the repository are inert text', () => {
+  const ESC = String.fromCodePoint(0x1b)
+  const BEL = String.fromCodePoint(0x7)
+  const BIDI = String.fromCodePoint(0x202e)
+  const evil = `${ESC}]0;PWNED${BEL}${ESC}[2J${BIDI}`
+  const hostile: CheckReport = {
+    violations: [
+      {
+        ruleId: 'r1',
+        message: `bad ${evil}`,
+        rationale: `why ${evil}`,
+        effect: Effect.Block,
+        resource: `aws_s3_bucket.${evil}`,
+        file: `${evil}/main.tf`,
+        line: 3,
+        approvers: [`sec${evil}`],
+      },
+      {
+        ruleId: 'r2',
+        message: 'warn',
+        effect: Effect.Warn,
+        resource: 'aws_s3_bucket.b',
+        file: 'main.tf',
+        line: 9,
+      },
+    ],
+    passed: 1,
+    couldNotEvaluate: [
+      {
+        ruleId: `r3${evil}`,
+        resource: `aws_instance.${evil}`,
+        file: `${evil}.tf`,
+        line: 1,
+        reason: `module source ${evil}`,
+      },
+    ],
+    ungoverned: [
+      { type: `t${evil}`, name: `n${evil}`, file: `${evil}.tf`, line: 2 },
+    ],
+  }
+  // Only a terminal's own control characters count; newlines separate the lines.
+  const ours = new RegExp(ESC + '\\[[0-9;]*m', 'g')
+  const control = /[\p{Cc}\p{Cf}]/u
+
+  it('prints no control or bidi character from any repository-derived field (plain output)', () => {
+    const out = renderTerminal(hostile, { color: false })
+    expect(out.replace(/\n/g, '')).not.toMatch(control)
+    expect(out).toContain('\\x1b]0;PWNED')
+    expect(out).toContain('\\u202e')
+  })
+
+  it('with color on, the only escape sequences are the renderer’s own colors', () => {
+    const out = renderTerminal(hostile, { color: true })
+    expect(out).toContain(ESC + '[') // the colors are still there
+    expect(out.replace(ours, '').replace(/\n/g, '')).not.toMatch(control)
+  })
+
+  it('leaves ordinary findings byte-for-byte as before', () => {
+    const plain: CheckReport = {
+      violations: [
+        {
+          ruleId: 'r',
+          message: 'SSH open to the world — restrict the CIDR',
+          rationale: 'Exposure → lateral movement',
+          effect: Effect.Block,
+          resource: 'aws_security_group.web',
+          file: 'terraform/main.tf',
+          line: 2,
+          approvers: ['security-team'],
+        },
+      ],
+      passed: 0,
+      couldNotEvaluate: [],
+      ungoverned: [],
+    }
+    const out = renderTerminal(plain, { color: false })
+    expect(out).toContain('✗ aws_security_group.web  (terraform/main.tf:2)')
+    expect(out).toContain('    SSH open to the world — restrict the CIDR')
+    expect(out).toContain('    ↳ Exposure → lateral movement')
+    expect(out).toContain('    approvers: security-team')
+  })
+})
+
+describe('renderUnexpected — the last-resort message is inert too', () => {
+  it('escapes control characters in an error message (fs errors embed file paths)', () => {
+    const ESC = String.fromCodePoint(0x1b)
+    const out = renderUnexpected(new Error(`ENOENT: no such file '${ESC}]0;x'`))
+    expect(out).toMatch(/^✗ unexpected error: /)
+    expect(out).toContain('\\x1b]0;x')
+    expect(out).not.toContain(ESC)
+  })
+
+  it('accepts anything that can be thrown', () => {
+    expect(renderUnexpected('plain string')).toContain('plain string')
+    expect(renderUnexpected(undefined)).toContain('undefined')
+  })
+
+  it('never throws itself — an object with no usable toString is still reported', () => {
+    const hostile = {
+      toString() {
+        throw new Error('no')
+      },
+    }
+    for (const thrown of [Object.create(null), hostile]) {
+      expect(renderUnexpected(thrown)).toMatch(/^✗ unexpected error: /)
+    }
+  })
+
+  it('indents continuation lines, so a newline in a path cannot forge a line-start `run:`', () => {
+    const out = renderUnexpected(
+      new Error("ENOENT: open '/x\nrun: npx evil check'"),
+    )
+    expect(out.split('\n').filter((l) => /^\s{0,3}run:/.test(l))).toEqual([])
+    expect(out).toContain("\n    run: npx evil check'")
   })
 })

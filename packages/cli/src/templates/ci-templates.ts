@@ -5,6 +5,18 @@
  * signal (`PLUVIAN_REQUIRES_APPROVAL`) for downstream manual-approval gates.
  */
 
+/**
+ * The command every template and hint emits. The major is pinned on purpose
+ * (never `@latest`, never unversioned): `pluvian.json` decides the exact version
+ * that runs, `@2` only has to name a major that exists on npm — a unit test keeps
+ * it equal to this package's own major.
+ */
+export const CHECK_COMMAND = 'npx @erkos/pluvian@2 check'
+
+/** Where the copy-paste CI setup lives (the npm tarball does not ship `src/`). */
+export const CI_DOCS_URL =
+  'https://github.com/erkos-hq/pluvian/blob/main/docs/user/tutorial.md#9-wire-it-to-ci'
+
 /** GitHub Actions workflow — `.github/workflows/pluvian.yml` */
 export const GITHUB_ACTIONS = `# pluvian governance check — runs on every PR / push to main.
 # No local install needed: npx pulls the pinned version. The approval signal
@@ -25,7 +37,7 @@ jobs:
         with:
           node-version: '20'
       - name: pluvian check
-        run: npx @erkos/pluvian@1 check
+        run: ${CHECK_COMMAND}
         env:
           PLUVIAN_ENV_FILE: pluvian.env
       - name: expose approval signal
@@ -38,7 +50,7 @@ jobs:
       # Optional: surface findings in the GitHub Security tab (Code Scanning)
       # with file:line PR annotations. Emits SARIF 2.1.0 and uploads it.
       # - name: pluvian check (sarif for Security tab)
-      #   run: npx @erkos/pluvian@1 check --format sarif > pluvian.sarif
+      #   run: ${CHECK_COMMAND} --format sarif > pluvian.sarif
       # - uses: github/codeql-action/upload-sarif@v3
       #   if: always()
       #   with:
@@ -54,11 +66,11 @@ pluvian:check:
   stage: test
   image: node:20
   script:
-    - npx @erkos/pluvian@1 check
+    - ${CHECK_COMMAND}
   artifacts:
     reports:
       dotenv: pluvian.env
-  # Optional SARIF: add \`npx @erkos/pluvian@1 check --format sarif > pluvian.sarif\`
+  # Optional SARIF: add \`${CHECK_COMMAND} --format sarif > pluvian.sarif\`
   # to script and list \`pluvian.sarif\` under artifacts.paths for cross-tool
   # security interchange. (GitLab's native security dashboard uses a different
   # JSON shape — use a sarif->gitlab converter for dashboard ingestion.)
@@ -80,10 +92,8 @@ pluvian:check:
 
 /** The scaffold prints this pointer so users know where to find the templates. */
 export const CI_TEMPLATE_HINT = `
-CI integration templates are available in the pluvian package:
-  • GitHub Actions:  src/templates/ci-templates.ts → GITHUB_ACTIONS
-  • GitLab CI:       src/templates/ci-templates.ts → GITLAB_CI
-Copy the relevant YAML into your repo's .github/workflows/ or .gitlab-ci.yml.
+CI integration (GitHub Actions and GitLab CI) — copy-paste setup:
+  ${CI_DOCS_URL}
 The check runs via npx (no local install needed); the approval signal
 (PLUVIAN_REQUIRES_APPROVAL) is exported for downstream manual-approval gates.
 `

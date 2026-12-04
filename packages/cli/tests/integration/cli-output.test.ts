@@ -1,0 +1,136 @@
+import { describe, it, expect, afterAll } from 'vitest'
+import { spawnSync } from 'child_process'
+import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
+
+// End-to-end for what the CLI prints about pluvian.json and about `init`: the
+// REAL main.ts as a subprocess (via jiti). Nothing here reaches npm — a pin that
+// is not exact is never handed to it, and a malformed config stops earlier.
+const CLI_ROOT = path.join(__dirname, '..', '..')
+const JITI = path.join(CLI_ROOT, 'node_modules', 'jiti', 'lib', 'jiti-cli.mjs')
+const MAIN = path.join(CLI_ROOT, 'src', 'cli', 'main.ts')
+
+// Built from code points: this file never contains the raw characters.
+const ESC = String.fromCodePoint(0x1b)
+const BIDI = String.fromCodePoint(0x202e)
+const C1_CSI = String.fromCodePoint(0x9b)
+
+const made: string[] = []
+afterAll(() => {
+  for (const d of made) fs.rmSync(d, { recursive: true, force: true })
+})
+
+const project = (config?: unknown): string => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-cli-out-'))
+  made.push(dir)
+  if (config !== undefined)
+    fs.writeFileSync(path.join(dir, 'pluvian.json'), JSON.stringify(config))
+  return dir
+}
+
+const run = (dir: string, args: string[]) => {
+  const env = { ...process.env }
+  for (const k of Object.keys(env))
+    if (k.startsWith('PLUVIAN_') || k.toLowerCase().startsWith('npm_'))
+      delete env[k]
+  const r = spawnSync(process.execPath, [JITI, MAIN, ...args], {
+    cwd: dir,
+    env,
+    encoding: 'utf8',
+    timeout: 60_000,
+  })
+  return { code: r.status, stdout: r.stdout, stderr: r.stderr }
+}
+
+describe('pluvian.json problems are reported, not thrown (end-to-end)', () => {
+  it('a pluvian.json without "spec" is a ConfigInvalid with the field named — not "unexpected error"', () => {
+    const r = run(project({ terraform: 'terraform' }), ['check'])
+    expect(r.code).toBe(2)
+    expect(r.stderr).toMatch(
+      /✗ invalid pluvian config .*pluvian\.json: .*"spec"/,
+    )
+    expect(r.stderr).not.toMatch(/unexpected error|TypeError/i)
+    expect(r.stdout).toBe('')
+  })
+
+  it('a version that is not a string is a ConfigInvalid, not a crash or a silent mismatch', () => {
+    const r = run(project({ version: 2, spec: 's.ts', terraform: 't' }), [
+      'check',
+    ])
+    expect(r.code).toBe(2)
+    expect(r.stderr).toMatch(/"version" must be a string/)
+  })
+})
+
+describe('a hostile pin is printed as inert text and never as a command (end-to-end)', () => {
+  const pinned = (version: string) =>
+    run(project({ version, spec: 's.ts', terraform: 't' }), ['check'])
+
+  it('does not turn a shell fragment into a copy-paste `run:` line', () => {
+    const r = pinned('2.4.3; touch /tmp/pluvian-x # check')
+    expect(r.code).toBe(2)
+    expect(r.stderr).toContain('✗ pluvian version mismatch')
+    expect(r.stderr).not.toMatch(/^\s*run:/m)
+    expect(r.stderr).toMatch(/exact version/)
+  })
+
+  it('escapes terminal control, C1 and bidi characters in the refusal AND in the note line', () => {
+    const r = pinned(`${ESC}[2J${C1_CSI}31m${BIDI}9.9.9`)
+    expect(r.code).toBe(2)
+    for (const raw of [ESC, C1_CSI, BIDI]) expect(r.stderr).not.toContain(raw)
+    expect(r.stderr).toContain('\\x1b[2J')
+    expect(r.stderr).toMatch(/note: .*\\u202e/)
+  })
+
+  it('keeps suggesting the command for an exact pin when re-exec is opted out', () => {
+    const dir = project({ version: '9.9.9', spec: 's.ts', terraform: 't' })
+    const env = { ...process.env, PLUVIAN_NO_REEXEC: '1' }
+    const r = spawnSync(process.execPath, [JITI, MAIN, 'check'], {
+      cwd: dir,
+      env,
+      encoding: 'utf8',
+      timeout: 60_000,
+    })
+    expect(r.status).toBe(2)
+    expect(r.stderr).toContain('run: npx @erkos/pluvian@9.9.9 check')
+  })
+})
+
+describe('init output never points at an unversioned or unshipped thing', () => {
+  it('names the current major, never `latest`, and links the CI docs instead of a source file', () => {
+    const r = run(project(), ['init'])
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain('npx @erkos/pluvian@2 check')
+    expect(r.stdout).not.toMatch(/npx @erkos\/pluvian check/)
+    expect(r.stdout).not.toContain('src/templates')
+    expect(r.stdout).toContain(
+      'https://github.com/erkos-hq/pluvian/blob/main/docs/user/tutorial.md#9-wire-it-to-ci',
+    )
+  })
+
+  it('prints a detected Terraform directory name as inert text', () => {
+    const dir = project()
+    const evil = `a${ESC}]0;PWNED${String.fromCodePoint(7)}b`
+    fs.mkdirSync(path.join(dir, evil))
+    fs.writeFileSync(
+      path.join(dir, evil, 'main.tf'),
+      'resource "aws_s3_bucket" "b" {}\n',
+    )
+    const r = run(dir, ['init'])
+    expect(r.code).toBe(0)
+    expect(r.stdout).not.toContain(ESC)
+    expect(r.stdout).toContain('\\x1b]0;PWNED')
+  })
+
+  it.each(['--profile', '--presets'])(
+    'echoes an unknown %s value as inert text (an argument is not trusted either)',
+    (flag) => {
+      const evil = `${ESC}]0;ARGPWN${String.fromCodePoint(7)}`
+      const r = run(project(), ['init', flag, evil])
+      expect(r.code).toBe(2)
+      expect(r.stderr).not.toContain(ESC)
+      expect(r.stderr).toContain('\\x1b]0;ARGPWN')
+    },
+  )
+})

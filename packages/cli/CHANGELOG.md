@@ -57,6 +57,38 @@ affirmative value; for air-gapped CI) → today's `VersionMismatch` refusal, now
 in-process. New: `cli/reexec.ts`, unit tests, and an end-to-end test with a fake
 `npm` that plants hostile `node_modules/.bin` entries.
 
+### Fixed — `pluvian.json` problems and CI scaffolding
+
+- **`pluvian.json` is shape-checked.** A missing or non-string `spec`, a
+  missing/ill-formed `terraform` (a path, a `{ "path", "environment" }` object, or
+  a non-empty list of those), or a non-string `version` is now a `ConfigInvalid`
+  error naming the field and the type it got (never the value) — it used to escape
+  as a raw `TypeError` (`✗ unexpected error`) or, for a non-string `version`, a
+  mismatch that could never resolve. An empty `terraform` list is rejected too: it
+  checked nothing and passed. Unknown keys stay allowed.
+- **What the terminal prints from the repository is inert text.** The findings
+  report (resource names, files, module sources, reasons, messages), errors about
+  `pluvian.json`, the spec and parse failures, the pin, the `init` output, the
+  re-exec `note:` line and the last-resort "unexpected error" all go through one
+  sanitizer: terminal control characters (ESC/CSI/OSC, C1, a lone CR), bidi,
+  zero-width and invisible tag / variation-selector characters appear as visible
+  escapes (`\x1b`, `\u202e`). A hostile repository can no longer clear the
+  screen, retitle the window, forge a hyperlink or overwrite earlier lines.
+  Multi-line error detail keeps its line breaks and is indented under its message,
+  so it cannot start a line of its own. `--format json|sarif` are machine formats
+  and are not altered.
+- **The version-mismatch error only suggests a command for an exact pin.** The
+  copy-paste `run: npx @erkos/pluvian@<pin> check` line was built from whatever
+  `version` held (`2.4.3; touch /tmp/x # check` was a runnable shell line). It now
+  appears only for an exact `x.y.z[-prerelease]`; anything else says the pin must
+  be exact.
+- **CI templates and `init` name a major that exists.** The GitHub Actions and
+  GitLab templates emitted `npx @erkos/pluvian@1` (there is no 1.x on npm), and
+  `init` printed an unversioned `npx @erkos/pluvian check` (= latest). Both now say
+  `@2`, from one constant that a test keeps equal to this package's major, and
+  `init` links the CI setup page instead of a source path the npm tarball does
+  not ship.
+
 ### Fixed — cross-resource links between `.tf` files of one module
 
 The association index (`mustHaveAssociated` / `denyIfAssociated`) and the

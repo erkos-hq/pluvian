@@ -21,9 +21,9 @@ const HOP = ' › '
  *    CSI), line separators, bidi and invisible format marks, tag characters
  *    (so a trace carries nothing a terminal would act on). Other look-alikes
  *    (NBSP, soft hyphen, homoglyphs) may still PRINT alike — harmless to
- *    suppression, which compares bytes. This covers traces only: the terminal
- *    renderer's other fields (resource names, module-skip labels) are not
- *    sanitized — tracked in SESSION_HANDOFF.
+ *    suppression, which compares bytes. This covers traces only: what the
+ *    terminal prints (resource names, files, reasons) goes through
+ *    `report/sanitize.ts` instead.
  *
  * Linear string walk, not a regex (a control-character class trips
  * `no-control-regex`, and these run on attacker-sized input).

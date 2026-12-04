@@ -25,6 +25,49 @@ export interface LoadedConfig {
 
 const CANDIDATES = ['pluvian.json', path.join('.pluvian', 'pluvian.json')]
 
+const typeName = (v: unknown): string =>
+  v === null ? 'null' : Array.isArray(v) ? 'list' : typeof v
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+const isRoot = (r: unknown): boolean =>
+  typeof r === 'string' ||
+  (isObject(r) &&
+    typeof r.path === 'string' &&
+    (r.environment === undefined || typeof r.environment === 'string'))
+
+/**
+ * What is wrong with a parsed `pluvian.json`, in the words a person fixing it
+ * needs — field and type, never the offending value (it is repository content
+ * and gets printed). Empty = the shape is fine. Unknown keys stay allowed.
+ */
+function configProblems(parsed: unknown): string[] {
+  if (!isObject(parsed)) return ['pluvian.json must be a JSON object']
+  const problems: string[] = []
+  const { version, spec, terraform } = parsed
+  if (version !== undefined && typeof version !== 'string')
+    problems.push(
+      `"version" must be a string such as "2.5.0", got ${typeName(version)}`,
+    )
+  if (typeof spec !== 'string' || spec === '')
+    problems.push(
+      `"spec" must be the path of the spec file (a non-empty string), got ${
+        spec === '' ? 'an empty string' : typeName(spec)
+      }`,
+    )
+  const terraformOk =
+    isRoot(terraform) ||
+    (Array.isArray(terraform) &&
+      terraform.length > 0 &&
+      terraform.every(isRoot))
+  if (!terraformOk)
+    problems.push(
+      `"terraform" must be a path, a { "path", "environment" } object, or a non-empty list of those, got ${typeName(terraform)}`,
+    )
+  return problems
+}
+
 export function readEngineConfig(
   cwd: string,
 ): Result<LoadedConfig, EngineError> {
@@ -35,8 +78,15 @@ export function readEngineConfig(
       // must ride the Err track like every other operational failure, not
       // escape as a raw SyntaxError/ENOENT past the Result contract.
       try {
-        const parsed = JSON.parse(fs.readFileSync(p, 'utf8')) as EngineConfig
-        return ok({ config: parsed, baseDir: path.dirname(p) })
+        const parsed: unknown = JSON.parse(fs.readFileSync(p, 'utf8'))
+        const problems = configProblems(parsed)
+        if (problems.length > 0)
+          return err({
+            kind: 'ConfigInvalid',
+            path: p,
+            detail: problems.join('; '),
+          })
+        return ok({ config: parsed as EngineConfig, baseDir: path.dirname(p) })
       } catch (e) {
         return err({
           kind: 'ConfigInvalid',

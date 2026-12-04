@@ -1,6 +1,8 @@
 import { CheckReport, Violation } from '../engine/evaluate'
 import { EngineError } from '../result/errors'
 import { Effect } from '../vocabulary'
+import { isExactPin } from '../version/pin'
+import { sanitizeForTerminal } from './sanitize'
 
 const assertNever = (x: never): never => {
   throw new Error(`unhandled: ${JSON.stringify(x)}`)
@@ -49,6 +51,10 @@ export function renderTerminal(
   const paint = makePaint(opts.color ?? false)
   const lines: string[] = []
   const cne = report.couldNotEvaluate.length
+  // Resource names, file paths, module sources and messages come from the
+  // repository: print them as text, never as terminal commands. (Only our own
+  // colors — `paint` — may emit escape sequences.)
+  const t = (text: string): string => sanitizeForTerminal(text)
 
   const section = (
     title: string,
@@ -59,11 +65,13 @@ export function renderTerminal(
     if (vs.length === 0) return
     lines.push(paint(`── ${title.toUpperCase()} ──`, tone, ANSI.bold))
     for (const v of vs) {
-      lines.push(`${paint(marker, tone)} ${v.resource}  (${v.file}:${v.line})`)
-      lines.push(`    ${v.message}`)
-      if (v.rationale) lines.push(`    ↳ ${v.rationale}`)
+      lines.push(
+        `${paint(marker, tone)} ${t(v.resource)}  (${t(v.file)}:${v.line})`,
+      )
+      lines.push(`    ${t(v.message)}`)
+      if (v.rationale) lines.push(`    ↳ ${t(v.rationale)}`)
       if (v.approvers?.length)
-        lines.push(`    approvers: ${v.approvers.join(', ')}`)
+        lines.push(`    approvers: ${v.approvers.map(t).join(', ')}`)
     }
   }
 
@@ -81,7 +89,7 @@ export function renderTerminal(
     lines.push(paint('── COULD NOT EVALUATE ──', ANSI.magenta, ANSI.bold))
     for (const u of report.couldNotEvaluate) {
       lines.push(
-        `${paint('?', ANSI.magenta)} ${u.resource}  (${u.file}:${u.line}): ${u.reason} (${u.ruleId})`,
+        `${paint('?', ANSI.magenta)} ${t(u.resource)}  (${t(u.file)}:${u.line}): ${t(u.reason)} (${t(u.ruleId)})`,
       )
     }
   }
@@ -92,7 +100,7 @@ export function renderTerminal(
     )
     for (const r of report.ungoverned) {
       lines.push(
-        `${paint('•', ANSI.yellow)} ${r.type}.${r.name}  (${r.file}:${r.line})`,
+        `${paint('•', ANSI.yellow)} ${t(r.type)}.${t(r.name)}  (${t(r.file)}:${r.line})`,
       )
     }
   }
@@ -340,32 +348,67 @@ export function renderSarif(report: CheckReport, tool: SarifToolInfo): string {
 }
 
 /** Exhaustive over EngineError.kind (doc 06). */
+/**
+ * A detail may span lines (a code frame). Continuation lines are indented under
+ * the message so text inside it can never start a line of its own — a forged
+ * `  run: …` suggestion stays visibly part of the detail.
+ */
+const sanitizeDetail = (text: string): string =>
+  sanitizeForTerminal(text, { multiline: true }).replace(/\n/g, '\n    ')
+
 export function renderError(error: EngineError): string {
+  // Everything echoed below can come from a repository file (a path, a JSON
+  // parse message, a pin): print it as text, never as terminal commands.
+  const line = (text: string): string => sanitizeForTerminal(text)
+  const detail = sanitizeDetail
   switch (error.kind) {
     case 'ConfigNotFound':
-      return `✗ pluvian config not found: ${error.path}`
+      return `✗ pluvian config not found: ${line(error.path)}`
     case 'ConfigInvalid':
-      return `✗ invalid pluvian config ${error.path}: ${error.detail}`
+      return `✗ invalid pluvian config ${line(error.path)}: ${detail(error.detail)}`
     case 'VersionMismatch':
       return [
         `✗ pluvian version mismatch`,
-        `  required: ${error.required} (from pluvian.json)`,
-        `  running:  ${error.running}`,
+        `  required: ${line(error.required)} (from pluvian.json)`,
+        `  running:  ${line(error.running)}`,
         ``,
-        `  run: npx @erkos/pluvian@${error.required} check`,
+        // A copy-paste command is only ever built from an exact version: any
+        // other string could be a shell line.
+        isExactPin(error.required)
+          ? `  run: npx @erkos/pluvian@${error.required} check`
+          : `  pluvian.json "version" must be an exact version such as 2.5.0 (no range, tag or URL).`,
       ].join('\n')
     case 'SpecLoadFailed':
-      return `✗ could not load spec ${error.path}: ${error.detail}`
+      return `✗ could not load spec ${line(error.path)}: ${detail(error.detail)}`
     case 'SpecInvalid':
       return [
         `✗ spec has invalid rules:`,
-        ...error.errors.map((e) => `  rule ${e.ruleIndex + 1}: ${e.problem}`),
+        ...error.errors.map(
+          (e) => `  rule ${e.ruleIndex + 1}: ${line(e.problem)}`,
+        ),
       ].join('\n')
     case 'PathNotFound':
-      return `✗ terraform path not found: ${error.path}`
+      return `✗ terraform path not found: ${line(error.path)}`
     case 'ParseFailed':
-      return `✗ failed to parse ${error.file}: ${error.detail}`
+      return `✗ failed to parse ${line(error.file)}: ${detail(error.detail)}`
     default:
       return assertNever(error)
   }
+}
+
+/**
+ * The last-resort message for something thrown that no stage turned into an
+ * error value. Node's own messages embed file paths, so it goes through the same
+ * sanitizer as every other echo of repository text.
+ */
+export function renderUnexpected(e: unknown): string {
+  // Runs inside the last catch: it must not throw (`String(Object.create(null))`
+  // does, and so does a throwing `toString`).
+  let text: string
+  try {
+    text = String(e)
+  } catch {
+    text = Object.prototype.toString.call(e)
+  }
+  return `✗ unexpected error: ${sanitizeDetail(text)}`
 }
