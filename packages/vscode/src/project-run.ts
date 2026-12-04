@@ -1,0 +1,115 @@
+// One project, one check — whatever happens. The unit extension.ts calls per
+// project: it never throws, and always hands back the state to show, the lines
+// for the output channel (repository text inert and bounded), and whether the
+// check failed. Pure (the check is injected), so the failure paths — a file
+// that does not parse, an unexpected exception — are tested directly.
+import {
+  describeError,
+  describeThrown,
+  mapError,
+  unexpectedError,
+} from './errors'
+import { mapReport, type VisibilityOptions } from './diagnostics'
+import {
+  pinMismatch,
+  type CheckOutcome,
+  type PinMismatch,
+} from './engine-bridge'
+import { inert } from './inert'
+import {
+  failed as failedState,
+  succeeded,
+  type ProjectState,
+  type RunReason,
+} from './project-state'
+
+export interface ProjectRunDeps {
+  readonly runCheck: (projectRoot: string) => Promise<CheckOutcome>
+  readonly visibility: VisibilityOptions
+}
+
+export interface ProjectRunResult {
+  readonly state: ProjectState
+  /** The check could not run (or threw): `state.error` says where. */
+  readonly failed: boolean
+  /** Lines for the output channel. */
+  readonly log: readonly string[]
+  /** Set when pluvian.json pins a different engine than the bundled one. */
+  readonly pin?: PinMismatch
+}
+
+const LOG_MAX = 4000
+
+/**
+ * Repository text may span lines (an HCL error, a detail). In the log, every
+ * continuation line is indented, so it can never start a line of its own and
+ * pass for another entry (`[command] 0 violation(s)`).
+ */
+const block = (s: string): string => s.replace(/\n/g, '\n    ')
+const oneLine = (s: string, max: number): string =>
+  inert(s, max, { singleLine: true })
+
+export async function runProject(
+  root: string,
+  previous: ProjectState | undefined,
+  label: string,
+  reason: RunReason,
+  deps: ProjectRunDeps,
+): Promise<ProjectRunResult> {
+  const prefix = `[${reason}] ${oneLine(label, 100)}:`
+  try {
+    const outcome = await deps.runCheck(root)
+
+    if (!outcome.ok) {
+      // The last good findings stay; the file to fix gets an Error.
+      const ctx = {
+        projectRoot: root,
+        configPath: outcome.configPath,
+        specPath: outcome.specPath,
+      }
+      return {
+        state: failedState(previous, mapError(outcome.error, ctx)),
+        failed: true,
+        log: [
+          `${prefix} ${block(inert(describeError(outcome.error, ctx), LOG_MAX))}` +
+            (previous?.hasResult
+              ? '\n  (keeping the last successful results)'
+              : ''),
+        ],
+      }
+    }
+
+    const report = outcome.report
+    const mapped = mapReport(report, deps.visibility)
+    return {
+      state: succeeded(mapped, {
+        violations: report.violations.length,
+        passed: report.passed,
+        couldNotEvaluate: report.couldNotEvaluate.length,
+      }),
+      failed: false,
+      log: [
+        `${prefix} ${report.violations.length} violation(s), ` +
+          `${report.passed} passed, ${report.couldNotEvaluate.length} could ` +
+          `not be evaluated, ${report.ungoverned.length} ungoverned`,
+        ...mapped.projectLevel.map((line) => `  ${block(line)}`),
+        ...report.violations.map(
+          (v) =>
+            `  ✗ ${oneLine(v.resource, 200)} (${oneLine(v.file, 400)}:${v.line}) — ` +
+            block(inert(v.message, LOG_MAX)),
+        ),
+      ],
+      pin: pinMismatch(outcome.pinnedVersion, outcome.engineVersion),
+    }
+  } catch (e) {
+    // The engine reports through Result, so this is a bug, not a verdict. It
+    // must still show: a stale result presented as current is the worse failure.
+    return {
+      state: failedState(previous, unexpectedError(root)),
+      failed: true,
+      log: [
+        `${prefix} unexpected error: ${block(inert(describeThrown(e), LOG_MAX))}`,
+      ],
+    }
+  }
+}

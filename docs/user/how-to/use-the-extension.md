@@ -36,8 +36,18 @@ palette entry explains how to scaffold one instead of erroring.
   could-not-evaluate gaps. Ungoverned resource types appear as hints only
   with the `pluvian.showUngoverned` setting on (off by default).
 - **Status bar** `pluvian ✓ n · ✗ n · ? n` (passed · violations ·
-  could-not-evaluate; `⚠ n` if any project failed to run). Click to
-  re-check everything.
+  could-not-evaluate; `⚠ n` on a warning background if any project failed
+  to run — hover for which and why). Click to re-check everything.
+- **A file that doesn't parse** (a half-typed line, a broken `pluvian.json`
+  or spec) doesn't wipe the screen: the last good findings stay, the file to
+  fix gets an **Error** (`pluvian (check failed)`) at the position the parser
+  reports, and the status bar shows `⚠`. No popup while you type — only when
+  you run **pluvian: Check Project** yourself (that popup never quotes your
+  files — press *Show output* for the details). Fix the file and save: the next
+  check replaces the old findings and clears the error. If the parser found
+  several broken files, you see the first one; the next appears once it's fixed.
+  While a project's check is failing, the ignore Quick Fix is held back: its
+  findings are from before your edit, so their lines may have moved.
 - **Problems panel** groups findings per file and severity; the full
   per-project report goes to the **pluvian output channel**.
 - **Ignore directive**: `# pluvian:ignore: <reason>` on the line above a

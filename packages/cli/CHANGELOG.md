@@ -164,6 +164,33 @@ degraded correctly). The "no concrete key" case is now an explicit flag
 binding; the child's `each.key` stays unresolved and the finding degrades to
 could-not-evaluate. Fixture: `module-each-key-unresolved`.
 
+### Fixed — the VS Code extension keeps its diagnostics when a file does not parse
+
+One half-typed `.tf` made the whole check fail, and the extension answered by
+clearing every diagnostic in the workspace and raising an error popup on every
+save (and every startup). Now a check that cannot run leaves the last successful
+findings on screen, puts an **Error on the file to fix** (the `.tf` at the line
+and column HCL reports; `pluvian.json` or the spec file for those failures), shows
+`⚠ n` on a warning-coloured status bar with the reason in the tooltip, and only
+raises a popup for a check you ran yourself (`pluvian: Check Project`). The error
+carries its own source (`pluvian (check failed)`), so the ignore Quick Fix never
+offers to "ignore" a syntax error. Each project keeps its own state: one failing
+project does not touch the others. The popup has fixed wording (a VS Code
+notification renders `[text](command:…)` as a clickable link, and a file name or
+a `pluvian.json` `"version"` can spell one — the pin-mismatch notice now quotes the
+pin only when it is a plain version), repository text elsewhere is shown inert and
+bounded (terminal/bidi controls escaped, a 2 MB one-line parse error cut), the
+ignore Quick Fix is withheld in a project whose check is failing (its findings
+predate the edit), a save made while a check runs queues one more run instead of
+being dropped, and a missing spec file is marked on `pluvian.json`.
+
+Also in the extension: a finding inside a followed module whose directory name
+contains `%` or `›` now squiggles the real file (the engine escapes both in
+traces; the extension decodes them back), and the trace's label is stripped with
+plain string operations instead of a regex that took 23 s on a 160k-space hop.
+The "no `pluvian.json` here" message suggests `npx @erkos/pluvian@2 init` (the
+bundled engine's major), never an unversioned `npx`.
+
 ## 2.4.4
 
 **Docs: brand-led README.** The package README (and the repo's) now opens
