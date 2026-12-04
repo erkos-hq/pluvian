@@ -21,6 +21,7 @@ jobs:
       - run: npx --yes @vscode/vsce@4 verify-pat erkos
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-      - run: npx --yes ovsx@latest verify-pat erkos
+      # ovsx is pinned exactly: this job runs with the Open VSX token. Bump it deliberately.
+      - run: npx --yes ovsx@1.4.0 verify-pat erkos
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}

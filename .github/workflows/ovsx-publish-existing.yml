@@ -26,10 +26,12 @@ jobs:
           ls -la /tmp/*.vsix
         env:
           GH_TOKEN: ${{ github.token }}
+      # ovsx is pinned exactly: this step runs with the Open VSX token, and `npx`
+      # cannot be tracked by Renovate — bump it deliberately.
       - name: Publish to Open VSX
         run: |
           for vsix in /tmp/*.vsix; do
-            npx --yes ovsx@latest publish "$vsix" -p "$OVSX_PAT"
+            npx --yes ovsx@1.4.0 publish "$vsix" -p "$OVSX_PAT"
           done
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
