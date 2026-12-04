@@ -6,9 +6,11 @@ import {
   renderJson,
   renderSarif,
   renderError,
+  renderUnexpected,
   reportExitCode,
   requiresApproval,
 } from '../report/report'
+import { sanitizeForTerminal } from '../report/sanitize'
 import { CheckReport } from '../engine/evaluate'
 import { initProject } from './scaffold'
 import {
@@ -18,7 +20,7 @@ import {
   isValidPreset,
   isValidProfile,
 } from './profiles'
-import { CI_TEMPLATE_HINT } from '../templates/ci-templates'
+import { CHECK_COMMAND, CI_TEMPLATE_HINT } from '../templates/ci-templates'
 import {
   defaultInstalledBin,
   defaultIsolatedDir,
@@ -122,14 +124,14 @@ function runInit(
   // Validate --profile / --presets before writing anything.
   if (opts.profile !== undefined && !isValidProfile(opts.profile)) {
     process.stderr.write(
-      `✗ unknown --profile "${opts.profile}". Valid: ${PROFILE_NAMES.join(', ')}\n`,
+      `✗ unknown --profile "${sanitizeForTerminal(opts.profile)}". Valid: ${PROFILE_NAMES.join(', ')}\n`,
     )
     return 2
   }
   const badPreset = opts.presets?.find((p) => !isValidPreset(p))
   if (badPreset !== undefined) {
     process.stderr.write(
-      `✗ unknown --presets entry "${badPreset}". Valid: ${PRESET_NAMES.join(', ')}\n`,
+      `✗ unknown --presets entry "${sanitizeForTerminal(badPreset)}". Valid: ${PRESET_NAMES.join(', ')}\n`,
     )
     return 2
   }
@@ -151,7 +153,9 @@ function runInit(
   if (res.detected) {
     const roots = Array.isArray(res.terraform) ? res.terraform : [res.terraform]
     const fmt = (r: (typeof roots)[number]) =>
-      typeof r === 'string' ? `"${r}"` : `"${r.path}" (${r.environment})`
+      typeof r === 'string'
+        ? `"${sanitizeForTerminal(r)}"`
+        : `"${sanitizeForTerminal(r.path)}" (${sanitizeForTerminal(String(r.environment))})`
     const label =
       roots.length > 1
         ? `${roots.length} Terraform roots: ${roots.map(fmt).join(', ')}`
@@ -159,11 +163,11 @@ function runInit(
     process.stdout.write(
       `\nUsing ${label} (from pluvian.json).\n` +
         `If that's not right, edit "terraform" in pluvian.json (or re-run with --terraform <path>).\n` +
-        `Then run: npx @erkos/pluvian check\n`,
+        `Then run: ${CHECK_COMMAND}\n`,
     )
   } else {
     process.stdout.write(
-      '\nNext: add .tf files under terraform/, then run: npx @erkos/pluvian check\n',
+      `\nNext: add .tf files under terraform/, then run: ${CHECK_COMMAND}\n`,
     )
   }
   process.stdout.write(CI_TEMPLATE_HINT)
@@ -207,7 +211,9 @@ export async function run(argv: string[]): Promise<number> {
       })
       if (out.ran) return out.code
       process.stderr.write(renderError(result.error) + '\n')
-      if (out.skip !== 'opted-out') process.stderr.write(`  note: ${out.why}\n`)
+      // `why` can quote the pin, which is repository content: print it inert.
+      if (out.skip !== 'opted-out')
+        process.stderr.write(`  note: ${sanitizeForTerminal(out.why)}\n`)
       return 2
     }
     process.stderr.write(renderError(result.error) + '\n')
@@ -235,6 +241,6 @@ export async function run(argv: string[]): Promise<number> {
 run(process.argv.slice(2))
   .then((code) => process.exit(code))
   .catch((e) => {
-    process.stderr.write(`✗ unexpected error: ${String(e)}\n`)
+    process.stderr.write(renderUnexpected(e) + '\n')
     process.exit(2)
   })

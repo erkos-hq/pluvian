@@ -107,3 +107,97 @@ describe('readEngineConfig (the railway’s first stage)', () => {
     if (!r.ok) expect(r.error.kind).toBe('ConfigInvalid')
   })
 })
+
+describe('readEngineConfig — pluvian.json must have the documented shape', () => {
+  const invalid = (json: string): string | undefined => {
+    const root = dir()
+    fs.writeFileSync(path.join(root, 'pluvian.json'), json)
+    const r = readEngineConfig(root)
+    expect(r.ok).toBe(false)
+    if (r.ok) return undefined
+    expect(r.error.kind).toBe('ConfigInvalid')
+    return r.error.kind === 'ConfigInvalid' ? r.error.detail : undefined
+  }
+  const valid = (json: string) => {
+    const root = dir()
+    fs.writeFileSync(path.join(root, 'pluvian.json'), json)
+    return readEngineConfig(root)
+  }
+
+  it.each(['null', '[]', '"pluvian"', '42', 'true'])(
+    'rejects a top level that is not an object: %s',
+    (json) => {
+      expect(invalid(json)).toMatch(/JSON object/)
+    },
+  )
+
+  it('reports a missing spec and a missing terraform, both at once', () => {
+    const detail = invalid('{}')
+    expect(detail).toMatch(/"spec"/)
+    expect(detail).toMatch(/"terraform"/)
+  })
+
+  it.each([
+    ['spec is a number', '{"spec":5,"terraform":"t"}', /"spec"/],
+    ['spec is empty', '{"spec":"","terraform":"t"}', /"spec"/],
+    ['terraform is a number', '{"spec":"s","terraform":5}', /"terraform"/],
+    [
+      'terraform is an empty list',
+      '{"spec":"s","terraform":[]}',
+      /"terraform"/,
+    ],
+    ['a root has no path', '{"spec":"s","terraform":[{}]}', /"terraform"/],
+    [
+      'a root path is a number',
+      '{"spec":"s","terraform":[{"path":3}]}',
+      /"terraform"/,
+    ],
+    [
+      'a root environment is a number',
+      '{"spec":"s","terraform":{"path":"p","environment":5}}',
+      /"terraform"/,
+    ],
+    [
+      'a list entry is null',
+      '{"spec":"s","terraform":["a",null]}',
+      /"terraform"/,
+    ],
+    [
+      'version is a number',
+      '{"version":2,"spec":"s","terraform":"t"}',
+      /"version"/,
+    ],
+    [
+      'version is null',
+      '{"version":null,"spec":"s","terraform":"t"}',
+      /"version"/,
+    ],
+    [
+      'version is a list',
+      '{"version":["2.4.4"],"spec":"s","terraform":"t"}',
+      /"version"/,
+    ],
+  ])('rejects: %s', (_name, json, field) => {
+    expect(invalid(json)).toMatch(field)
+  })
+
+  it('names the offending type, never echoes a rejected value', () => {
+    const detail = invalid(
+      '{"version":{"secret":"hunter2"},"spec":"s","terraform":"t"}',
+    )
+    expect(detail).toMatch(/object/)
+    expect(detail).not.toContain('hunter2')
+  })
+
+  it.each([
+    '{"spec":"s","terraform":"t"}',
+    '{"version":"2.4.4","spec":"s","terraform":"t"}',
+    '{"version":"^2","spec":"s","terraform":"t"}', // a non-exact pin is a mismatch, not a bad shape
+    '{"spec":"s","terraform":{"path":"p"}}',
+    '{"spec":"s","terraform":{"path":"p","environment":"prod"}}',
+    '{"spec":"s","terraform":["a",{"path":"b","environment":"dev"}]}',
+    '{"spec":"s","terraform":"t","somethingNew":true}', // unknown keys stay allowed
+  ])('accepts %s', (json) => {
+    expect(valid(json).ok).toBe(true)
+  })
+})

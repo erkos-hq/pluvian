@@ -2,6 +2,7 @@ import { spawnSync } from 'child_process'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
+import { isExactPin } from '../version/pin'
 
 /**
  * Pin re-exec (doc 03). `pluvian.json`'s `version` is the single source of
@@ -50,18 +51,11 @@ export const REEXEC_OPT_OUT = 'PLUVIAN_NO_REEXEC'
 
 const PACKAGE = '@erkos/pluvian'
 const INSTALL_TIMEOUT_MS = 120_000
-const MAX_PIN_LENGTH = 64
 const MAX_NPMRC_BYTES = 256 * 1024
 const ISOLATED_PREFIX = 'pluvian-npm-isolated-'
 // A run that never got to clean up (SIGKILL, CI timeout) leaves its directory —
 // and a copy of the project `.npmrc` — behind; the next run sweeps what is old.
 const STALE_DIR_MS = 6 * 60 * 60 * 1000
-
-// Strict semver MAJOR.MINOR.PATCH[-prerelease]: no build metadata (not part of a
-// registry version) and no leading zeros. Dotted identifiers cannot backtrack
-// into each other, and the length is capped before this runs.
-const EXACT_SEMVER =
-  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?$/
 
 // Under `shell: true` (Windows) Node joins args with spaces, unquoted: allow
 // only characters cmd.exe treats as plain text.
@@ -205,14 +199,8 @@ export function planReexec(input: {
   if (isOptedOut(env[REEXEC_OPT_OUT]))
     return { kind: 'skip', reason: 'opted-out' }
   if (env[REEXEC_GUARD]) return { kind: 'skip', reason: 'already-reexeced' }
-  // `pluvian.json` is unvalidated JSON: `version` may not even be a string
-  // (an array would coerce through the regex and dodge the length cap).
-  if (
-    typeof required !== 'string' ||
-    required.length > MAX_PIN_LENGTH ||
-    !EXACT_SEMVER.test(required)
-  )
-    return { kind: 'skip', reason: 'pin-not-exact' }
+  // `pluvian.json` is repository content: `version` may not even be a string.
+  if (!isExactPin(required)) return { kind: 'skip', reason: 'pin-not-exact' }
 
   return {
     kind: 'run',

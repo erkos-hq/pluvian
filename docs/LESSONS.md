@@ -456,3 +456,19 @@ REST update verbs — the rulesets API is PUT-based.
   repo's npm config" was false: `npm run` and `npx` apply the project `.npmrc`
   (`script-shell`, `node-options`) before our code starts. Docs now say the boundary governs
   only what the re-run adds.
+- **AVOID:** typing `\uXXXX` escapes for invisible characters (bidi U+202E, zero-width, U+2028/2029)
+  in a file written through the shell/editor tools: some were decoded into the RAW character on
+  the way in (the Semgrep bidi rule blocks exactly that, and a raw U+2028 inside a regex literal
+  is a syntax error — Prettier said "Unterminated regular expression literal"). **KEEP:** build
+  them in test code with `String.fromCodePoint(0x202e)`, and after writing run a scan that lists
+  every Cc/Cf/Zl/Zp character in the file (Python `unicodedata`), converting any hit back to
+  visible escape text.
+- **AVOID:** `grep -P` and `timeout` on macOS — neither exists. A `grep -lP … 2>/dev/null` bidi
+  scan silently checked nothing for hours, and a `timeout N cmd` mutation run printed no output
+  (exit 127). Use Python for character scans and `perl -e 'alarm N; exec @ARGV'` as the killer
+  (also the only way to stop a synchronous FIFO `open` that vitest's own timeout cannot
+  interrupt). A mutation check whose output you did not read proves nothing: print the exit code.
+- **KEEP:** a template/hint that names a version must take it from ONE constant and a test must
+  compare it with `package.json` — `@1` shipped in the CI templates for a whole major because
+  nothing tied the string to reality.
+
