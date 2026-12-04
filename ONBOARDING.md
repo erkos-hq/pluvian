@@ -68,7 +68,7 @@ architectural change).
 
 | Task | Command (from `packages/cli/`) |
 |---|---|
-| Check a project | `node bin/pluvian.js check <dir>` (or `npx @erkos/pluvian check`) |
+| Check a project | `node bin/pluvian.js check <dir>` (or `npx @erkos/pluvian@2 check`) |
 | Scaffold | `node bin/pluvian.js init` |
 | Unit tests | `npx vitest run` |
 | Integration | `npm run test:integration` |

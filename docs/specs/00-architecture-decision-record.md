@@ -10,9 +10,15 @@ friction) has not changed.
 ## Decision
 
 **Engine: Node.js / TypeScript, distributed via npm and run with `npx`.
-HCL parsing: a pure-npm HCL parser for v1 (no bundled native binary),
-with an optional Go `hashicorp/hcl` subprocess kept open for later if
-parser correctness demands it.**
+HCL parsing: the official `hashicorp/hcl` parser compiled to WASM
+(`@cdktf/hcl2json`), loaded in-process as data — no bundled native binary
+and no subprocess.**
+
+*As shipped (2.5.0 reconciliation): this line originally read "a pure-npm
+HCL parser for v1, with an optional Go `hashicorp/hcl` subprocess kept open
+for later". A community pure-TypeScript parser was tried and dropped (it
+returned resource metadata, not attribute bodies); the WASM build of the
+official parser replaced it, and no Go subprocess was ever needed.*
 
 ## Context
 
@@ -72,7 +78,11 @@ version runs." This is solved, not a fundamental limitation:
 importantly — the engine itself reads a `pluvian.json` file committed to
 the repository and **refuses to run** if its own version doesn't match
 the pinned version, printing the exact corrective `npx` command. See
-`/docs/specs/03-distribution-and-cli.md`. This makes governance
+`/docs/specs/03-distribution-and-cli.md`. *(As shipped, v2.5.0: the CLI no
+longer stops at that refusal — it installs the pinned version into a
+temporary directory and hands the run to it, falling back to the refusal
+when it cannot or must not; embedders such as the VS Code extension notify
+and run instead. See spec 03 §"Pin re-exec (v2.5.0)".)* This makes governance
 consistent across every developer's machine and every CI run without
 requiring a notification system, a Slack bot, or a Renovate
 configuration (those remain optional conveniences, not requirements).
@@ -116,12 +126,12 @@ categories are not re-opened one language at a time.
   because genuinely new syntax breaks the TypeScript IDE toolchain
   (autocomplete, inline type errors), and AST-only reading moves
   vocabulary validation from compile time to load time — a net
-  type-safety regression versus what `const enum` + builder validation
-  now achieves. See `/docs/specs/02-spec-dsl.md`.
+  type-safety regression versus what enums + builder validation
+  now achieve. See `/docs/specs/02-spec-dsl.md`.
 
 The single property that beat every group: **Node is already present on
 essentially every developer machine and CI runner, so
-`npx @erkos/pluvian check` is a complete, zero-install, cross-platform
+`npx @erkos/pluvian@2 check` is a complete, zero-install, cross-platform
 invocation on day one.**
 
 ## The decision depends on staying pure-JS
@@ -130,13 +140,15 @@ The cross-platform win above is a property of *pure JavaScript/TypeScript*,
 not of Node in general. The moment a native binary is bundled (e.g. a Go
 HCL parser), most of the advantage is lost: a per-OS binary matrix,
 macOS Gatekeeper/notarization, Windows `.exe` handling, and
-executable-bit handling at publish time all return. **v1 therefore ships
-no native binary** — a pure-npm HCL parser is used instead. Guard this
-boundary: adding a bundled binary "just for parser correctness" silently
-converts a clean four-platform story (Windows/macOS/Linux + CI) into a
-signing-and-bundling project. The tradeoff accepted (a community HCL
-parser may not match Terraform's parser on every edge case) is a
-*correctness* risk to track, not a portability one. See
+executable-bit handling at publish time all return. **pluvian therefore ships
+no native binary** — the official HCL parser runs as WASM, in-process,
+instead (see the supply-chain note below; the first plan, a community
+pure-npm parser, was dropped because it did not return attribute bodies).
+Guard this boundary: adding a bundled binary "just for parser correctness"
+silently converts a clean four-platform story (Windows/macOS/Linux + CI)
+into a signing-and-bundling project. Because the WASM build *is* the
+official parser, the parser-fidelity risk the pure-npm plan accepted does
+not apply; the risk to track is upstream maintenance (below). See
 `/docs/specs/03-distribution-and-cli.md`.
 
 **Supply-chain risk to track (added 2026-07).** The HCL parser used is
@@ -172,7 +184,8 @@ not currently pursued.
 ## Consequences
 
 - The spec DSL (`/docs/specs/02-spec-dsl.md`) is designed around
-  TypeScript's type system specifically — `const enum`, discriminated
+  TypeScript's type system specifically — regular `enum`s (not
+  `const enum`, see spec 02's implementation note), discriminated
   unions, and optionally `ts-pattern` for exhaustiveness in the engine
   (not the spec surface).
 - The distribution model (`/docs/specs/03-distribution-and-cli.md`) is

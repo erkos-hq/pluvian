@@ -9,8 +9,9 @@
 *(refreshed 2026-12-01 — v2.4.4)*
 
 **144 rules across 8 presets** (`coreSecurity`, `cisAws`, `cisAzure`, `cisGcp`,
-`pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~3,200 resource/data
-types** recognized across AWS, Azure, and GCP · **822 unit + 45 integration
+`pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~1,100 resource/data
+types** (1,106 measured 2026-12-04; the "~3,200" printed here until then was
+wrong — the README and resource index now generate it) recognized across AWS, Azure, and GCP · **822 unit + 45 integration
 tests** · **0 false positives since dogfood round 6**, across 35+ real
 module repos (terraform-aws-modules, terraform-google-modules, Azure/,
 cloudposse) · 3 output formats (terminal, JSON, SARIF 2.1.0) · a working
@@ -913,7 +914,8 @@ Manager/ElastiCache), OpenSearch, and MSK are governed.
 
 Engine feature-complete for static HCL governance: 801 unit + 40 integration
 tests (90 unit files), 0 false positives since dogfood round 6 across 35+ real
-module repos, ~3,200 resource/data types recognized across AWS/Azure/GCP, three
+module repos, ~1,100 resource/data types recognized across AWS/Azure/GCP
+(corrected 2026-12-04 from "~3,200"), three
 output formats (terminal, JSON, SARIF 2.1.0), **144 rules across 8 presets
 including the v2 graph layer** (multi-hop dependency-graph rules — the first
 topology-aware static Terraform controls). **Repo + CI on GitHub**

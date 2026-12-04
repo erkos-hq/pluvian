@@ -18,7 +18,7 @@ layouts work:
 
 - **Project folder directly**: `File → Open Folder` on the directory that
   contains `pluvian.json` + `.pluvian/spec.ts` (the same directory you'd
-  run `npx @erkos/pluvian check` from).
+  run `npx @erkos/pluvian@2 check` from).
 - **Parent folder / multi-root**: open a folder that *contains* pluvian
   projects in subdirectories, or add several project folders to one
   workspace (`File → Add Folder to Workspace…`). Each discovered project
@@ -62,15 +62,17 @@ palette entry explains how to scaffold one instead of erroring.
 The extension bundles the same engine version as its own package version
 (lockstep) and honors the same `pluvian.json` version pin: if the pin
 doesn't match the bundled engine, you get one notification suggesting you
-align — it never blocks the check, and the CLI/CI keep refusing on
-mismatch as they should.
+align — it never blocks the check. The CLI/CI behave differently, on
+purpose: on a mismatch the CLI installs the pinned version and re-runs the
+check with it (refusing only when it cannot), so CI verdicts always come
+from the version `pluvian.json` names.
 
 ## Troubleshooting
 
 - **"command 'pluvian.checkProject' not found"** — the workspace has no
   `pluvian.json` (root or subfolders); the friendly message says the same
   after a reload. Open a project folder or scaffold one with
-  `npx @erkos/pluvian init`.
+  `npx @erkos/pluvian@2 init`.
 - **Import squiggle in `spec.ts`** (`TS2307: Cannot find module
   '@erkos/pluvian'`) — that's the TypeScript language server, not pluvian;
   the check runs regardless. For autocomplete on the DSL, install the

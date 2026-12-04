@@ -203,7 +203,7 @@ See [use the CIS presets](./use-the-cis-presets.md) and the [rule catalog](../re
 
 ## Verifying a rule
 
-The fastest feedback loop: write the rule, run `npx @erkos/pluvian check`, confirm it fires (or passes) on a resource you control. For editor autocomplete + a compile-time check, install the types locally: `npm i -D @erkos/pluvian`, then `tsc --noEmit .pluvian/spec.ts` catches typos in resource types / attributes / ports.
+The fastest feedback loop: write the rule, run `npx @erkos/pluvian@2 check`, confirm it fires (or passes) on a resource you control. For editor autocomplete + a compile-time check, install the types locally: `npm i -D @erkos/pluvian`, then `tsc --noEmit .pluvian/spec.ts` catches typos in resource types / attributes / ports.
 
 ## See also
 

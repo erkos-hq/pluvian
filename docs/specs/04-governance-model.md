@@ -101,7 +101,7 @@ overlap and each catches what the others might miss:
 
 ```
 1. LOCAL (pre-commit hook)
-   npx @erkos/pluvian check
+   npx @erkos/pluvian@2 check
    Static HCL analysis, sub-second, no credentials needed.
    Fail-fast: developer fixes the issue before it's ever committed.
         │

@@ -49,8 +49,7 @@ the AI coding agent's own loop**: the agent runs `npx @erkos/pluvian@2 check`,
 reads the findings, and fixes them before you ever see the PR. Catch violations at
 the earliest, cheapest gate.
 
-> **v2.0.0** · 144 rules across 8 presets · 42 rule conditions · ~3,200 resource
-> types recognized (3 clouds) · 801 unit + 40 integration tests · published to npm
+> **Prose as Code** · <!-- stats:start -->**144 rules** across 8 presets · **42 rule conditions** · **1,100+ resource types** recognized (3 clouds)<!-- stats:end --> · published to npm
 > with [SLSA provenance](https://docs.npmjs.com/generating-provenance-statements)
 > · **0 false positives across 35+ real-world module repos** (3 clouds).
 

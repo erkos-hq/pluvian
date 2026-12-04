@@ -8,7 +8,7 @@ artifact in the product — see `/docs/specs/01-product-overview.md`
 ## Design rule: no bare strings for domain values
 
 Every domain concept — resource type, port, effect, tag key, region,
-environment, instance class, ACL — is a TypeScript `const enum`. This is
+environment, instance class, ACL — is a TypeScript `enum`. This is
 not a style preference; it is the mechanism that makes typos into
 compile errors instead of silent governance gaps.
 
@@ -35,7 +35,7 @@ exists precisely to stop over-engineering.
 
 | Layer | What it is | Cost | v1? |
 |---|---|---|---|
-| 1. `const enum`s | Closed vocabulary for every domain value | ~50 lines, defined once | **Yes — always** |
+| 1. `enum`s | Closed vocabulary for every domain value | ~50 lines, defined once | **Yes — always** |
 | 2. Branded types | Prevents mixing incompatible string-typed values (e.g. a `CidrBlock` used where a `TagValue` is expected) | More complex type defs, constructor functions | No — add only if type-confusion bugs actually occur |
 | 3. Discriminated unions for `Resource` | Lets TypeScript narrow resource attributes per-branch in the engine's evaluation logic | ~40 lines | Optional — nice to have in the engine, not required for the spec DSL surface |
 | 4. `ts-pattern` `.exhaustive()` | Missing-resource-case-handling becomes a **compile error** in the engine (the same exhaustiveness guarantee that sealed-type matching gives in compiled languages) | `npm install ts-pattern`, rewrite evaluation as `match()` chains | **Yes, but only in the engine's internal evaluation code — never in the spec DSL surface itself.** High value for correctness as the resource vocabulary grows. |
@@ -90,7 +90,7 @@ enum AwsResource {
   Instance      = 'aws_instance',
 }
 
-const enum Port {
+enum Port {
   SSH      = 22,
   RDP      = 3389,
   Postgres = 5432,
@@ -99,18 +99,18 @@ const enum Port {
   MongoDB  = 27017,
 }
 
-const enum Cidr {
+enum Cidr {
   Internet   = '0.0.0.0/0',
   InternetV6 = '::/0',
 }
 
-const enum Effect {
+enum Effect {
   Block           = 'block',
   Warn            = 'warn',
   RequireApproval = 'require_approval',
 }
 
-const enum Environment {
+enum Environment {
   Development = 'development',
   Staging     = 'staging',
   Production  = 'production',
@@ -126,27 +126,27 @@ enum AwsAttribute {
   DeletionProtection    = 'deletion_protection',
 }
 
-const enum Acl {
+enum Acl {
   Private         = 'private',
   PublicRead      = 'public-read',
   PublicReadWrite = 'public-read-write',
 }
 
-const enum Tag {
+enum Tag {
   Team               = 'team',
   CostCenter         = 'cost_center',
   Environment        = 'environment',
   DataClassification = 'data_classification',
 }
 
-const enum Region {
+enum Region {
   Brazil  = 'sa-east-1',
   USEast1 = 'us-east-1',
 }
 
 // Org-defined approval groups/roles — enum-backed like every other domain
 // value (a typo'd approver would silently misroute an approval gate).
-const enum Approver {
+enum Approver {
   PlatformTeam      = 'platform-team',
   SecurityArchitect = 'security-architect',
   FinOps            = 'finops',
@@ -154,8 +154,9 @@ const enum Approver {
 }
 ```
 
-> **Implementation note (v0 slice).** The engine uses regular `enum`, not
-> `const enum`. `const enum` cannot be inlined across files by the
+> **Implementation note (as shipped).** This document was first written
+> with `const enum`; the engine uses regular `enum`, and the examples above
+> show what ships. `const enum` cannot be inlined across files by the
 > esbuild/Vitest transpiler under `isolatedModules`, and it fights the
 > toolchain for zero real benefit here — regular `enum` gives the
 > *identical* typo-safety (a misspelled member is a compile error); only
