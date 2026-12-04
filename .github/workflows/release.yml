@@ -110,7 +110,9 @@ jobs:
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
       - name: Verify Open VSX credentials
-        run: npx --yes ovsx@latest verify-pat erkos
+        # ovsx is pinned exactly: these steps run with the Open VSX token, and
+        # `npx` cannot be tracked by Renovate — bump it deliberately.
+        run: npx --yes ovsx@1.4.0 verify-pat erkos
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
       # Engine first: the file:../cli link resolves deps + types from it.
@@ -136,7 +138,7 @@ jobs:
       - name: Publish to Open VSX
         run: |
           vsix="pluvian-$(node -p 'require("./package.json").version').vsix"
-          npx --yes ovsx@latest publish "$vsix"
+          npx --yes ovsx@1.4.0 publish "$vsix"
         working-directory: packages/vscode
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}

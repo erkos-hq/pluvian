@@ -1,10 +1,24 @@
+# gitleaks config.
+#
+# `[extend] useDefault = true` is what makes this a secret scanner. A --config
+# file WITHOUT it replaces gitleaks' built-in rules instead of adding to them: the
+# allowlist below alone left CI scanning with zero rules, and a planted GitHub
+# token reported "no leaks found". (tests/integration/repo-hygiene.test.ts keeps
+# it that way.)
+[extend]
+useDefault = true
+
 # gitleaks config — allowlist paths that intentionally contain fake secret
 # patterns (test fixtures for denyPlaintextLocalSecret / denyInsensitiveVariable).
 # These are NOT real secrets — the values are repeated placeholder characters.
 
+# Anchored at the END only: `.*\.tf` without `$` also hides prod.tfvars and
+# terraform.tfstate, and `\.test\.ts` also hides x.test.ts.sh. Not anchored at the
+# start on purpose: with `--no-git --source <dir>` gitleaks prefixes the path with
+# the directory. (tests/integration/repo-hygiene.test.ts checks both.)
 [allowlist]
 description = "Test fixtures with intentional fake secret patterns"
 paths = [
-  '''packages/cli/tests/integration/fixtures/.*\.tf''',
-  '''packages/cli/src/.*\.test\.ts''',
+  '''packages/cli/tests/integration/fixtures/.*\.tf$''',
+  '''packages/cli/src/.*\.test\.ts$''',
 ]

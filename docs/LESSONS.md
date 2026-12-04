@@ -471,4 +471,10 @@ REST update verbs — the rulesets API is PUT-based.
 - **KEEP:** a template/hint that names a version must take it from ONE constant and a test must
   compare it with `package.json` — `@1` shipped in the CI templates for a whole major because
   nothing tied the string to reality.
+- **AVOID:** trusting a green scanner you have never seen fail. `.gitleaks.toml` had only an
+  `[allowlist]`; in gitleaks a `--config` file without `[extend] useDefault = true` REPLACES the
+  built-in rules, so CI reported "no leaks found" with zero rules loaded — for as long as the
+  file existed. **KEEP:** prove a gate can fail (plant a fake token, expect a finding) when you
+  add or change it, and guard the config shape with a test, because the broken state is
+  indistinguishable from the working one in CI output.
 
