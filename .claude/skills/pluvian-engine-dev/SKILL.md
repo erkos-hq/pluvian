@@ -18,17 +18,15 @@ in the ADR to revisit them.
    `npx`.** Do not introduce an alternative engine language
    (native-compiled, JVM/managed-runtime, or dynamically-typed) without
    first re-reading the ADR's rejection reasoning and getting explicit
-   sign-off — the tradeoffs were already evaluated in depth. (Go remains
-   allowed for the *optional* HCL-parser subprocess only, never as the
-   engine language — see constraint 2.)
-2. **HCL parsing is a subprocess concern, not inline TypeScript parsing
-   logic**, if a Go binary is used at all. For v1, prefer a pure
-   npm/TypeScript HCL parser dependency over bundling any native binary
-   — see `/docs/specs/03-distribution-and-cli.md` §"v1 recommendation:
-   no bundled Go binary" for why (macOS Gatekeeper, cross-platform
-   binary bundling complexity). Only add a bundled Go subprocess if a
-   specific, real HCL-parsing correctness gap is found in the npm
-   parser.
+   sign-off — the tradeoffs were already evaluated in depth.
+2. **HCL parsing is the official `hashicorp/hcl` parser compiled to
+   WASM (`@cdktf/hcl2json`), loaded in-process as data.** No native
+   binary and no subprocess — see `/docs/specs/03-distribution-and-cli.md`
+   and ADR §"The decision depends on staying pure-JS" for why (macOS
+   Gatekeeper, Windows SmartScreen/EDR, a per-OS build matrix). Do not
+   add a bundled Go binary or a `postinstall` that strips quarantine
+   attributes; if the archived upstream ever bites, the mitigation is to
+   build and vendor the `.wasm` ourselves (ADR supply-chain note).
 3. **Never build a `terraform plan`-dependent code path into the local
    CLI or pre-commit flow.** Static HCL analysis only, for the reasons
    in `/docs/specs/03-distribution-and-cli.md` §"Static analysis vs
@@ -123,7 +121,8 @@ engine's internal evaluation logic. When adding a new resource type:
 Full model: `/docs/specs/02-spec-dsl.md` §"The layered type-safety
 model." Summary for engine work specifically:
 
-- **Layer 1 (`const enum`) and Layer 6 (builder validation)**: always
+- **Layer 1 (regular `enum`, not `const enum` — spec 02's implementation
+  note) and Layer 6 (builder validation)**: always
   present, no exceptions.
 - **Layer 4 (`ts-pattern` `.exhaustive()`)**: add this in the engine's
   internal evaluation logic once there are more than roughly 5 resource
@@ -166,11 +165,10 @@ tools as the non-bypassable gate. Test runner is Vitest.
 - Test the `pluvian.json` version-mismatch path explicitly — this is a
   correctness-critical code path (see "Version-enforcement" above), not
   an edge case to skip.
-- If a Go HCL-parser subprocess exists, test the subprocess
-  integration (argument passing, JSON stdout parsing, non-zero exit
-  handling) separately from rule-evaluation logic — a subprocess
-  failure and a rule violation are different failure modes and must
-  produce different CLI output (a parse error is not a "violation").
+- Test parser failure (`ParseFailed`: malformed HCL, an unreadable
+  file) separately from rule-evaluation logic — a parse failure and a
+  rule violation are different failure modes and must produce different
+  CLI output (a parse error is not a "violation").
 
 ## Output format contract
 

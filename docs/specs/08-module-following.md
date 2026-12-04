@@ -70,9 +70,9 @@ as today's multi-root isolated scopes). Findings are per-instantiation.
 | Local relative `source` | Registry / git / archive sources (surfaced) |
 | Literal caller inputs → `var.*`; sole-ref caller inputs (`var.y`) | Caller inputs that are unresolved compound expressions |
 | One level + **nested modules** (recursive, cycle-bounded) | Re-entering a dir already on the current path (surfaced) |
-| `count = 0` skip (literal or var-resolving-to-0) | `count` per-index expansion (followed once, honest) |
+| `count = 0` skip (literal or var-resolving-to-0) | `count` per-index expansion **on a module call** (followed once, honest — resource-level `count = N` does expand, v1.9.1) |
 | `for_each` over a literal map or var-resolved list/set | `for_each` that is a `toset(...)` compound or unresolvable var (followed once, no `each` bindings) |
-| `each.value` / `each.key` (sole refs) threaded into module scope | `each.value.field` (non-sole each refs inside module resources) |
+| `each.value` / `each.key` and `each.value.<field>` (a map-of-objects element) threaded into module scope — as shipped v1.9.1 | `each.value.<field>` on a scalar element (it has no fields); other compound `each` expressions |
 
 Every out-of-scope case degrades to **could-not-evaluate** (or a skip
 note) — never a false verdict. Nesting may be extended to a bounded depth
@@ -89,6 +89,10 @@ in a later tranche.
    resolvable, leave the rest unresolved (honest).
 3. **Per-instantiation isolation** — no scope bleed between two calls of
    the same module. Evaluate each call independently.
+   *As shipped (2.5.0):* isolation also covers bare `type.name` references —
+   association links and graph conditions resolve within one module
+   INSTANCE (every `.tf` file of one root, or of one call of a module), never
+   across two calls of the same module or across two roots.
 4. **Where you point pluvian** — with following, you point it at the **env
    repo** (the `module {}` calls) and it descends into the local module
    dirs. This finally makes the `env/{dev,prd}` layout — the one that gave
@@ -101,8 +105,10 @@ in a later tranche.
   not silently passed.
 - A caller input that can't be resolved leaves the module's `var`
   unresolved → the dependent check stays could-not-evaluate.
-- `count` is honored only as a presence gate (`0` → skip; anything else,
-  including unresolvable, → follow once); no per-index key expansion.
+- `count` **on a module call** is honored only as a presence gate (`0` →
+  skip; anything else, including unresolvable, → follow once); no per-index
+  key expansion. (Resource-level `count = N` expands per index since v1.9.1;
+  the integration fixture `module-count-gate` pins the module-call behavior.)
 - `for_each` is expanded only for a literal map or a var-resolved
   list/set; `toset(...)` and other compound calls, and var refs with no
   default, are followed once (no `each.*` bindings → degrade honestly).
@@ -111,8 +117,10 @@ in a later tranche.
   recursion). Independent diamond paths (two modules calling the same
   module with different inputs) ARE evaluated per-path — the cycle guard
   is a current-path test, not a global visited set.
-- `each.value.field` (non-sole each refs inside module resources) is not
-  resolved — the inner field ref degrades to `could-not-evaluate`.
+- `each.value.<field>` resolves when the `for_each` element is an object (a
+  map of objects) — as a module argument and inside a resource's own
+  `for_each` — since v1.9.1 (fixture `module-for-each-field`). Over scalars
+  there are no fields, so the ref degrades to `could-not-evaluate`.
 - This introduces **cross-file/cross-directory resolution** — a new class
   of complexity (and bugs). Built test-first, tranche by tranche, holding
   the "degrade to could-not-evaluate, never false-positive" line.
@@ -150,9 +158,10 @@ in a later tranche.
      compound, `var.x` with no default) is followed once honestly — refs to
      `each.*` inside the module degrade to `could-not-evaluate` rather than
      false expansion. An empty resolved collection skips silently.
-   - `count` per-index expansion, `each.value.field` (non-sole each refs),
-     and compound caller-input resolution remain out of scope (v1 honest
-     degradation still applies).
+   - **As shipped (2026-12-04 note):** `each.value.<field>` and resource-level
+     `count = N` expansion landed in v1.9.1 (CHANGELOG 1.9.1). Still out of
+     scope: `count` per-index expansion on a MODULE call and compound
+     caller-input resolution (honest degradation still applies).
 
 ## Definition of Done (per doc 07)
 

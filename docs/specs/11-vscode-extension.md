@@ -11,7 +11,7 @@ design; deviations from the original text are marked inline.
 
 ## The problem
 
-pluvian today has two surfaces: the CLI (`npx @erkos/pluvian init/check`) and CI
+pluvian today has two surfaces: the CLI (`npx @erkos/pluvian@2 init/check`) and CI
 (SARIF in GitHub/GitLab). Both are pipeline-shaped — findings arrive after a
 commit or a push. The gap is the edit loop: the moment an LLM (or a human)
 writes `publicly_accessible = true`, there should be a squiggle in the editor,

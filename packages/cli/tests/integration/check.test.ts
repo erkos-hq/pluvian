@@ -234,6 +234,28 @@ describe('check (end-to-end)', () => {
     }
   })
 
+  it('threads a FIELD of a module for_each element (`each.value.cidr`) — doc 08, verified not assumed', async () => {
+    const r = await check(fixture('module-for-each-field'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations).toHaveLength(1)
+      expect(r.value.passed).toBe(1)
+      expect(r.value.couldNotEvaluate).toHaveLength(0)
+      expect(r.value.violations[0]?.file).toMatch(/\(db\[bad\]\)/)
+    }
+  })
+
+  it('on a module call `count` is a presence gate: count = 2 is followed once, not per index (doc 08)', async () => {
+    const r = await check(fixture('module-count-gate'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations).toHaveLength(1)
+      expect(r.value.violations[0]?.file).toMatch(/\(db\)$/)
+      expect(r.value.violations[0]?.file).not.toMatch(/\[\d\]/)
+      expect(r.value.couldNotEvaluate).toHaveLength(0)
+    }
+  })
+
   it('AWS Config recorder settings (CIS §3.1/3.2)', async () => {
     // The good recorder has all_supported + include_global_resource_types = true
     // → passes both rules. The bad recorder has both = false → 2 violations.

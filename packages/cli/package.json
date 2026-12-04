@@ -64,7 +64,7 @@
     "gen-docs": "jiti scripts/gen-rule-docs.ts",
     "gen-examples": "jiti scripts/gen-examples.ts",
     "context": "jiti scripts/session-context.ts",
-    "check-docs": "jiti scripts/gen-rule-docs.ts && git -C ../.. diff --exit-code --quiet docs/user/reference/rules || (echo '\\nSTALE: docs/user/reference/rules differs from gen-docs output.\\nRun `npm run gen-docs` from packages/cli and commit the result.\\n' && false)",
+    "check-docs": "jiti scripts/gen-rule-docs.ts && git -C ../.. diff --exit-code --quiet docs/user/reference/rules README.md packages/cli/README.md || (echo '\\nSTALE: docs/user/reference/rules or the README stats differ from gen-docs output.\\nRun `npm run gen-docs` from packages/cli and commit the result.\\n' && false)",
     "mutation": "stryker run",
     "prepublishOnly": "npm run build",
     "prepack": "cp ../../README.md ./README.md"

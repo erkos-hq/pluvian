@@ -21,9 +21,11 @@ readEngineConfig ─► enforceVersion ─► loadSpec ─┐
                           parseTf ─► normalize┘
 ```
 
-- **readEngineConfig / enforceVersion** — read the pinned config, refuse
-  to run on a version mismatch (see `03-distribution-and-cli.md` and the
-  engine-dev skill; this is always the first thing that happens).
+- **readEngineConfig / enforceVersion** — read the pinned config and
+  detect a version mismatch (see `03-distribution-and-cli.md` and the
+  engine-dev skill; this is always the first thing that happens). The
+  engine itself refuses on a mismatch; since v2.5.0 the CLI answers that
+  refusal by re-running the pinned version (spec 03 §"Pin re-exec").
 - **loadSpec** — load `.pluvian/spec.ts`, produce validated `RuleBuilder[]`.
 - **parseTf** — read `.tf` files through the HCL parser adapter.
 - **normalize** — convert the parser's raw output into pluvian's own
@@ -193,7 +195,7 @@ Three reasons this boundary is mandatory, not optional:
 packages/cli/
 ├── bin/pluvian.js          ← thin Node entry; execs the compiled CLI
 └── src/
-    ├── vocabulary/        ← const enums (AwsResource, Port, Effect, …)
+    ├── vocabulary/        ← enums (AwsResource, Port, Effect, …)
     │                        LEAF module: depends on nothing; imported by
     │                        BOTH the spec surface and the engine. This is
     │                        what makes "add a resource type in exactly
@@ -313,14 +315,14 @@ export type EngineError =
 ### `vocabulary/` — leaf module (from `02-spec-dsl.md`, unchanged)
 
 ```typescript
-export const enum AwsResource { AwsSecurityGroup = 'aws_security_group', /* … */ }
-export const enum Port { SSH = 22, RDP = 3389, /* … */ }
-export const enum Cidr { Internet = '0.0.0.0/0', InternetV6 = '::/0' }
-export const enum Effect { Block = 'block', Warn = 'warn', RequireApproval = 'require_approval' }
-export const enum Tag { Team = 'team', CostCenter = 'cost_center', /* … */ }
-export const enum AwsAttribute { StorageEncrypted = 'storage_encrypted', /* … */ }
-export const enum Acl { Private = 'private', PublicRead = 'public-read', /* … */ }
-export const enum Environment { Development = 'development', Production = 'production', /* … */ }
+export enum AwsResource { AwsSecurityGroup = 'aws_security_group', /* … */ }
+export enum Port { SSH = 22, RDP = 3389, /* … */ }
+export enum Cidr { Internet = '0.0.0.0/0', InternetV6 = '::/0' }
+export enum Effect { Block = 'block', Warn = 'warn', RequireApproval = 'require_approval' }
+export enum Tag { Team = 'team', CostCenter = 'cost_center', /* … */ }
+export enum AwsAttribute { StorageEncrypted = 'storage_encrypted', /* … */ }
+export enum Acl { Private = 'private', PublicRead = 'public-read', /* … */ }
+export enum Environment { Development = 'development', Production = 'production', /* … */ }
 ```
 
 ### `spec/` — authored surface + the internal Rule model
@@ -529,7 +531,8 @@ As shipped (v2.1.0+), `check` is exported from the package index as the
 public engine API and takes
 `check(projectRoot, engineVersion, opts?: { enforcePin?: boolean })` —
 `enforcePin: false` lets embedders (the VS Code extension) run despite a
-pin mismatch and surface it themselves; CLI/CI keep refusing. The real
+pin mismatch and surface it themselves; the CLI re-runs the pinned
+version instead (v2.5.0), refusing only when it cannot. The real
 pipeline is written imperatively (async stages with threaded locals) —
 same railway, spelled with early returns.
 

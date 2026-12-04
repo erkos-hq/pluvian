@@ -113,7 +113,7 @@ that meet in the middle.
 The developer generating Terraform via AI is the *user*. They will not adopt a
 governance check for its own sake — but they *will* adopt a tool that their
 **AI coding agent runs in its own loop**: the agent writes Terraform, runs
-`npx @erkos/pluvian@1 check`, reads the findings, and fixes them before the
+`npx @erkos/pluvian@2 check`, reads the findings, and fixes them before the
 developer ever opens a PR. The dev's win is fewer review cycles and less
 rework, not "I love policy." This is why pluvian must be zero-install (`npx`)
 and credential-free — the agent loop only works if the check is instant and

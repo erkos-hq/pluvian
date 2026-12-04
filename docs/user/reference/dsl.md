@@ -203,7 +203,7 @@ No global bypass (no `.pluvianignore`, no `--no-check`). See [handle exceptions]
 
 Resource types, attributes, ports, tags, blocks live in typed enums under `@erkos/pluvian`:
 
-- `AwsResource`, `AzureResource`, `GcpResource`, `DataResource` — the resource types (~3200 recognized).
+- `AwsResource`, `AzureResource`, `GcpResource`, `DataResource` — the resource types (the generated [resource index](./rules/resource-index.md) has the recognized-type count).
 - `AwsAttribute`, `AzureAttribute`, `GcpAttribute`, `DataAttribute` — the flattened attribute paths.
 - `Port`, `Cidr`, `Tag`, `Acl`, `Block`, `Provisioner`, `LifecycleAttribute`, `Environment`, `Effect`, `Approver`.
 

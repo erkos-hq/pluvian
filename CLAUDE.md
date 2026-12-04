@@ -126,18 +126,21 @@ Full detail (including why WASM beats a native binary) in
    validates completeness at spec-load time. See
    `/docs/specs/02-spec-dsl.md` for the full type-safety layer model —
    **do not implement all six layers described there for v1.** Only
-   Layer 1 (const enums) and Layer 6 (builder validation) are required
+   Layer 1 (enums) and Layer 6 (builder validation) are required
    for v1. Layers 2–5 (branded types, discriminated unions,
    `ts-pattern` exhaustiveness, Zod runtime validation) are added only
    when real pain justifies them — see that doc's "which layers do I
    actually need" section before adding dependencies.
 2. **`pluvian.json`** — the version pin, living in the repository (ideally
    a monorepo — see §4). This is the single source of truth for which
-   pluvian version applies. The engine refuses to run if its own version
-   does not match `pluvian.json`'s `"version"` field, and prints the
+   pluvian version applies. When the engine's own version does not match
+   `pluvian.json`'s `"version"` field, the CLI (since v2.5.0) installs
+   the pinned version into a temporary directory and re-runs the check
+   with it; if it cannot or must not (offline, `PLUVIAN_NO_REEXEC`, a pin
+   that is not a plain `x.y.z`), it falls back to refusing and prints the
    exact `npx` command to fix it. (Since v2.1.0, embedders may pass
    `check(..., { enforcePin: false })` — the VS Code extension notifies
-   and runs instead of refusing; CLI/CI keep refusing.) **Never use
+   and runs instead of refusing.) **Never use
    `@latest` in any automated context** (CI, pre-commit) — only for
    first-time manual evaluation. See
    `/docs/specs/03-distribution-and-cli.md` §"Version pinning" for the
@@ -267,8 +270,8 @@ the full ROP pipeline (version → spec-load via jiti → parse via
 `@cdktf/hcl2json` WASM → normalize → evaluate → report) with **42+
 structurally different conditions** — including the v1.9.26–29 graph-layer
 conditions (`denyIfReachable` / `denyIfSharedWith` / `denyIfReachableAttr`)
-— across AWS, Azure, and GCP (~3,200 recognized types). Since v2.1.0 the
-package index also exports the **engine API** (`check`, `CheckReport` /
+— across AWS, Azure, and GCP (~1,100 recognized types; the generated
+resource index has the exact count). Since v2.1.0 the package index also exports the **engine API** (`check`, `CheckReport` /
 finding types, `readEngineConfig`) so embedders run the identical engine
 in-process — first consumer: `packages/vscode` (spec 11).
 

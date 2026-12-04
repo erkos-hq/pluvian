@@ -477,4 +477,14 @@ REST update verbs — the rulesets API is PUT-based.
   file existed. **KEEP:** prove a gate can fail (plant a fake token, expect a finding) when you
   add or change it, and guard the config shape with a test, because the broken state is
   indistinguishable from the working one in CI output.
-
+- **AVOID:** repeating a number by hand. "~3,200 recognized resource types" appeared in about a dozen
+  places (README, CLAUDE.md, user docs, ROADMAP, handoff, launch post) and was wrong in all of
+  them: counting the four vocabulary enums gives 1,106. The same drift hit the condition count (44
+  written, 42 real). **KEEP:** measure once, in code, and generate every copy (`readme-stats.ts` →
+  `gen-docs`), with a test that fails when a copy differs; in hand-written prose, point at the
+  generated index instead of restating the figure.
+- **AVOID:** starting a markdown line with an HTML comment that closes on the same line
+  (`> <!-- start -->**bold**…<!-- end -->`). CommonMark reads it as a raw HTML block, so the `**`
+  renders literally on GitHub/npm and Prettier rewrites the blockquote. **KEEP:** put visible text
+  before an inline marker, and check the rendered output with a real renderer, not by eye in the
+  editor.
