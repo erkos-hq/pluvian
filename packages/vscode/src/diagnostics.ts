@@ -2,6 +2,7 @@
 // mapping is fully unit-testable outside the extension host; extension.ts
 // adapts these items to vscode.Diagnostic at the boundary.
 import { Effect, type CheckReport, type Violation } from '@erkos/pluvian'
+import { inert } from './inert'
 
 export type Severity = 'error' | 'warning' | 'info' | 'hint'
 
@@ -33,30 +34,62 @@ export interface VisibilityOptions {
 /** Synthetic file for project-level findings (requireResource conditions). */
 export const PROJECT_FILE = '<project>'
 
-/** Per-hop instantiation label appended by module following (SARIF §trace). */
-const TRACE_LABEL = /\s*\([^)]*\)\s*$/
+const HOP = ' › '
+
+/** A decoded path that is absolute or climbs out with `..` (never a real trace). */
+const leavesProject = (p: string): boolean =>
+  p.startsWith('/') || /^[A-Za-z]:/.test(p) || p.split(/[/\\]/).includes('..')
 
 /**
  * The physical .tf file a finding should squiggle in. Findings inside
  * followed modules carry `<root> › <module file> (label[+key])` — the LAST
- * ` › ` hop is the file the resource lives in (same label convention the
- * SARIF renderer strips). This is for squiggle placement only; the CLI does
- * NOT parse traces to match `pluvian:ignore` directives (it records each
- * module file's directives per call under the exact trace — `cli/ignores.ts`),
- * so the Quick Fix's directive, inserted in this file, covers every call.
- * The engine escapes `%`, `›` and label delimiters in traces (`hcl/trace.ts`);
- * a module directory containing `%` or `›` therefore prints escaped here
- * (known limitation, tracked in SESSION_HANDOFF — squiggle placement only).
+ * ` › ` hop is the file the resource lives in, and the label after its last
+ * ` (` is not part of the path (the engine keeps labels paren-free, so that
+ * split is unambiguous). A root file is a raw project-relative path and a
+ * followed-module trace always ends in `)`, so anything else is returned as
+ * is. This is for squiggle placement only; the CLI does NOT parse traces to
+ * match `pluvian:ignore` directives (it records each module file's
+ * directives per call under the exact trace — `cli/ignores.ts`), so the Quick
+ * Fix's directive, inserted in this file, covers every call.
+ *
+ * The engine escapes `%` and `›` in a followed-module path (`hcl/trace.ts`)
+ * so traces stay unambiguous; the real directory is what the editor needs,
+ * so they are decoded back. Plain string operations, not a regex: the trace
+ * is built from repository content, and a lazy label regex is quadratic on
+ * a long whitespace run.
  */
 export function physicalFile(f: string): string {
-  const last = f.split(' › ').pop()!
-  return last.replace(TRACE_LABEL, '')
+  if (!f.endsWith(')')) return f
+  const hopAt = f.lastIndexOf(HOP)
+  const hop = hopAt === -1 ? f : f.slice(hopAt + HOP.length)
+  const at = hop.lastIndexOf(' (')
+  if (at === -1) return f
+  const path = hop.slice(0, at)
+  if (!path.endsWith('.tf')) return f
+  try {
+    const decoded = decodeURIComponent(path)
+    // The engine escapes every `%`, so a real trace never decodes to a way
+    // out of the project — if one ever did, show the text as printed.
+    return leavesProject(decoded) ? path : decoded
+  } catch {
+    return path
+  }
 }
 
 /** The module-following trace (raw file string) when one is present. */
 export function moduleTrace(f: string): string | undefined {
   return f.includes(' › ') ? f : undefined
 }
+
+/**
+ * Finding text mixes the spec's wording with repository names: show it inert
+ * and bounded. The body is cut ONCE, here; the suffixes (rule id, module
+ * trace) are added after, each bounded on its own, so a long message never
+ * eats the part that says which rule or which call it was.
+ */
+const BODY_MAX = 3500
+const oneLine = (s: string, max: number): string =>
+  inert(s, max, { singleLine: true })
 
 function violationSeverity(effect: Effect): Severity {
   switch (effect) {
@@ -86,9 +119,9 @@ export function mapReport(
 
   for (const v of report.violations) {
     const file = physicalFile(v.file)
-    const message = violationMessage(v)
+    const message = inert(violationMessage(v), BODY_MAX)
     if (file === PROJECT_FILE) {
-      projectLevel.push(`${message} [${v.ruleId}]`)
+      projectLevel.push(`${message} [${oneLine(v.ruleId, 100)}]`)
       continue
     }
     const trace = moduleTrace(v.file)
@@ -97,14 +130,18 @@ export function mapReport(
       line: v.line,
       severity: violationSeverity(v.effect),
       ruleId: v.ruleId,
-      message: trace ? `${message}\nmodule trace: ${trace}` : message,
+      message: trace
+        ? `${message}\nmodule trace: ${oneLine(trace, 1000)}`
+        : message,
     })
   }
 
   if (opts.showCouldNotEvaluate) {
     for (const u of report.couldNotEvaluate) {
       const file = physicalFile(u.file)
-      const message = `${u.reason} (could not evaluate — rule ${u.ruleId})`
+      const message =
+        `${inert(u.reason, BODY_MAX)} ` +
+        `(could not evaluate — rule ${oneLine(u.ruleId, 100)})`
       if (file === PROJECT_FILE) {
         projectLevel.push(message)
         continue
@@ -126,7 +163,7 @@ export function mapReport(
         line: g.line,
         severity: 'hint',
         ruleId: 'pluvian.ungoverned',
-        message: `${g.type}.${g.name} is not in pluvian's vocabulary — no rule can govern it`,
+        message: `${oneLine(`${g.type}.${g.name}`, 300)} is not in pluvian's vocabulary — no rule can govern it`,
       })
     }
   }

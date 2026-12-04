@@ -1,11 +1,21 @@
 // Extension host glue: the ONLY module that imports `vscode`. Everything
-// testable lives in the pure modules (diagnostics, engine-bridge, debounce,
-// discover).
+// testable lives in the pure modules (project-run, project-state, errors,
+// diagnostics, engine-bridge, serial-runner, inert, debounce, discover).
 import * as path from 'path'
 import * as vscode from 'vscode'
-import { type EngineError } from '@erkos/pluvian'
-import { pinMismatch, runCheck } from './engine-bridge'
-import { mapReport, type FindingItem, type Severity } from './diagnostics'
+import { initCommand, pinNotice, runCheck } from './engine-bridge'
+import { type FindingItem, type Severity } from './diagnostics'
+import { describeThrown, type ErrorItem } from './errors'
+import { inert } from './inert'
+import { runProject } from './project-run'
+import { serialRunner } from './serial-runner'
+import {
+  canOfferIgnore,
+  failurePopup,
+  statusModel,
+  type ProjectState,
+  type RunReason,
+} from './project-state'
 import { debounce } from './debounce'
 import { discoverProjects } from './discover'
 import { ignoreEdit } from './codeactions'
@@ -17,27 +27,6 @@ const SEVERITY: Record<Severity, vscode.DiagnosticSeverity> = {
   warning: vscode.DiagnosticSeverity.Warning,
   info: vscode.DiagnosticSeverity.Information,
   hint: vscode.DiagnosticSeverity.Hint,
-}
-
-function describeError(e: EngineError): string {
-  switch (e.kind) {
-    case 'ConfigNotFound':
-      return `pluvian.json not found at ${e.path}`
-    case 'ConfigInvalid':
-      return `pluvian: invalid pluvian.json (${e.path}): ${e.detail}`
-    case 'VersionMismatch':
-      return `pluvian: spec pins engine ${e.required}, this extension bundles ${e.running}`
-    case 'SpecLoadFailed':
-      return `pluvian: could not load spec (${e.path}): ${e.detail}`
-    case 'SpecInvalid':
-      return `pluvian: spec is invalid:\n${e.errors
-        .map((x) => `  rule #${x.ruleIndex}: ${x.problem}`)
-        .join('\n')}`
-    case 'PathNotFound':
-      return `pluvian: path not found: ${e.path}`
-    case 'ParseFailed':
-      return `pluvian: failed to parse ${e.file}: ${e.detail}`
-  }
 }
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -70,7 +59,7 @@ export function activate(context: vscode.ExtensionContext): void {
         void vscode.window.showInformationMessage(
           'pluvian is dormant: no pluvian.json found in this workspace ' +
             '(root or subfolders). Open a pluvian project folder, or ' +
-            'scaffold one with `npx @erkos/pluvian init`.',
+            `scaffold one with \`${initCommand()}\`.`,
         )
         return
       }
@@ -93,7 +82,9 @@ export function activate(context: vscode.ExtensionContext): void {
   status.show()
 
   let pinNotified = false
-  let running = false
+  // What each project last showed. Survives across checks so a check that
+  // FAILS (a half-typed .tf) leaves the last good findings on screen.
+  const states = new Map<string, ProjectState>()
 
   const toDiagnostic = (item: FindingItem, root: string): vscode.Diagnostic => {
     // The engine reports block-start LINES, not columns: squiggle the
@@ -116,87 +107,132 @@ export function activate(context: vscode.ExtensionContext): void {
     return diag
   }
 
-  const run = async (reason: string): Promise<void> => {
-    if (running) return
-    running = true
-    try {
-      const cfg = vscode.workspace.getConfiguration('pluvian')
-      const visibility = {
-        showCouldNotEvaluate: cfg.get<boolean>('showCouldNotEvaluate', true),
-        showUngoverned: cfg.get<boolean>('showUngoverned', false),
+  // A failed check marks the file to fix, as an Error — not as a pluvian
+  // finding: its source differs so the "ignore this rule" Quick Fix (which
+  // only acts on source === 'pluvian') never offers to ignore a syntax error.
+  const toErrorDiagnostic = (item: ErrorItem): vscode.Diagnostic => {
+    const r = item.range
+    let range = new vscode.Range(
+      r.line - 1,
+      r.column - 1,
+      r.endLine - 1,
+      r.endColumn - 1,
+    )
+    if (range.isEmpty) {
+      // No usable position: squiggle the whole line when the file is open.
+      const doc = vscode.workspace.textDocuments.find(
+        (d) => d.uri.fsPath === item.file,
+      )
+      if (doc && r.line - 1 < doc.lineCount)
+        range = doc.lineAt(r.line - 1).range
+    }
+    const diag = new vscode.Diagnostic(
+      range,
+      item.message,
+      vscode.DiagnosticSeverity.Error,
+    )
+    diag.source = 'pluvian (check failed)'
+    return diag
+  }
+
+  // Redraw every diagnostic from the remembered state. One synchronous
+  // clear-and-set, so nothing flashes empty between checks.
+  const render = (): void => {
+    const byUri = new Map<
+      string,
+      { uri: vscode.Uri; diags: vscode.Diagnostic[] }
+    >()
+    const add = (uri: vscode.Uri, diag: vscode.Diagnostic): void => {
+      const key = uri.toString()
+      const entry = byUri.get(key) ?? { uri, diags: [] }
+      entry.diags.push(diag)
+      byUri.set(key, entry)
+    }
+    for (const [root, state] of states) {
+      for (const item of state.items) {
+        add(
+          vscode.Uri.joinPath(vscode.Uri.file(root), ...item.file.split('/')),
+          toDiagnostic(item, root),
+        )
       }
+      if (state.error) {
+        add(vscode.Uri.file(state.error.file), toErrorDiagnostic(state.error))
+      }
+    }
+    diagnostics.clear()
+    for (const { uri, diags } of byUri.values()) diagnostics.set(uri, diags)
+  }
 
-      diagnostics.clear()
-      let violations = 0
-      let passed = 0
-      let couldNotEvaluate = 0
-      let errors = 0
+  const updateStatus = (): void => {
+    const model = statusModel(states, displayName)
+    status.text = model.text
+    status.tooltip = model.tooltip
+    status.backgroundColor = model.warning
+      ? new vscode.ThemeColor('statusBarItem.warningBackground')
+      : undefined
+  }
 
+  const sweep = async (reason: RunReason): Promise<void> => {
+    const cfg = vscode.workspace.getConfiguration('pluvian')
+    const visibility = {
+      showCouldNotEvaluate: cfg.get<boolean>('showCouldNotEvaluate', true),
+      showUngoverned: cfg.get<boolean>('showUngoverned', false),
+    }
+
+    let failureCount = 0
+    try {
       for (const root of projects) {
-        const label = displayName(root)
-        const outcome = await runCheck(root)
-        if (!outcome.ok) {
-          // One project failing operationally must not blank the others'
-          // diagnostics or stop the sweep — log it, popup only the first.
-          errors++
-          const msg = describeError(outcome.error)
-          output.appendLine(`[${reason}] ${label}: ${msg}`)
-          if (errors === 1) void vscode.window.showErrorMessage(msg)
-          continue
-        }
+        // Never throws: a check that cannot run (or breaks) comes back as a
+        // failed state that keeps the last good findings.
+        const result = await runProject(
+          root,
+          states.get(root),
+          displayName(root),
+          reason,
+          { runCheck, visibility },
+        )
+        states.set(root, result.state)
+        // Redraw now, not at the end: the Quick Fix guard reads `states`, and
+        // what is on screen must never lag behind it.
+        render()
+        if (result.failed) failureCount++
+        for (const line of result.log) output.appendLine(line)
 
         // Never refuse over a pin mismatch — surface it once, run anyway.
-        const mm = pinMismatch(outcome.pinnedVersion, outcome.engineVersion)
-        if (mm && !pinNotified) {
+        if (result.pin && !pinNotified) {
           pinNotified = true
-          void vscode.window.showInformationMessage(
-            `pluvian: spec pins engine ${mm.pinned}, extension bundles ${mm.running} — align to keep editor and CI verdicts identical`,
-          )
-        }
-
-        const report = outcome.report
-        violations += report.violations.length
-        passed += report.passed
-        couldNotEvaluate += report.couldNotEvaluate.length
-
-        const mapped = mapReport(report, visibility)
-        const byFile = new Map<string, vscode.Diagnostic[]>()
-        for (const item of mapped.items) {
-          const list = byFile.get(item.file) ?? []
-          list.push(toDiagnostic(item, root))
-          byFile.set(item.file, list)
-        }
-        for (const [file, diags] of byFile) {
-          diagnostics.set(
-            vscode.Uri.joinPath(vscode.Uri.file(root), ...file.split('/')),
-            diags,
-          )
-        }
-
-        output.appendLine(
-          `[${reason}] ${label}: ${report.violations.length} violation(s), ` +
-            `${report.passed} passed, ${report.couldNotEvaluate.length} could ` +
-            `not be evaluated, ${report.ungoverned.length} ungoverned`,
-        )
-        for (const line of mapped.projectLevel) output.appendLine(`  ${line}`)
-        for (const v of report.violations) {
-          output.appendLine(
-            `  ✗ ${v.resource} (${v.file}:${v.line}) — ${v.message}`,
-          )
+          void vscode.window.showInformationMessage(pinNotice(result.pin))
         }
       }
-
-      status.text =
-        `pluvian ✓ ${passed} · ✗ ${violations} · ? ${couldNotEvaluate}` +
-        (errors > 0 ? ` ⚠ ${errors}` : '')
-      status.tooltip =
-        `pluvian — ${projects.length} project(s)` +
-        (errors > 0 ? `, ${errors} failed to run` : '') +
-        ' · click to re-check'
     } finally {
-      running = false
+      // Whatever happened above, the status bar says what `states` says.
+      updateStatus()
+    }
+
+    const popup = failurePopup(reason, failureCount)
+    if (popup) {
+      void vscode.window
+        .showErrorMessage(popup, 'Show output')
+        .then((choice) => {
+          if (choice) output.show(true)
+        })
     }
   }
+
+  const runChecks = async (reason: RunReason): Promise<void> => {
+    try {
+      await sweep(reason)
+    } catch (e) {
+      // Nothing the sweep does is expected to throw (runProject catches its
+      // own); if something does, leave a trace instead of a silent no-op.
+      output.appendLine(
+        `[${reason}] unexpected error: ${inert(describeThrown(e), 4000)}`,
+      )
+    }
+  }
+
+  // One check at a time; a save made while one runs queues exactly one more.
+  const run = serialRunner(runChecks)
 
   const schedule = debounce(() => void run('file change'), DEBOUNCE_MS)
   const isTf = (doc: vscode.TextDocument): boolean =>
@@ -247,6 +283,9 @@ export function activate(context: vscode.ExtensionContext): void {
   // decision with a justification, not a dismiss button.
   const ignoreProvider: vscode.CodeActionProvider = {
     provideCodeActions: (document, range) => {
+      // While a project's check is failing, the findings on screen predate the
+      // edit that broke it — their lines may not point at the block any more.
+      if (!canOfferIgnore(states, document.uri.fsPath)) return []
       const diags = vscode.languages
         .getDiagnostics(document.uri)
         .filter(

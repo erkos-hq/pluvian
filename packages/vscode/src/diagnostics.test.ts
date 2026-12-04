@@ -113,6 +113,135 @@ describe('file resolution', () => {
     expect(physicalFile(PROJECT_FILE)).toBe(PROJECT_FILE)
   })
 
+  it('physicalFile leaves root paths with parentheses, and root directories, alone', () => {
+    expect(physicalFile('env (old)/main.tf')).toBe('env (old)/main.tf')
+    expect(physicalFile('env/prd (old)')).toBe('env/prd (old)')
+  })
+
+  it('physicalFile gives back the real directory when the engine escaped it (% and the hop mark)', () => {
+    // The engine prints `%` as %25 and `›` as %E2%80%BA in followed-module
+    // paths (hcl/trace.ts), so the trace stays unambiguous. The squiggle
+    // belongs in the REAL file.
+    expect(physicalFile('env/prd › modules/100%25/main.tf (m)')).toBe(
+      'modules/100%/main.tf',
+    )
+    expect(physicalFile('env › modules/a%E2%80%BAb/main.tf (m[k])')).toBe(
+      'modules/a›b/main.tf',
+    )
+  })
+
+  it('physicalFile never decodes into a path that leaves the project', () => {
+    // Defense in depth: the engine escapes every `%`, so this cannot arise
+    // from a real trace — but a decode must not be the way out of the root.
+    expect(physicalFile('r › %2e%2e/%2e%2e/etc/x.tf (l)')).toBe(
+      '%2e%2e/%2e%2e/etc/x.tf',
+    )
+    expect(physicalFile('r › %2Fetc/x.tf (l)')).toBe('%2Fetc/x.tf')
+  })
+
+  it('physicalFile keeps the text as printed when an escape cannot be decoded', () => {
+    expect(physicalFile('env › modules/%E0%A4%A/main.tf (m)')).toBe(
+      'modules/%E0%A4%A/main.tf',
+    )
+  })
+
+  it('physicalFile is linear on hostile traces (the old label regex took 23 s at 160k spaces)', () => {
+    const t = Date.now()
+    expect(
+      physicalFile(
+        'root › ' + ' '.repeat(200_000) + 'x (y) › modules/m/main.tf (l)',
+      ),
+    ).toBe('modules/m/main.tf')
+    physicalFile(' '.repeat(300_000) + ')')
+    physicalFile(
+      'a › m.tf (' + ' '.repeat(300_000) + '(' + ' '.repeat(300_000) + ')',
+    )
+    expect(Date.now() - t).toBeLessThan(1500)
+  })
+
+  it('findings are inert and bounded: no terminal or bidi control reaches a diagnostic message', () => {
+    const esc = String.fromCodePoint(0x1b)
+    const rlo = String.fromCodePoint(0x202e)
+    const r = mapReport(
+      report({
+        violations: [
+          violation({
+            message: `bad${esc}[2J`,
+            rationale: `why${rlo}`,
+            detail: 'x'.repeat(100_000),
+          }),
+          violation({ file: PROJECT_FILE, message: `proj${esc}[31m` }),
+        ],
+        couldNotEvaluate: [
+          {
+            ruleId: 'r',
+            resource: 'x.y',
+            file: 'a.tf',
+            line: 1,
+            reason: `opaque${esc}`,
+          },
+        ],
+        ungoverned: [
+          { type: `t${esc}`, name: `n${rlo}`, file: 'a.tf', line: 1 },
+        ],
+      }),
+      { showCouldNotEvaluate: true, showUngoverned: true },
+    )
+    expect(r.items.length).toBe(3)
+    for (const text of [...r.items.map((i) => i.message), ...r.projectLevel]) {
+      expect(text).not.toContain(esc)
+      expect(text).not.toContain(rlo)
+    }
+    expect(r.items[0]?.message.length).toBeLessThan(5000)
+    expect(r.projectLevel).toHaveLength(1)
+  })
+
+  it('a very long message is cut once, and its module trace and rule id survive', () => {
+    const long = 'x'.repeat(5000)
+    const traced = mapReport(
+      report({
+        violations: [
+          violation({
+            message: long,
+            file: 'env/prd › modules/rds/main.tf (db)',
+          }),
+        ],
+      }),
+      { showCouldNotEvaluate: true, showUngoverned: false },
+    )
+    expect(traced.items[0]?.message).toContain('module trace: env/prd ›')
+    const proj = mapReport(
+      report({
+        violations: [
+          violation({
+            file: PROJECT_FILE,
+            message: long,
+            ruleId: 'need-analyzer',
+          }),
+        ],
+      }),
+      { showCouldNotEvaluate: true, showUngoverned: false },
+    )
+    expect(proj.projectLevel[0]?.endsWith('[need-analyzer]')).toBe(true)
+  })
+
+  it('an ungoverned resource name cannot add lines to the message', () => {
+    const r = mapReport(
+      report({
+        ungoverned: [
+          {
+            type: 'aws_x',
+            name: 'n\napprovers: nobody',
+            file: 'a.tf',
+            line: 1,
+          },
+        ],
+      }),
+      { showCouldNotEvaluate: true, showUngoverned: true },
+    )
+    expect(r.items[0]?.message.split('\n')).toHaveLength(1)
+  })
+
   it('project-level findings never become editor items', () => {
     const r = mapReport(
       report({

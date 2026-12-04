@@ -115,7 +115,54 @@ diverge from the pipeline pass.
 
 Status bar item: `✓ n · ✗ n · ? n` (passed / violations / could-not-evaluate),
 clicking opens the full report in an output channel — the terminal renderer's
-information model, one click deeper.
+information model, one click deeper. `⚠ n` is appended (on a warning
+background) when `n` projects failed to run — see the next section.
+
+### When a check cannot run
+
+A check that fails operationally — a `.tf` that does not parse (the usual case:
+a half-typed line), an invalid `pluvian.json`, a spec that does not load — is
+not "no findings", and must not look like it. State is kept per project
+(`project-state.ts`); the failing check:
+
+- **keeps the last successful findings** on screen (their lines can drift while
+  the file is being edited), so one broken file never blanks the workspace;
+- puts an **Error on the file to fix** (`errors.ts`): the failing `.tf` at the
+  range HCL reports (`file:line,col-line,col`), or `pluvian.json` / the spec file
+  for config and spec failures. Its `source` is `pluvian (check failed)` — not
+  `pluvian`, so the ignore Quick Fix (which acts only on `pluvian` findings and
+  rule ids) never offers to ignore a syntax error;
+- shows `⚠ n` on the status bar, with the project and reason in the tooltip and
+  whether earlier results are still shown;
+- **interrupts only a check the person asked for**: the `Check Project` command
+  gets a popup; startup and file-change runs never do (a half-typed file would
+  otherwise raise one per save). The popup has **fixed wording** — no repository
+  text — because a notification renders `[text](command:…)` as a clickable link
+  and a file or directory name can spell one (the pin-mismatch notice quotes the
+  pin only when it is a plain version, for the same reason). The reason is on the
+  file and in the output channel, behind a "Show output" button;
+- **shows repository text inert and short** everywhere else (`inert.ts`) —
+  failure messages, finding messages, the output channel, the tooltip:
+  terminal/bidi/invisible characters become visible escapes, a name or first
+  line cannot forge a second line, and a message is cut at a bound, so a 2 MB
+  one-line parse error cannot reach the diagnostic, the tooltip or the log;
+- **withholds the ignore Quick Fix** while any failing project contains the
+  file: the findings on screen predate the edit that broke it, so an ignore
+  inserted at their line could land on a different block;
+- **never shows a stale result as current**: an unexpected exception inside a
+  check (a bug, not a verdict) becomes the same failed state — Error on
+  `pluvian.json`, `⚠` in the status bar, the stack in the output channel — and
+  the sweep carries on with the other projects (`project-run.ts`).
+
+Checks are serialized (`serial-runner.ts`): a save that arrives while one is
+running queues exactly one more run — otherwise the save that *fixes* the file
+could be dropped and leave the Error on screen. Diagnostics are redrawn after
+every project, so the screen never lags the state the Quick Fix guard reads. A missing spec file is reported
+on `pluvian.json` (its `"spec"` names it), not on the file that is not there.
+
+The next check that runs replaces the kept findings and clears the error. The
+engine's `ParseFailed` carries only the first failing file, so a second broken
+file shows up once the first is fixed.
 
 ### Version pinning
 
