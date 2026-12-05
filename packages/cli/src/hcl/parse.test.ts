@@ -762,6 +762,407 @@ module "db" {
   })
 })
 
+// E1 (2.5.0, step 7b): `each.*` belongs to the block that declares the
+// `for_each`. A module call's arguments are written in the CALLER's file, and
+// their `each.*` is that call's element — never an enclosing call's, and never
+// the element of a resource's own `for_each` inside the child. Before the fix
+// a nested call resolved its arguments against the scope of the enclosing
+// instance, which already had the OUTER element bound: `inner[x]` read the
+// outer value and a plaintext listener passed silently.
+describe('parseTf — each.* comes from the block that declares for_each (E1)', () => {
+  const listenerModule = `
+variable "proto" { type = string }
+
+resource "aws_lb_listener" "l" {
+  protocol = var.proto
+}
+`
+  /** listener protocol per instance label (`inner[x]` → `HTTP`), `?` = unresolved. */
+  const protocols = (rs: NormalizedResource[]): Record<string, string> =>
+    Object.fromEntries(
+      rs
+        .filter((x) => x.type === 'aws_lb_listener')
+        .map((x) => {
+          const label = x.file.match(/\(([^()]*)\)$/)?.[1] ?? x.file
+          const p = x.attributes.protocol
+          const key =
+            x.instanceKey !== undefined ? `${label}{${x.instanceKey}}` : label
+          return [key, p?.kind === 'literal' ? String(p.value) : '?']
+        }),
+    )
+
+  it('a nested keyed call reads its OWN element, not the enclosing one', async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`module "outer" {
+  source   = "../../modules/outer"
+  for_each = { a = "HTTPS" }
+}`),
+      'modules/outer/main.tf': `module "inner" {
+  source   = "../inner"
+  for_each = { x = "HTTP", y = "HTTPS" }
+  proto    = each.value
+}`,
+      'modules/inner/main.tf': listenerModule,
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(protocols(r.value.resources)).toEqual({
+      'inner[x]': 'HTTP',
+      'inner[y]': 'HTTPS',
+    })
+  })
+
+  it('a nested call with an unresolvable for_each binds no each.* (not the enclosing one)', async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`module "outer" {
+  source   = "../../modules/outer"
+  for_each = { a = "HTTPS" }
+}`),
+      'modules/outer/main.tf': `variable "unset" { type = map(string) }
+
+module "inner" {
+  source   = "../inner"
+  for_each = var.unset
+  proto    = each.value
+}`,
+      'modules/inner/main.tf': listenerModule,
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    // Followed once, honestly: the protocol is unknown, not the outer "HTTPS".
+    expect(protocols(r.value.resources)).toEqual({ inner: '?' })
+  })
+
+  it("a call argument is not re-read against a child resource's own for_each", async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`module "m" {
+  source   = "../../modules/inner"
+  for_each = { a = "HTTPS" }
+  proto    = each.value
+}`),
+      'modules/inner/main.tf': `variable "proto" { type = string }
+
+resource "aws_lb_listener" "l" {
+  for_each = toset(["k"])
+  protocol = var.proto
+}`,
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    // var.proto is the CALL's element ("HTTPS"), not the resource's key "k".
+    expect(protocols(r.value.resources)).toEqual({ 'm[a]{k}': 'HTTPS' })
+  })
+
+  it("a resource's unresolvable for_each binds no each.* inside a for_each'd module", async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`module "m" {
+  source   = "../../modules/inner"
+  for_each = { a = "HTTPS" }
+}`),
+      'modules/inner/main.tf': `variable "unset" { type = map(string) }
+
+resource "aws_lb_listener" "l" {
+  for_each = var.unset
+  protocol = each.value
+}`,
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    // The resource's OWN element is unknown — not the module call's "HTTPS".
+    expect(protocols(r.value.resources)).toEqual({ 'm[a]': '?' })
+  })
+
+  // An argument left unresolved was stored raw and re-read in the CHILD's
+  // scope, where `var.p` is the child's own variable: the outer field was lost.
+  it("an enclosing call's each.value.<field> passed down through a variable keeps the enclosing element", async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`module "outer" {
+  source   = "../../modules/outer"
+  for_each = { a = { p = "HTTP" } }
+  p        = each.value.p
+}`),
+      'modules/outer/main.tf': `variable "p" { type = string }
+
+module "inner" {
+  source   = "../inner"
+  for_each = { x = "HTTPS" }
+  proto    = var.p
+}`,
+      'modules/inner/main.tf': listenerModule,
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    // var.p is the OUTER element's field — the inner element is irrelevant.
+    expect(protocols(r.value.resources)).toEqual({ 'inner[x]': 'HTTP' })
+  })
+
+  it("a nested call's each.key is its own key, not the enclosing one", async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`module "outer" {
+  source   = "../../modules/outer"
+  for_each = { a = "unused" }
+}`),
+      'modules/outer/main.tf': `module "inner" {
+  source   = "../inner"
+  for_each = { HTTP = { p = "x" }, HTTPS = { p = "y" } }
+  proto    = each.key
+}`,
+      'modules/inner/main.tf': listenerModule,
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(protocols(r.value.resources)).toEqual({
+      'inner[HTTP]': 'HTTP',
+      'inner[HTTPS]': 'HTTPS',
+    })
+  })
+})
+
+// Found by the 7b security gate (pre-existing, same class as E1): an argument
+// whose each.* could not be substituted was stored raw, and a child resource
+// with its OWN for_each re-bound `each` and read the resource's element.
+describe('parseTf — a call argument never re-binds to a child resource’s for_each', () => {
+  it('valid Terraform: a field of an element that is a variable reaches the child', async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`variable "cfg" {
+  default = { protocol = "HTTP" }
+}
+
+module "m" {
+  source   = "../../modules/inner"
+  for_each = { a = var.cfg }
+  proto    = each.value.protocol
+}`),
+      'modules/inner/main.tf': `variable "proto" { type = string }
+
+resource "aws_lb_listener" "l" {
+  for_each = { web = { protocol = "HTTPS" } }
+  protocol = var.proto
+}`,
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const l = r.value.resources.find((x) => x.type === 'aws_lb_listener')
+    // The call's element is HTTP (a plaintext listener) — not the resource's HTTPS.
+    expect(l?.attributes.protocol).toEqual({ kind: 'literal', value: 'HTTP' })
+  })
+
+  it('an unresolvable call for_each leaves the argument unknown inside a keyed child resource', async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`variable "protos" { type = map(string) }
+
+module "m" {
+  source   = "../../modules/inner"
+  for_each = var.protos
+  proto    = each.value
+}`),
+      'modules/inner/main.tf': `variable "proto" { type = string }
+
+resource "aws_lb_listener" "l" {
+  for_each = toset(["HTTPS"])
+  protocol = var.proto
+}`,
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const l = r.value.resources.find((x) => x.type === 'aws_lb_listener')
+    expect(l?.attributes.protocol?.kind).toBe('unresolved')
+  })
+})
+
+// Found by the 7b quality gate (pre-existing): a caller var inside a LIST
+// argument was passed raw and read against the child's same-named variable.
+describe('parseTf — a caller var inside a list argument is the caller’s', () => {
+  it('cidrs = [var.cidr] reaches the child as the caller’s value', async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`variable "cidr" {
+  default = "0.0.0.0/0"
+}
+
+module "db" {
+  source        = "../../modules/rds"
+  allowed_cidrs = [var.cidr]
+}`),
+      'modules/rds/main.tf': `variable "cidr" {
+  default = "10.0.0.0/8"
+}
+${moduleRds}`,
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const sg = sgs(r.value.resources)[0]
+    expect(sg?.ingress[0]?.cidrBlocks[0]).toEqual({
+      kind: 'literal',
+      value: '0.0.0.0/0',
+    })
+  })
+})
+
+// Found by the 7b quality gate (pre-existing): a data source is not expanded
+// per element, but its own `for_each` still means its `each.*` is not the
+// module call's.
+describe('parseTf — a data source with its own for_each does not see the call’s each.*', () => {
+  it('an unexpanded data for_each leaves each.* unknown', async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`module "m" {
+  source   = "../../modules/ami"
+  for_each = { a = "self" }
+}`),
+      'modules/ami/main.tf': `variable "unset" { type = map(string) }
+
+data "aws_ami" "x" {
+  for_each = var.unset
+  owners   = [each.value]
+}`,
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const ami = r.value.resources.find((x) => x.type === 'data.aws_ami')
+    expect(ami).toBeDefined()
+    expect(JSON.stringify(ami)).not.toContain('"self"')
+  })
+})
+
+// Found by the 7b security gate: the unknown placeholder is itself a `var`
+// reference, so a module must never be able to give that name a value.
+describe('parseTf — the unknown argument placeholder cannot be given a value', () => {
+  const encrypted = (rs: NormalizedResource[]) =>
+    rs.find((x) => x.type === 'aws_db_instance')?.attributes.storage_encrypted
+
+  const child = (extra: string) => `variable "storage_encrypted" {}
+${extra}
+resource "aws_db_instance" "x" {
+  storage_encrypted = var.storage_encrypted
+}`
+
+  it('not by a child variable of that name', async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`variable "enc" {}
+
+module "db" {
+  source            = "../../modules/m"
+  storage_encrypted = var.enc
+}`),
+      'modules/m/main.tf':
+        child(`variable "__pluvian_unknown_module_argument__" {
+  default = true
+}`),
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(encrypted(r.value.resources)?.kind).toBe('unresolved')
+  })
+
+  it('not by a caller argument of that name', async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`variable "enc" {}
+
+module "db" {
+  source                              = "../../modules/m"
+  storage_encrypted                   = var.enc
+  __pluvian_unknown_module_argument__ = true
+}`),
+      'modules/m/main.tf': child(''),
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(encrypted(r.value.resources)?.kind).toBe('unresolved')
+  })
+
+  // Found by the 7b round-3 gates: the unknown is looked up in the CALLER's
+  // scope too, and the caller can be the root module.
+  it('not by a root variable of that name', async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]:
+        caller(`variable "__pluvian_unknown_module_argument__" {
+  default = true
+}
+
+variable "dbs" {}
+
+module "db" {
+  source            = "../../modules/m"
+  for_each          = var.dbs
+  storage_encrypted = each.value
+}`),
+      'modules/m/main.tf': child(''),
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(encrypted(r.value.resources)?.kind).toBe('unresolved')
+  })
+})
+
+// The child's own `each.*` (pluvian convention, tranche 5) is the caller's
+// element resolved where it is written — never caller text read against the
+// child's variables of the same name.
+describe('parseTf — the child’s each.* is the caller’s element', () => {
+  it('a key that is a caller ref (`toset(local.names)`, names = [var.a]) is the caller’s value in the child', async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`variable "a" {
+  default = "HTTP"
+}
+
+locals {
+  names = [var.a]
+}
+
+module "m" {
+  source   = "../../modules/l"
+  for_each = toset(local.names)
+}`),
+      'modules/l/main.tf': `variable "a" {
+  default = "HTTPS"
+}
+
+resource "aws_lb_listener" "l" {
+  protocol = each.key
+}`,
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const l = r.value.resources.find((x) => x.type === 'aws_lb_listener')
+    expect(l?.attributes.protocol).toEqual({ kind: 'literal', value: 'HTTP' })
+  })
+
+  it('for_each = { a = var.cfg } with an unset caller var is unknown in the child', async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`variable "cfg" {}
+
+module "db" {
+  source   = "../../modules/m"
+  for_each = { a = var.cfg }
+}`),
+      'modules/m/main.tf': `variable "cfg" {
+  default = true
+}
+
+resource "aws_db_instance" "x" {
+  storage_encrypted = each.value
+}`,
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const db = r.value.resources.find((x) => x.type === 'aws_db_instance')
+    expect(db?.attributes.storage_encrypted?.kind).toBe('unresolved')
+  })
+})
+
 describe('parseTf — direct (non-module) behavior', () => {
   it('returns PathNotFound when the terraform directory is missing', async () => {
     const r = await parseTf(root('./no/such/terraform/dir'))

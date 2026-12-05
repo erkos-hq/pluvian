@@ -100,8 +100,10 @@ export function readEngineConfig(
 }
 
 /**
- * The first thing the CLI does. Refuse to run on a version mismatch
- * (doc 03 / engine-dev skill). No pin configured => proceed.
+ * Compare the pin with the running engine: a mismatch is a
+ * `VersionMismatch` error, never a silent proceed. The CLI then re-runs the
+ * pinned engine, or refuses when it cannot (`cli/reexec.ts`, doc 03 §"Pin
+ * re-exec"); an embedder may pass `enforcePin: false`. No pin => proceed.
  */
 export function enforceVersion<T extends { version?: string }>(
   config: T,

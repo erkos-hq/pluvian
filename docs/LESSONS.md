@@ -488,3 +488,10 @@ REST update verbs — the rulesets API is PUT-based.
   renders literally on GitHub/npm and Prettier rewrites the blockquote. **KEEP:** put visible text
   before an inline marker, and check the rendered output with a real renderer, not by eye in the
   editor.
+- **AVOID:** taking a handoff's "fix direction" as the design. E1's note said "rebind `each.*` in a
+  clone of the caller scope"; that would have broken an enclosing call's value passed down
+  through a variable, because the caller scope legitimately holds the ENCLOSING element for
+  values that came from the enclosing call. **KEEP:** write the "this already works" guard tests
+  before the fix and run them — two of mine were red, which showed the reported bug was one
+  symptom of a wider one (arguments read in the wrong scope). A guard you never saw pass proves
+  nothing.

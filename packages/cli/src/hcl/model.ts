@@ -319,4 +319,4 @@ export const address = (r: NormalizedResource): string => `${r.type}.${r.name}`
  * instance statically.
  */
 export const displayAddress = (r: NormalizedResource): string =>
-  r.instanceKey ? `${address(r)}[${r.instanceKey}]` : address(r)
+  r.instanceKey !== undefined ? `${address(r)}[${r.instanceKey}]` : address(r)

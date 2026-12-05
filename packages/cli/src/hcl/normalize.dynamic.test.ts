@@ -281,3 +281,47 @@ describe('normalize — dynamic blocks (non-ingress/egress/tags) expanded into a
     })
   })
 })
+
+// Found by the 7b quality gate: the same own-property rule as `each.value`.
+describe('normalize — dynamic block fields are the element’s own', () => {
+  const raw = `resource "azurerm_linux_function_app" "x" {}`
+  const expand = (content: Record<string, unknown>) => {
+    const parsed = {
+      variable: { cfg: [{ default: { a: { flag: true } } }] },
+      resource: {
+        azurerm_linux_function_app: {
+          x: [
+            {
+              dynamic: {
+                settings: [{ for_each: '${var.cfg}', content: [content] }],
+              },
+            },
+          ],
+        },
+      },
+    }
+    return normalize(parsed, 'main.tf', raw, buildScope([parsed]))[0]!
+  }
+
+  it('an inherited name (`constructor`) is not a field of the element', () => {
+    const x = expand({ enabled: '${settings.value.constructor}' })
+    expect(x.attributes['settings.enabled']?.kind).not.toBe('literal')
+    expect(typeof x.attributes['settings.enabled']).not.toBe('function')
+  })
+
+  it('a `__proto__` attribute stays an attribute (no prototype change)', () => {
+    // Assigned with `out[k] = …`, a scalar under `__proto__` was silently lost.
+    const content = JSON.parse(
+      '{"__proto__": "${settings.value.flag}", "enabled": "${settings.value.flag}"}',
+    ) as Record<string, unknown>
+    const x = expand(content)
+    expect(x.attributes['settings.enabled']).toEqual({
+      kind: 'literal',
+      value: true,
+    })
+    expect(x.attributes['settings.__proto__']).toEqual({
+      kind: 'literal',
+      value: true,
+    })
+  })
+})

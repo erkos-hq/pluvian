@@ -164,6 +164,52 @@ degraded correctly). The "no concrete key" case is now an explicit flag
 binding; the child's `each.key` stays unresolved and the finding degrades to
 could-not-evaluate. Fixture: `module-each-key-unresolved`.
 
+### Fixed — a module call's `each.*` is its own element, never an enclosing call's
+
+A module call nested inside a `for_each` module resolved its arguments against
+the enclosing instance's scope, where the OUTER element was already bound. An
+inner call with `for_each = { x = "HTTP", y = "HTTPS" }` and
+`proto = each.value`, inside an outer instance whose element was `"HTTPS"`,
+gave both inner instances `"HTTPS"`: the plaintext `inner["x"]` passed with no
+finding (and an outer `"HTTP"` would have flagged both). Other cases of the
+same bug, all fixed:
+
+- a nested call's `each.key` read the outer key; a nested call with an
+  unresolvable `for_each` read the outer element instead of degrading;
+- an argument that could not be resolved at the call (`"x-${each.value}"`,
+  `"db-${count.index}"`) was kept as text and read later inside the child,
+  where a resource's own `for_each`/`count` gives `each`/`count` another
+  meaning;
+- a caller variable inside a list or a map (`cidrs = [var.cidr]`) was read
+  later against the CHILD's variable of the same name — `0.0.0.0/0` in the
+  caller could be checked as the child's default `10.0.0.0/8`;
+- an enclosing call's `each.value.<field>` passed down through a variable was
+  lost;
+- a resource with an unresolvable `for_each`, and a data source with any
+  `for_each` (data sources are not expanded), saw the module call's element.
+
+A call's arguments are now resolved where they are written (`hcl/call-args.ts`):
+`each.*` in an argument is this call's element; the caller's `var`/`local`
+references resolve in the caller's scope, inside lists and maps too; and an
+argument that still depends on `each.*` or `count.index` and cannot be worked
+out is an unknown (could-not-evaluate), never text read later. A block with its
+own `for_each` inside the module binds its own element, or none when it cannot
+be expanded. Still open: an argument that combines caller variables in an
+expression that does not work out to a plain value or list
+(`merge(var.tags, { … })`) is still read in the child's scope, as before
+(`docs/ROADMAP.md`). Fixture: `module-nested-for-each`.
+
+### Fixed — a literal-name association no longer crosses module instances or roots
+
+`bucket = "data"` links an SSE configuration to `aws_s3_bucket.data` by name. The
+lookup was project-wide, so a `for_each` instance with no SSE passed because a
+sibling instance had one, and a prod bucket passed on a dev root's SSE. A literal
+link now counts only inside the parent's own module instance. A match found only in
+another instance or root is ambiguous — every instance has a resource with that
+label, and the literal names a cloud resource, not an instance — so it is reported
+as could-not-evaluate (`mustHaveAssociated` and `denyIfAssociated` alike), never a
+pass and never a new violation. Fixture: `module-for-each-literal-sse`.
+
 ### Fixed — the VS Code extension keeps its diagnostics when a file does not parse
 
 One half-typed `.tf` made the whole check fail, and the extension answered by

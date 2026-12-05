@@ -992,6 +992,86 @@ own-the-WASM future mitigation.
   if ANY block's value matches the denylist, degrades to could-not-evaluate
   if any item is unresolved. A public grant in a later `access {}` block is
   no longer missed.
+- **Compound module-call arguments in the caller's scope** — OPEN (found in
+  2.5.0 step 7b). Since 2.5.0 a call's `each.*` and its sole `var`/`local`
+  references (at any depth in lists and maps) resolve where they are written
+  (`hcl/call-args.ts`). An argument that combines caller variables in an
+  expression that does not settle to a plain value or list
+  (`merge(var.tags, { … })`, a map-valued ternary) is still stored as text and
+  read in the CHILD's scope, so its `var.`/`local.` names the child's
+  variables — wrong only when the child has a same-named variable with a
+  value. A traversal of a caller ref (`var.cfg.p`, `local.x[0]`) is kept as
+  text too (harmless today only because the resolver cannot traverse). Not fixed in 2.5.0 because resolving it to a map would bypass the
+  partial-key `merge` semantics tags rely on. Fix: evaluate in the caller's
+  scope into a value that keeps "unknown" per key, or carry the caller scope
+  with the text.
+- **Literal-name association by cloud identifier** — OPEN. The literal link
+  (`bucket = "data"` → `aws_s3_bucket.data`) compares the literal with the
+  parent's Terraform LABEL. Comparing it with the parent's identifier
+  attribute (`bucket`, `name`) would make a cross-instance match decidable
+  instead of could-not-evaluate (2.5.0, E2).
+- **Template directives and escapes** — OPEN, **silent false pass** (found by
+  the 2.5.0 step-7b gates, pre-existing). A `%{if …}…%{else}…%{endif}`
+  directive is taken as literal text everywhere: `cidr_blocks =
+  ["%{if var.open}0.0.0.0/0%{else}10.0.0.0/8%{endif}"]` on port 22 passes
+  `denyIngress(SSH)`, and `protocol = "%{if var.tls}HTTPS%{else}HTTP%{endif}"`
+  passes `denyValue(Protocol, Http)` — the equivalent ternary is correctly
+  could-not-evaluate. Related: the resolver does not honour the `$${…}`
+  escape (`"$${each.key}"` is read as `$` + the key; Terraform yields the
+  literal text). Fix: a string with a live `%{` is unresolved unless the
+  directive is evaluated; `isInterpolated` / `tryEvalConcat` skip `$${`.
+  (In module arguments `call-args.ts` makes a directive or escape that names
+  `each.*`/`count.index` unknown; a directive on caller variables,
+  `%{if var.tls}…`, is passed on as text, so this false pass also travels
+  through module arguments.)
+- **A ref to one `for_each` instance associates every instance** — OPEN,
+  **silent false pass** (pre-existing). `RESOURCE_REF` (`graph.ts`) and the
+  association index drop the instance index: with `aws_s3_bucket.data`
+  over `toset(["a","b"])`, an SSE configuration with
+  `bucket = aws_s3_bucket.data["a"].id` makes BOTH instances pass. Fix: keep
+  a literal index as part of the association key; an index that does not
+  resolve associates no specific instance (could-not-evaluate).
+- **Resource refs passed into a module are re-scoped to the child** — OPEN,
+  false violation and possible false pass (pre-existing). Root
+  `aws_s3_bucket.this` + `module "enc" { bucket = aws_s3_bucket.this.id }`
+  + a child SSE with `bucket = var.bucket`: the root bucket gets a **false
+  violation** from `mustHaveAssociated(SSE, bucket)`, because the child's
+  ref is looked up in the child's instance; if the child also declares an
+  `aws_s3_bucket.this` without SSE, that one **falsely passes**. Fix: carry
+  the instance a ref was written in with the ref (a scope-qualified ref)
+  when a module argument passes it on. (Since 2.5.0 a ref that reaches the
+  argument through a scalar caller `local` is unknown, so could-not-evaluate;
+  one held in a list — written in the argument or in a `local` — still hits
+  this.)
+- **Availability: unbounded resolver output and spread pushes** — OPEN
+  (pre-existing, found by the 2.5.0 step-7b security gate; a crash, never a
+  pass). (a) `tryEvalFunctionCall` / `resolveArrayLiteral` build a whole
+  `flatten`/`concat` result before anything checks its size: a root resource
+  with `for_each` over 400 keys and `cidr_blocks = flatten([local.big × 200])`
+  (5,000-element `local.big`) runs V8 out of heap — inside VS Code that kills
+  the extension host. Since 2.5.0 what a module caller writes is worked out
+  once per caller scope (`call-args.ts`), but an argument that names
+  `each.*` depends on the element, so it is still worked out per instance,
+  with the same unbounded output: 400 keys × `concat(flatten([local.big ×
+  200]), [each.key])` takes ~15 s (slow, not out of memory — each result is
+  dropped). Resource attributes are not bounded at all.
+  (b) `parse.ts` collects bindings with `push(...list)`, which throws
+  `RangeError: Maximum call stack size exceeded` at about 250k bindings
+  (500 module instances × 500 locals). (c) Whole-scope copies per instance:
+  a resource `for_each` instance, a data source with `for_each` (even at
+  root, where there is no `each.*` to drop) and a module call whose argument
+  names `each.*` each copy the scope — 10,000 instances × 10,000 locals
+  takes seconds. (d) A module caller's sole ref is remembered per hops
+  left, so on a very dense ref graph (1,000 locals, each listing hundreds
+  of the others) each is worked out up to 17 times: ~1 s. Fix: a size
+  budget inside the resolver's list functions (stop past a bound →
+  unresolved), `for … of` pushes (or `concat`), no copy when there is
+  nothing to drop (or one copy per caller scope with `each.*` re-bound),
+  and a memo key that drops the hops when a result was not cut short.
+- **`eslint-plugin-security` in the lint gate** — OPEN (tooling). The
+  code-quality agent's description names it, but `packages/cli/eslint.config.js`
+  runs only typescript-eslint's recommended rules. Add the plugin, or fix the
+  agent's description.
 
 **Open — low priority:**
 

@@ -475,7 +475,10 @@ function resolveValue(raw: unknown, scope: Scope, depth = 8): NormalizedValue {
         typeof eachVal === 'object' &&
         !Array.isArray(eachVal)
       ) {
-        const fieldVal = (eachVal as Record<string, unknown>)[ef[1]!]
+        // Own fields only: `each.value.constructor` is not a field.
+        const fieldVal = Object.hasOwn(eachVal, ef[1]!)
+          ? (eachVal as Record<string, unknown>)[ef[1]!]
+          : undefined
         if (fieldVal !== undefined)
           return resolveValue(fieldVal, scope, depth - 1)
       }
@@ -731,11 +734,19 @@ export function resolveListExpr(
   return undefined
 }
 
+/**
+ * The variable name pluvian reserves for an unknown module argument
+ * (`call-args.ts`, `UNKNOWN_ARGUMENT` = `${var.<this>}`). It is never bound in
+ * any scope: a declaration of that name would give every unknown a value.
+ */
+export const RESERVED_UNKNOWN_VARIABLE = '__pluvian_unknown_module_argument__'
+
 /** Collect `variable` defaults and `locals` from all parsed files. */
 export function buildScope(roots: Hcl2JsonRoot[]): Scope {
   const scope: Scope = new Map()
   for (const root of roots) {
     for (const [name, blocks] of Object.entries(root.variable ?? {})) {
+      if (name === RESERVED_UNKNOWN_VARIABLE) continue
       const b = asObject(Array.isArray(blocks) ? blocks[0] : undefined)
       if ('default' in b) scope.set(`var.${name}`, b.default)
     }
@@ -896,6 +907,29 @@ function inlineBlocks(
   return Array.isArray(raw) ? raw.map((i) => mapIngressObj(i, scope)) : []
 }
 
+/**
+ * The value an expression resolves to in `scope`, when the resolver can
+ * settle it to a literal (sole refs, `each.value.<field>`, single-interp
+ * concatenation, the conservative ternary, modelled function calls);
+ * `undefined` otherwise. Used where a caller's expression must be evaluated
+ * in the CALLER's scope before the child reads it (`call-args.ts`).
+ */
+export function resolveLiteral(
+  raw: unknown,
+  scope: Scope,
+): Scalar | readonly Scalar[] | undefined {
+  const v = resolveValue(raw, scope)
+  return v.kind === 'literal' ? v.value : undefined
+}
+
+/** A copy of `scope` without `each.*` — for a block whose own element is unknown. */
+const withoutIteration = (scope: Scope): Scope => {
+  const out = new Map(scope)
+  out.delete('each.key')
+  out.delete('each.value')
+  return out
+}
+
 /** Follow a sole var/local/each reference to its raw resolved value. */
 export function resolveRaw(
   raw: unknown,
@@ -1037,7 +1071,12 @@ function substituteValue(v: unknown, iterator: string, el: unknown): unknown {
     const field = new RegExp(
       `^\\$\\{${it}\\.value\\.([A-Za-z0-9_-]+)\\}$`,
     ).exec(v)
-    if (field) return asObject(el)[field[1] as string]
+    if (field) {
+      // Own fields only: `<iterator>.value.constructor` is not a field.
+      const obj = asObject(el)
+      const name = field[1] as string
+      return Object.hasOwn(obj, name) ? obj[name] : undefined
+    }
     if (v === `\${${iterator}.value}`) return el
     return v
   }
@@ -1049,12 +1088,14 @@ const substituteIterator = (
   content: Record<string, unknown>,
   iterator: string,
   el: unknown,
-): Record<string, unknown> => {
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(content))
-    out[k] = substituteValue(v, iterator, el)
-  return out
-}
+): Record<string, unknown> =>
+  // fromEntries defines own properties: a `__proto__` key stays a key.
+  Object.fromEntries(
+    Object.entries(content).map(([k, v]) => [
+      k,
+      substituteValue(v, iterator, el),
+    ]),
+  )
 
 /**
  * `dynamic "ingress" { content { ... } }` blocks. When the `for_each`
@@ -2767,14 +2808,18 @@ export function normalize(
       for (const el of elements) {
         // Per-instance scope: copy the caller's scope so each.* bindings are
         // isolated to this instance (do NOT mutate the shared scope).
-        const instScope = new Map(scope)
-        // Synthetic '?' marks an UNRESOLVABLE for_each → follow once with no
-        // each.* bindings and no instanceKey (one instance, honest).
-        if (el.key !== '?' && el.key !== '') {
+        // An UNRESOLVABLE for_each (`unkeyed`) → follow once with no each.*
+        // and no instanceKey (one instance, honest). The binding is REMOVED,
+        // not just left unset: inside a for_each'd module the scope carries
+        // the module call's element, and this block's `each.*` is its own
+        // (unknown) element, never the call's (E1). Decided by the marker,
+        // never the key text — a real key `""` or `"?"` is still an element.
+        const instScope = el.unkeyed ? withoutIteration(scope) : new Map(scope)
+        if (!el.unkeyed) {
           instScope.set('each.value', el.value)
           instScope.set('each.key', el.key)
         }
-        const instanceKey = el.key !== '' && el.key !== '?' ? el.key : undefined
+        const instanceKey = el.unkeyed ? undefined : el.key
         out.push(
           normalizeOne(
             type,
@@ -2809,6 +2854,10 @@ export function normalize(
     for (const [name, blocks] of Object.entries(byName)) {
       const block = (Array.isArray(blocks) ? blocks[0] : blocks) as
         Record<string, unknown> | undefined
+      // Not expanded — but a data source with its own `for_each` has its own
+      // (here unknown) `each.*`, never the enclosing module call's element.
+      const dataScope =
+        block?.for_each !== undefined ? withoutIteration(scope) : scope
       out.push(
         normalizeOne(
           dataType,
@@ -2816,7 +2865,7 @@ export function normalize(
           block,
           file,
           findDataLine(rawText, type, name),
-          scope,
+          dataScope,
           environmentOverride,
           pd,
           undefined,
