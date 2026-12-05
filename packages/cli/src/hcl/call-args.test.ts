@@ -3,6 +3,8 @@ import { bindCallArguments, callArgument, UNKNOWN_ARGUMENT } from './call-args'
 import type { ForEachElement, Scope } from './normalize'
 
 const el = (key: string, value: unknown): ForEachElement => ({ key, value })
+/** `${<expr>}` — built without a template escape (CodeQL reads `\$` as a regexp escape). */
+const interp = (expr: string): string => '${' + expr + '}'
 const UNKEYED: ForEachElement = { key: '?', value: undefined, unkeyed: true }
 
 // The caller's scope when the caller is itself a for_each instance: it holds
@@ -283,7 +285,8 @@ describe('callArgument — bounded work', () => {
   // on how many hops were left when it was first computed.
   it('a result does not depend on the order of the arguments', () => {
     const s = new Map<string, unknown>([['local.l0', 'x']])
-    for (let i = 1; i <= 18; i++) s.set(`local.l${i}`, [`\${local.l${i - 1}}`])
+    for (let i = 1; i <= 18; i++)
+      s.set(`local.l${i}`, [interp(`local.l${i - 1}`)])
     const child: Scope = new Map()
     bindCallArguments(
       child,
@@ -303,7 +306,9 @@ describe('callArgument — bounded work', () => {
     const s = new Map<string, unknown>([
       ['local.big', Array.from({ length: 5000 }, (_, i) => `v${i}`)],
     ])
-    const arg = `\${flatten([${Array<string>(60).fill('local.big').join(', ')}])}`
+    const arg = interp(
+      `flatten([${Array<string>(60).fill('local.big').join(', ')}])`,
+    )
     const start = performance.now()
     for (let i = 0; i < 300; i++) {
       const child: Scope = new Map()

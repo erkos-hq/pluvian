@@ -52,7 +52,7 @@ import {
  * (could-not-evaluate), the association index treats it as an unresolvable
  * var chain (never a bogus resource ref), and it overrides the child's default.
  */
-export const UNKNOWN_ARGUMENT = `\${var.${RESERVED_UNKNOWN_VARIABLE}}`
+export const UNKNOWN_ARGUMENT = '${var.' + RESERVED_UNKNOWN_VARIABLE + '}'
 
 /** The scope key the unknown names. Never bound (see `RESERVED_UNKNOWN_VARIABLE`). */
 const UNKNOWN_KEY = `var.${RESERVED_UNKNOWN_VARIABLE}`
