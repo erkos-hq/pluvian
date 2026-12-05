@@ -489,3 +489,147 @@ describe('evaluate — cross-resource links across FILES of one module instance'
     expect(r.violations).toHaveLength(1)
   })
 })
+
+// E2 (2.5.0, step 7b): a literal-name link (`bucket = "data"` naming
+// `aws_s3_bucket.data`) was looked up project-wide, so one module instance's
+// or root's child satisfied a same-named parent everywhere — a for_each
+// instance with no SSE passed because a sibling instance had one, and a prod
+// bucket passed on the strength of a dev root's SSE. The link now counts only
+// inside the parent's own module instance. A literal match found ONLY in
+// another instance is ambiguous (the label exists in every instance, and a
+// literal names a cloud resource, not an instance), so it degrades to
+// could-not-evaluate — never a silent pass, never a new violation.
+describe('evaluate — literal-name links are scoped to the module instance (E2)', () => {
+  const lit = (v: string): NormalizedValue => ({ kind: 'literal', value: v })
+  const at = (r: NormalizedResource, file: string): NormalizedResource => ({
+    ...r,
+    file,
+  })
+  const sseRule: Rule = {
+    id: 's3-sse',
+    target: { kind: 'resource', types: [AwsResource.S3Bucket] },
+    conditions: [
+      {
+        kind: 'mustHaveAssociated',
+        childType: AwsResource.S3BucketServerSideEncryptionConfiguration,
+        via: AwsAttribute.Bucket,
+      },
+    ],
+    effect: Effect.Block,
+    message: 'sse',
+  }
+  const noInlineRule: Rule = {
+    id: 'iam-user-no-inline',
+    target: { kind: 'resource', types: [AwsResource.IamUser] },
+    conditions: [
+      {
+        kind: 'denyIfAssociated',
+        childType: AwsResource.IamUserPolicy,
+        via: AwsAttribute.User,
+      },
+    ],
+    effect: Effect.Warn,
+    message: 'no inline policy',
+  }
+  const bucket = base(AwsResource.S3Bucket, 'data')
+  const sse = base(
+    AwsResource.S3BucketServerSideEncryptionConfiguration,
+    'enc',
+    {
+      bucket: lit('data'),
+    },
+  )
+  const user = base(AwsResource.IamUser, 'app')
+  const inline = base(AwsResource.IamUserPolicy, 'p', { user: lit('app') })
+  const A = 'env/prd › modules/s3/main.tf (m[a])'
+  const B = 'env/prd › modules/s3/main.tf (m[b])'
+
+  it('a for_each instance without its own SSE does not pass on a sibling instance’s', () => {
+    const r = evaluate([sseRule], [at(bucket, A), at(sse, A), at(bucket, B)])
+    expect(r.violations).toHaveLength(0)
+    expect(r.passed).toBe(1)
+    expect(r.couldNotEvaluate).toHaveLength(1)
+    expect(r.couldNotEvaluate[0]?.file).toBe(B)
+    expect(r.couldNotEvaluate[0]?.reason).toMatch(
+      /another module instance or root/,
+    )
+  })
+
+  it('a prod bucket does not pass on a dev root’s SSE', () => {
+    const r = evaluate(
+      [sseRule],
+      [at(bucket, 'env/prd/main.tf'), at(sse, 'env/dev/main.tf')],
+    )
+    expect(r.passed).toBe(0)
+    expect(r.violations).toHaveLength(0)
+    expect(r.couldNotEvaluate).toHaveLength(1)
+  })
+
+  it('denyIfAssociated: an inline policy in another root does not flag this user — it is unknown', () => {
+    const r = evaluate(
+      [noInlineRule],
+      [at(user, 'env/prd/main.tf'), at(inline, 'env/dev/main.tf')],
+    )
+    expect(r.violations).toHaveLength(0)
+    expect(r.couldNotEvaluate).toHaveLength(1)
+  })
+
+  it('still links inside one instance, across its files', () => {
+    const r = evaluate(
+      [sseRule, noInlineRule],
+      [
+        at(bucket, 'tf/storage.tf'),
+        at(sse, 'tf/encryption.tf'),
+        at(user, 'tf/iam.tf'),
+        at(inline, 'tf/policies.tf'),
+      ],
+    )
+    expect(r.passed).toBe(1) // the bucket
+    expect(r.violations).toHaveLength(1) // the user's inline policy
+    expect(r.couldNotEvaluate).toHaveLength(0)
+  })
+
+  it('each instance with its own SSE passes on its own', () => {
+    const r = evaluate(
+      [sseRule],
+      [at(bucket, A), at(sse, A), at(bucket, B), at(sse, B)],
+    )
+    expect(r.passed).toBe(2)
+    expect(r.couldNotEvaluate).toHaveLength(0)
+  })
+})
+
+describe('evaluate — a literal carrying NUL never links (scope-key hardening)', () => {
+  it('a crafted literal cannot forge a link into another module instance', () => {
+    // Instance keys join their parts with NUL; a root directory named like a
+    // module trace plus a literal `" (m[b])<NUL>data"` would otherwise land on
+    // instance m[b]'s key for `data`.
+    const NUL = String.fromCodePoint(0)
+    const rule: Rule = {
+      id: 's3-sse',
+      target: { kind: 'resource', types: [AwsResource.S3Bucket] },
+      conditions: [
+        {
+          kind: 'mustHaveAssociated',
+          childType: AwsResource.S3BucketServerSideEncryptionConfiguration,
+          via: AwsAttribute.Bucket,
+        },
+      ],
+      effect: Effect.Block,
+      message: 'sse',
+    }
+    const bucket: NormalizedResource = {
+      ...base(AwsResource.S3Bucket, 'data'),
+      file: 'env/prd › modules/s3/main.tf (m[b])',
+    }
+    const forged: NormalizedResource = {
+      ...base(AwsResource.S3BucketServerSideEncryptionConfiguration, 'enc', {
+        bucket: { kind: 'literal', value: ` (m[b])${NUL}data` },
+      }),
+      file: 'env/prd › modules/s3/main.tf',
+    }
+    const r = evaluate([rule], [bucket, forged])
+    expect(r.passed).toBe(0)
+    expect(r.violations).toHaveLength(1)
+  })
+})

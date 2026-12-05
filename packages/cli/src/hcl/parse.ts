@@ -4,6 +4,7 @@ import { parse as hcl2json } from '@cdktf/hcl2json'
 import { Result, ok, err } from '../result/result'
 import { EngineError } from '../result/errors'
 import { traceLabel, tracePath, traceRootDir, traceRootPath } from './trace'
+import { bindCallArguments } from './call-args'
 import {
   NormalizedResource,
   NormalizedOutput,
@@ -19,7 +20,6 @@ import {
   normalizeSettings,
   collectUngoverned,
   buildScope,
-  resolveRaw,
   countIsZero,
   expandForEach,
   providerDefaults,
@@ -363,23 +363,16 @@ async function followModules(
           const moduleScope = buildScope(
             parsedModule.value.map((f) => f.parsed),
           )
-          for (const [name, value] of Object.entries(block)) {
-            if (MODULE_META.has(name)) continue
-            const resolved = resolveRaw(value, callerScope)
-            moduleScope.set(
-              `var.${name}`,
-              resolved !== undefined ? resolved : value,
-            )
-          }
-          // Thread each.* into the module scope when expanded from for_each.
-          // An `unkeyed` element (no for_each, or an unresolvable one) has no
-          // each.*: binding the synthetic '?' would hand the child a literal
-          // that no rule objects to, so the check would pass silently instead
-          // of degrading to could-not-evaluate.
-          if (!el.unkeyed) {
-            moduleScope.set('each.value', el.value)
-            moduleScope.set('each.key', el.key)
-          }
+          // Arguments are the CALLER's text: their each.* is THIS element and
+          // they resolve in the caller's scope, never an enclosing call's
+          // element (E1). The element itself is threaded in as each.* when
+          // keyed; never when unkeyed (`call-args.ts`).
+          bindCallArguments(
+            moduleScope,
+            Object.entries(block).filter(([name]) => !MODULE_META.has(name)),
+            el,
+            callerScope,
+          )
           // Provider defaults for this module dir, merged with the inherited
           // chain: the child's own provider blocks (resolved against the
           // child's scope) override the inherited defaults on key conflicts.

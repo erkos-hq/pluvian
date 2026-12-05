@@ -1,6 +1,6 @@
 ---
 name: pluvian-engine-dev
-description: Use this skill when implementing or modifying pluvian's own engine code (the TypeScript CLI package, HCL parsing integration, rule evaluation logic, version-pinning enforcement, or CI/pre-commit distribution mechanics) as opposed to writing a governance spec file. Triggers on work inside packages/cli/src/, bin/pluvian.js, the HCL parser subprocess wrapper, or requests to add a new resource type, evaluation condition, or output format to pluvian itself. For editing .pluvian/spec.ts rule content, use pluvian-spec-authoring instead.
+description: Use this skill when implementing or modifying pluvian's own engine code (the TypeScript CLI package, HCL parsing integration, rule evaluation logic, version-pinning enforcement, or CI/pre-commit distribution mechanics) as opposed to writing a governance spec file. Triggers on work inside packages/cli/src/, bin/pluvian.js, the HCL parser integration (`@cdktf/hcl2json` WASM, in-process), or requests to add a new resource type, evaluation condition, or output format to pluvian itself. For editing .pluvian/spec.ts rule content, use pluvian-spec-authoring instead.
 ---
 
 # pluvian Engine Development
@@ -70,32 +70,36 @@ flow. The hard rules — do not violate without re-reading that doc:
 6. **Result library:** neverthrow or a hand-rolled `Result<T,E>`. **Not
    fp-ts** — see the doc for why (contributor readability).
 
-## Version-enforcement is the first thing the CLI entry point does
+## Version enforcement: the pinned version is the one that runs
 
-Before doing anything else — before parsing arguments, before touching
-the filesystem for HCL — the CLI must read `pluvian.json` (if present)
-and compare its own version. If mismatched, print the exact corrective
-`npx` command and exit non-zero immediately. Do not let this check be
-skippable via a flag; a governance tool with a silent bypass for its own
-version-consistency guarantee has defeated its own purpose.
+Before evaluating anything, the engine reads `pluvian.json` (if present)
+and compares its `version` with its own. `enforceVersion` is a total
+function: a mismatch is `err({ kind: 'VersionMismatch', required, running })`
+on the failure track, never a silent proceed.
 
-```typescript
-async function enforceVersion(): Promise<void> {
-  const config = readEngineConfig()
-  if (!config?.version) return
-  const running = ENGINE_VERSION
-  const required = config.version
-  if (running === required) return
-  console.error(`
-✗ pluvian version mismatch
-  required: ${required} (from pluvian.json)
-  running:  ${running}
+What the caller does with that error (as shipped, v2.5.0 — full detail in
+`/docs/specs/03-distribution-and-cli.md` §"Pin re-exec (v2.5.0)"):
 
-  run: npx @erkos/pluvian@${required} check
-`)
-  process.exit(1)
-}
-```
+- **The CLI** (`src/cli/reexec.ts`) installs the exact pinned version into
+  a fresh temp directory (`npm install --prefix … --ignore-scripts`) and
+  hands it the same arguments, so the pinned engine produces the verdict.
+  The directory is empty, or holds only a copy of the project's `.npmrc`
+  when `npx` itself fetched this engine with that config (the re-run
+  trusts the project's npm config only if the first hop already did).
+  When it cannot or must not — for example offline, a pin that is not a
+  strict `x.y.z[-prerelease]`, an affirmative `PLUVIAN_NO_REEXEC` (any
+  value but empty, `0`, `false`, `no`, `off`), a re-run that would loop
+  (`PLUVIAN_REEXEC_FROM` already set), a temp directory that cannot be made
+  or passed safely, a failed install; `reexec.ts` has the full list — it
+  falls back to the refusal and exits non-zero. The refusal prints the exact
+  corrective `npx` command, or, for a pin that is not an exact version,
+  says the pin must be one (`report.ts`: no command is built from it).
+- **Embedders** (the VS Code extension) pass `check(…, { enforcePin: false })`
+  and surface the mismatch themselves (notify and run in-process).
+
+Never add a path that runs a *different* version than the pin without
+saying so. `PLUVIAN_NO_REEXEC` is not a bypass: it turns the re-run into the
+refusal. Test the mismatch path explicitly (see Testing conventions).
 
 ## Adding a new resource type to the evaluation vocabulary
 
@@ -163,7 +167,7 @@ tools as the non-bypassable gate. Test runner is Vitest.
   exactly what the condition matches. Write these fixtures first (the
   red step).
 - Test the `pluvian.json` version-mismatch path explicitly — this is a
-  correctness-critical code path (see "Version-enforcement" above), not
+  correctness-critical code path (see "Version enforcement" above), not
   an edge case to skip.
 - Test parser failure (`ParseFailed`: malformed HCL, an unreadable
   file) separately from rule-evaluation logic — a parse failure and a

@@ -256,6 +256,32 @@ describe('check (end-to-end)', () => {
     }
   })
 
+  it('E1: a nested keyed module call reads its own each.value, not the enclosing call’s', async () => {
+    // Before 2.5.0 both inner instances read the outer "HTTPS": 0 violations,
+    // 0 could-not-evaluate — the plaintext inner[x] passed silently.
+    const r = await check(fixture('module-nested-for-each'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations).toHaveLength(1)
+      expect(r.value.violations[0]?.file).toMatch(/\(inner\[x\]\)$/)
+      expect(r.value.passed).toBe(1)
+      expect(r.value.couldNotEvaluate).toHaveLength(0)
+    }
+  })
+
+  it('E2: a for_each instance without its own SSE does not pass on a sibling’s literal-name link', async () => {
+    // Before 2.5.0 m[b] passed because m[a]'s SSE names "data" literally.
+    // The match is outside m[b]'s instance, so it is an honest unknown.
+    const r = await check(fixture('module-for-each-literal-sse'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations).toHaveLength(0)
+      expect(r.value.passed).toBe(1)
+      expect(r.value.couldNotEvaluate).toHaveLength(1)
+      expect(r.value.couldNotEvaluate[0]?.file).toMatch(/\(m\[b\]\)$/)
+    }
+  })
+
   it('AWS Config recorder settings (CIS §3.1/3.2)', async () => {
     // The good recorder has all_supported + include_global_resource_types = true
     // → passes both rules. The bad recorder has both = false → 2 violations.

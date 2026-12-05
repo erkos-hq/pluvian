@@ -176,3 +176,19 @@ describe('normalize — var/local resolution', () => {
     })
   })
 })
+
+// The unknown module argument is itself a `var` ref: its name is never bound.
+describe('buildScope — the reserved unknown-argument name', () => {
+  it('a variable declared with that name is not bound', () => {
+    const scope = buildScope([
+      {
+        variable: {
+          __pluvian_unknown_module_argument__: [{ default: true }],
+          ok: [{ default: 1 }],
+        },
+      } as never,
+    ])
+    expect(scope.has('var.__pluvian_unknown_module_argument__')).toBe(false)
+    expect(scope.get('var.ok')).toBe(1)
+  })
+})

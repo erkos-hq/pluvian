@@ -92,7 +92,22 @@ in a later tranche.
    *As shipped (2.5.0):* isolation also covers bare `type.name` references —
    association links and graph conditions resolve within one module
    INSTANCE (every `.tf` file of one root, or of one call of a module), never
-   across two calls of the same module or across two roots.
+   across two calls of the same module or across two roots. A literal-name
+   link (`bucket = "data"`) also counts only within the instance; a match
+   found only in another instance is reported as could-not-evaluate.
+   *As shipped (2.5.0, E1):* a call's arguments are resolved where they are
+   written (`hcl/call-args.ts`) — their `each.*` is that call's element
+   (its key and value resolved in the caller's scope), never an enclosing
+   call's; their sole `var`/`local` refs resolve in the
+   caller's scope at any depth of a list or map; and an argument that still
+   depends on `each.*` or `count.index` and cannot be worked out is an
+   unknown (could-not-evaluate). The child module still sees the call's
+   `each.*` directly (the pluvian convention in tranche 5), but a resource
+   with its own `for_each` binds its own element, or none when that
+   `for_each` is unresolvable, and a data source with a `for_each` (not
+   expanded) has no `each.*`. Carried: a compound argument that does not
+   settle to a plain value (`merge(var.tags, { … })`) is still read in the
+   child's scope (ROADMAP, "Compound module-call arguments").
 4. **Where you point pluvian** — with following, you point it at the **env
    repo** (the `module {}` calls) and it descends into the local module
    dirs. This finally makes the `env/{dev,prd}` layout — the one that gave

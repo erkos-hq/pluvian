@@ -167,19 +167,22 @@ type Associations = Map<string, Set<string>>
 type UnresolvableCandidates = Map<string, number>
 
 /**
- * Literal-name link index: a literal string value -> the set of
- * `childType|viaAttr` pairs whose `via` attribute carries that literal.
- * Used to close the C6 "literal-name association" gap — a child that
- * references its parent by a literal string matching the parent's
- * Terraform label (e.g. `bucket = "data"` for `aws_s3_bucket.data`),
- * rather than by a resource ref. The match is queried as
- * `literalLinks.get(parent.name)?.has(childType|viaAttr)` — the label is
- * unique per type+module, and the `childType|viaAttr` key prevents an
- * unrelated attr/type carrying the same literal from cross-linking.
- * Heuristic (the literal could theoretically name a different resource
- * of the same cloud identifier), but the common Terraform pattern of
- * naming a resource to match its cloud identifier makes this reliable
- * in practice; the status quo was a false violation on the parent.
+ * Literal-name link index: a key -> the set of `childType|viaAttr` pairs
+ * whose `via` attribute carries a literal string. Used to close the C6
+ * "literal-name association" gap — a child that references its parent by a
+ * literal string matching the parent's Terraform label (e.g.
+ * `bucket = "data"` for `aws_s3_bucket.data`), rather than by a resource
+ * ref. Heuristic (the literal names a cloud resource, which usually but not
+ * always shares the label); the `childType|viaAttr` pair keeps an unrelated
+ * attr/type carrying the same literal from cross-linking.
+ *
+ * Two indexes (E2, 2.5.0): `literalLinks` is keyed by the child's MODULE
+ * INSTANCE + the literal (`scopeKey`) — the label is unique only within one
+ * instance, so only a child in the parent's own instance links to it.
+ * `literalElsewhere` is keyed by the literal alone: a match found ONLY
+ * there (another for_each instance, another root) is ambiguous — every
+ * instance has a parent with that label — so it yields could-not-evaluate,
+ * never the project-wide pass (or flag) it used to.
  */
 type LiteralLinks = Map<string, Set<string>>
 
@@ -187,6 +190,7 @@ interface EvalContext {
   readonly associations: Associations
   readonly unresolvableCandidates: UnresolvableCandidates
   readonly literalLinks: LiteralLinks
+  readonly literalElsewhere: LiteralLinks
   readonly graph: ResourceGraph
 }
 
@@ -194,6 +198,12 @@ function buildAssociations(resources: NormalizedResource[]): EvalContext {
   const idx: Associations = new Map()
   const unresolved: UnresolvableCandidates = new Map()
   const literalLinks: LiteralLinks = new Map()
+  const literalElsewhere: LiteralLinks = new Map()
+  const addLink = (m: LiteralLinks, k: string, link: string): void => {
+    const set = m.get(k) ?? new Set<string>()
+    set.add(link)
+    m.set(k, set)
+  }
   for (const res of resources) {
     for (const [attr, v] of Object.entries(res.attributes)) {
       const key = `${res.type}|${attr}`
@@ -233,13 +243,17 @@ function buildAssociations(resources: NormalizedResource[]): EvalContext {
       }
       // A literal string in an attr MAY be a parent-name reference (the C6
       // "literal-name association" case: `bucket = "data"` → parent
-      // `aws_s3_bucket.data`). Index by the literal value so the engine can
-      // match a parent by its Terraform label. The childType|viaAttr key
-      // prevents unrelated attrs/types from cross-linking at query time.
-      if (v.kind === 'literal' && typeof v.value === 'string') {
-        const set = literalLinks.get(v.value) ?? new Set<string>()
-        set.add(key)
-        literalLinks.set(v.value, set)
+      // `aws_s3_bucket.data`). Index it in the child's module instance (a
+      // link) and project-wide (an ambiguous match) — see `LiteralLinks`.
+      // A literal with NUL is never a name: instance keys join their parts
+      // with NUL, so such a literal could forge another instance's key.
+      if (
+        v.kind === 'literal' &&
+        typeof v.value === 'string' &&
+        !v.value.includes('\0')
+      ) {
+        addLink(literalLinks, scopeKey(res.file, v.value), key)
+        addLink(literalElsewhere, v.value, key)
       }
     }
   }
@@ -247,6 +261,7 @@ function buildAssociations(resources: NormalizedResource[]): EvalContext {
     associations: idx,
     unresolvableCandidates: unresolved,
     literalLinks,
+    literalElsewhere,
     graph: buildGraph(resources),
   }
 }
@@ -1072,6 +1087,15 @@ function evalDenyLiteral(
   return { kind: 'pass' }
 }
 
+/** A literal-name match found only outside this resource's module instance (E2). */
+const ambiguousLiteralLink = (
+  childType: string,
+  via: string,
+): ConditionOutcome => ({
+  kind: 'cannotEvaluate',
+  reason: `literal-name association via ${via} is matched only by ${childType} in another module instance or root — cannot tell whether it names this resource`,
+})
+
 /**
  * Cross-resource: pass iff some resource of `childType` references this one
  * through its `via` attribute. Association is by resource reference
@@ -1095,10 +1119,14 @@ function evalMustHaveAssociated(
   const key = `${c.childType}|${c.via}`
   if (ctx.associations.get(scopeKey(r.file, address(r)))?.has(key))
     return { kind: 'pass' }
-  // C6 literal-name linking: a child whose `via` attr is a literal string
-  // equal to this resource's Terraform label (e.g. `bucket = "data"` for
-  // `aws_s3_bucket.data`). Heuristic — see `LiteralLinks` for rationale.
-  if (ctx.literalLinks.get(r.name)?.has(key)) return { kind: 'pass' }
+  // C6 literal-name linking: a child in THIS module instance whose `via` attr
+  // is a literal string equal to this resource's Terraform label (e.g.
+  // `bucket = "data"` for `aws_s3_bucket.data`). Heuristic — see
+  // `LiteralLinks`; a match only in another instance is ambiguous.
+  if (ctx.literalLinks.get(scopeKey(r.file, r.name))?.has(key))
+    return { kind: 'pass' }
+  if (ctx.literalElsewhere.get(r.name)?.has(key))
+    return ambiguousLiteralLink(c.childType, c.via)
   if (ctx.unresolvableCandidates.get(key)) {
     return {
       kind: 'cannotEvaluate',
@@ -1129,12 +1157,14 @@ function evalDenyIfAssociated(
     }
   }
   // C6 literal-name linking — mirror of mustHaveAssociated's check.
-  if (ctx.literalLinks.get(r.name)?.has(key)) {
+  if (ctx.literalLinks.get(scopeKey(r.file, r.name))?.has(key)) {
     return {
       kind: 'violation',
       detail: `has an associated ${c.childType} (referencing this via ${c.via} by literal name) — use a managed policy instead`,
     }
   }
+  if (ctx.literalElsewhere.get(r.name)?.has(key))
+    return ambiguousLiteralLink(c.childType, c.via)
   if (ctx.unresolvableCandidates.get(key)) {
     return {
       kind: 'cannotEvaluate',
