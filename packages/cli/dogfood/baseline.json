@@ -1,0 +1,881 @@
+{
+  "engine": "decac59",
+  "repos": [
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "sha": "de96717ffa9ef9315ea14687055c0d53f85db5c6",
+      "roots": 14,
+      "terraformFiles": 77,
+      "ms": 2242,
+      "passed": 19955,
+      "secretAttributes": 0,
+      "violations": 3,
+      "couldNotEvaluate": 304,
+      "byRule": {
+        "An IAM Access Analyzer must be declared in the project": {
+          "w": 1
+        },
+        "Database ports must not be open to the internet": {
+          "c": 3
+        },
+        "IAM policies must not grant Action \"*\"": {
+          "c": 38
+        },
+        "IAM policies must not grant access to Principal \"*\"": {
+          "c": 38
+        },
+        "Network ACLs must not allow public SSH/RDP ingress": {
+          "c": 217
+        },
+        "Required tags: team, cost_center, environment": {
+          "c": 1,
+          "v": 2
+        },
+        "SSH and RDP must not be open to the internet": {
+          "c": 3
+        },
+        "pluvian.module-following": {
+          "c": 4
+        }
+      }
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "sha": "65413ddedcd584e8e7601bc72792a827ec773c23",
+      "roots": 13,
+      "terraformFiles": 105,
+      "ms": 1193,
+      "passed": 8665,
+      "secretAttributes": 0,
+      "violations": 85,
+      "couldNotEvaluate": 184,
+      "byRule": {
+        "An IAM Access Analyzer must be declared in the project": {
+          "w": 1
+        },
+        "Database ports must not be open to the internet": {
+          "c": 28
+        },
+        "IAM policies must not grant Action \"*\"": {
+          "c": 29
+        },
+        "IAM policies must not grant access to Principal \"*\"": {
+          "c": 29
+        },
+        "IAM roles must not have inline policies — use managed policies": {
+          "w": 28
+        },
+        "Required tags: team, cost_center, environment": {
+          "v": 27,
+          "c": 28
+        },
+        "S3 buckets must block public ACLs": {
+          "v": 27
+        },
+        "S3 buckets must not have a public ACL": {
+          "c": 26
+        },
+        "SQS queues must set kms_master_key_id for encryption at rest": {
+          "w": 2
+        },
+        "SSH and RDP must not be open to the internet": {
+          "c": 28
+        },
+        "pluvian.module-following": {
+          "c": 16
+        }
+      }
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "sha": "175da043429cbbe41c512f976105719f6d0e538c",
+      "roots": 13,
+      "terraformFiles": 104,
+      "ms": 768,
+      "passed": 10116,
+      "secretAttributes": 0,
+      "violations": 33,
+      "couldNotEvaluate": 59,
+      "byRule": {
+        "An IAM Access Analyzer must be declared in the project": {
+          "w": 1
+        },
+        "IAM roles must not have inline policies — use managed policies": {
+          "w": 1
+        },
+        "Provisioners are forbidden — use user_data / a config manager": {
+          "v": 1
+        },
+        "RDS instances must encrypt storage at rest": {
+          "v": 3
+        },
+        "RDS/Aurora backup retention must be at least 7 days": {
+          "c": 27
+        },
+        "Required tags: team, cost_center, environment": {
+          "v": 27
+        },
+        "pluvian.module-following": {
+          "c": 32
+        }
+      }
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds-aurora",
+      "sha": "652c0648a304e04bb53b5411874f519ace3585b6",
+      "roots": 10,
+      "terraformFiles": 52,
+      "ms": 284,
+      "passed": 2966,
+      "secretAttributes": 0,
+      "violations": 17,
+      "couldNotEvaluate": 61,
+      "byRule": {
+        "An IAM Access Analyzer must be declared in the project": {
+          "w": 1
+        },
+        "Database ports must not be open to the internet": {
+          "c": 12
+        },
+        "IAM roles must not have inline policies — use managed policies": {
+          "w": 1
+        },
+        "KMS keys must have automatic rotation enabled": {
+          "v": 2
+        },
+        "Provisioners are forbidden — use user_data / a config manager": {
+          "v": 1
+        },
+        "RDS/Aurora backup retention must be at least 7 days": {
+          "c": 12
+        },
+        "RDS/Aurora/DocDB instances must not be publicly accessible": {
+          "c": 12
+        },
+        "Required tags: team, cost_center, environment": {
+          "v": 12
+        },
+        "SSH and RDP must not be open to the internet": {
+          "c": 12
+        },
+        "pluvian.module-following": {
+          "c": 13
+        }
+      }
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "sha": "58d8e895915f5573767081142d063b7caf7a2b47",
+      "roots": 2,
+      "terraformFiles": 441,
+      "ms": 30,
+      "passed": 312,
+      "secretAttributes": 0,
+      "violations": 8,
+      "couldNotEvaluate": 14,
+      "byRule": {
+        "An IAM Access Analyzer must be declared in the project": {
+          "w": 1
+        },
+        "Database ports must not be open to the internet": {
+          "c": 6
+        },
+        "Required tags: team, cost_center, environment": {
+          "v": 7
+        },
+        "SSH and RDP must not be open to the internet": {
+          "c": 6
+        },
+        "pluvian.module-following": {
+          "c": 2
+        }
+      }
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "sha": "b14e67d712ffe778cee3e6861b39e6a9c0502fe7",
+      "roots": 16,
+      "terraformFiles": 99,
+      "ms": 673,
+      "passed": 5292,
+      "secretAttributes": 0,
+      "violations": 42,
+      "couldNotEvaluate": 198,
+      "byRule": {
+        "An IAM Access Analyzer must be declared in the project": {
+          "w": 1
+        },
+        "IAM policies must not grant Action \"*\"": {
+          "c": 98
+        },
+        "IAM policies must not grant access to Principal \"*\"": {
+          "c": 98
+        },
+        "IAM roles must not have inline policies — use managed policies": {
+          "w": 34
+        },
+        "IAM users must not have inline policies — use managed policies": {
+          "w": 7
+        },
+        "pluvian.module-following": {
+          "c": 2
+        }
+      }
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-eks",
+      "sha": "25c846a384bc66d16cc801d2f851431deb38de5d",
+      "roots": 7,
+      "terraformFiles": 87,
+      "ms": 764,
+      "passed": 5865,
+      "secretAttributes": 0,
+      "violations": 40,
+      "couldNotEvaluate": 207,
+      "byRule": {
+        "An IAM Access Analyzer must be declared in the project": {
+          "w": 1
+        },
+        "Database ports must not be open to the internet": {
+          "c": 31
+        },
+        "EC2 root volume must be encrypted": {
+          "v": 2
+        },
+        "EKS node groups must not enable remote_access (use SSM Session Manager)": {
+          "c": 7
+        },
+        "IAM policies must not grant Action \"*\"": {
+          "c": 52
+        },
+        "IAM policies must not grant access to Principal \"*\"": {
+          "c": 52
+        },
+        "IAM roles must not have inline policies — use managed policies": {
+          "w": 23
+        },
+        "Required tags: team, cost_center, environment": {
+          "v": 14,
+          "c": 15
+        },
+        "SSH and RDP must not be open to the internet": {
+          "c": 31
+        },
+        "pluvian.module-following": {
+          "c": 19
+        }
+      }
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-lambda",
+      "sha": "a3aef1392880f02f6b52bbd553c4d12f565541db",
+      "roots": 18,
+      "terraformFiles": 103,
+      "ms": 1499,
+      "passed": 18154,
+      "secretAttributes": 1,
+      "violations": 85,
+      "couldNotEvaluate": 1072,
+      "byRule": {
+        "An IAM Access Analyzer must be declared in the project": {
+          "w": 1
+        },
+        "DynamoDB tables must enable point-in-time recovery": {
+          "w": 1
+        },
+        "DynamoDB tables must encrypt data at rest": {
+          "v": 1
+        },
+        "ECR repositories must have a lifecycle policy": {
+          "w": 3
+        },
+        "ECR repositories must scan images on push": {
+          "v": 3
+        },
+        "EFS file systems must be encrypted at rest": {
+          "v": 1
+        },
+        "IAM policies must not grant Action \"*\"": {
+          "c": 530
+        },
+        "IAM policies must not grant access to Principal \"*\"": {
+          "c": 530
+        },
+        "IAM roles must not have inline policies — use managed policies": {
+          "w": 66
+        },
+        "SNS topics must set kms_master_key_id for encryption at rest": {
+          "w": 3
+        },
+        "SQS queues must set kms_master_key_id for encryption at rest": {
+          "w": 6
+        },
+        "pluvian.module-following": {
+          "c": 12
+        }
+      }
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-alb",
+      "sha": "6c6e48c10d450d01cf6715346e926df0b858efc2",
+      "roots": 4,
+      "terraformFiles": 28,
+      "ms": 114,
+      "passed": 599,
+      "secretAttributes": 0,
+      "violations": 10,
+      "couldNotEvaluate": 30,
+      "byRule": {
+        "An IAM Access Analyzer must be declared in the project": {
+          "w": 1
+        },
+        "Database ports must not be open to the internet": {
+          "c": 5
+        },
+        "EC2 root volume must be encrypted": {
+          "v": 4
+        },
+        "Load balancers must enable access logs": {
+          "c": 5
+        },
+        "Required tags: team, cost_center, environment": {
+          "v": 5
+        },
+        "SSH and RDP must not be open to the internet": {
+          "c": 5
+        },
+        "pluvian.module-following": {
+          "c": 15
+        }
+      }
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-secrets-manager",
+      "sha": "f3d3da1c801816563080065c5f37f212c8dee444",
+      "roots": 2,
+      "terraformFiles": 12,
+      "ms": 27,
+      "passed": 249,
+      "secretAttributes": 10,
+      "violations": 26,
+      "couldNotEvaluate": 6,
+      "byRule": {
+        "An IAM Access Analyzer must be declared in the project": {
+          "w": 1
+        },
+        "Secret resource policies must not grant Principal \"*\" (public access)": {
+          "c": 5
+        },
+        "Secret-looking variables must be marked sensitive": {
+          "v": 25
+        },
+        "pluvian.module-following": {
+          "c": 1
+        }
+      }
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-elasticache",
+      "sha": "41a277b73b9d375a2856886ab8469fd3f8b6d0ef",
+      "roots": 9,
+      "terraformFiles": 56,
+      "ms": 173,
+      "passed": 2102,
+      "secretAttributes": 26,
+      "violations": 33,
+      "couldNotEvaluate": 38,
+      "byRule": {
+        "An IAM Access Analyzer must be declared in the project": {
+          "w": 1
+        },
+        "Database ports must not be open to the internet": {
+          "c": 13
+        },
+        "ElastiCache auth tokens must be a reference, not a literal": {
+          "v": 6
+        },
+        "ElastiCache replication groups must enable transit encryption": {
+          "c": 1
+        },
+        "ElastiCache replication groups must encrypt at rest": {
+          "c": 1
+        },
+        "Required tags: team, cost_center, environment": {
+          "v": 13
+        },
+        "SSH and RDP must not be open to the internet": {
+          "c": 13
+        },
+        "Secret-looking variables must be marked sensitive": {
+          "v": 13
+        },
+        "pluvian.module-following": {
+          "c": 10
+        }
+      }
+    },
+    {
+      "repo": "cloudposse/terraform-aws-rds",
+      "sha": "0ea40fa3592093c588fffec1cada3ada9b99bce9",
+      "roots": 3,
+      "terraformFiles": 14,
+      "ms": 40,
+      "passed": 453,
+      "secretAttributes": 3,
+      "violations": 9,
+      "couldNotEvaluate": 42,
+      "byRule": {
+        "An IAM Access Analyzer must be declared in the project": {
+          "w": 1
+        },
+        "Database ports must not be open to the internet": {
+          "c": 9
+        },
+        "RDS instances must encrypt storage at rest": {
+          "c": 2
+        },
+        "RDS/Aurora backup retention must be at least 7 days": {
+          "v": 3
+        },
+        "RDS/Aurora/DocDB instances must not be publicly accessible": {
+          "c": 2
+        },
+        "Required tags: team, cost_center, environment": {
+          "c": 6
+        },
+        "SSH and RDP must not be open to the internet": {
+          "c": 9
+        },
+        "Secret-looking variables must be marked sensitive": {
+          "v": 5
+        },
+        "pluvian.module-following": {
+          "c": 14
+        }
+      }
+    },
+    {
+      "repo": "cloudposse/terraform-aws-elasticache-redis",
+      "sha": "3cd8ecd3efc9f84420af61c526a1e3c74ab968d3",
+      "roots": 3,
+      "terraformFiles": 17,
+      "ms": 48,
+      "passed": 533,
+      "secretAttributes": 3,
+      "violations": 4,
+      "couldNotEvaluate": 23,
+      "byRule": {
+        "An IAM Access Analyzer must be declared in the project": {
+          "w": 1
+        },
+        "ElastiCache replication groups must enable transit encryption": {
+          "c": 3
+        },
+        "ElastiCache replication groups must encrypt at rest": {
+          "c": 3
+        },
+        "Secret-looking variables must be marked sensitive": {
+          "v": 3
+        },
+        "pluvian.module-following": {
+          "c": 17
+        }
+      }
+    },
+    {
+      "repo": "cloudposse/terraform-aws-mq-broker",
+      "sha": "964072d4b16d33f7effade85d558c7e4cbd5ea4f",
+      "roots": 2,
+      "terraformFiles": 13,
+      "ms": 28,
+      "passed": 320,
+      "secretAttributes": 0,
+      "violations": 3,
+      "couldNotEvaluate": 7,
+      "byRule": {
+        "An IAM Access Analyzer must be declared in the project": {
+          "w": 1
+        },
+        "Secret-looking variables must be marked sensitive": {
+          "v": 2
+        },
+        "pluvian.module-following": {
+          "c": 7
+        }
+      }
+    },
+    {
+      "repo": "Azure/terraform-azurerm-aks",
+      "sha": "58ffc7c71a36871dc955ded13816fd29ac798791",
+      "roots": 10,
+      "terraformFiles": 56,
+      "ms": 681,
+      "passed": 3380,
+      "secretAttributes": 0,
+      "violations": 20,
+      "couldNotEvaluate": 11,
+      "byRule": {
+        "AKS clusters must disable local accounts": {
+          "c": 8,
+          "v": 1
+        },
+        "AKS clusters must use a private endpoint": {
+          "v": 6
+        },
+        "Container registries must disable admin user": {
+          "v": 1
+        },
+        "Role assignments must not grant Contributor": {
+          "v": 10
+        },
+        "Secret-looking variables must be marked sensitive": {
+          "v": 2
+        },
+        "pluvian.module-following": {
+          "c": 3
+        }
+      }
+    },
+    {
+      "repo": "Azure/terraform-azurerm-avm-res-sql-server",
+      "sha": "4f6c09d9d7538d09ebc621fe22a7a57b262f2b5b",
+      "roots": 12,
+      "terraformFiles": 51,
+      "ms": 335,
+      "passed": 1489,
+      "secretAttributes": 12,
+      "violations": 13,
+      "couldNotEvaluate": 37,
+      "byRule": {
+        "Key Vaults must enable purge protection": {
+          "v": 1
+        },
+        "MSSQL servers must enforce TLS 1.2 minimum": {
+          "v": 2
+        },
+        "Role assignments must not grant Contributor": {
+          "c": 13
+        },
+        "Role assignments must not grant Owner": {
+          "c": 13
+        },
+        "Secret-looking variables must be marked sensitive": {
+          "v": 10
+        },
+        "pluvian.module-following": {
+          "c": 11
+        }
+      }
+    },
+    {
+      "repo": "Azure/terraform-azurerm-avm-res-dbforpostgresql-flexibleserver",
+      "sha": "5efe881fd526da76a2d262bde1c475a1b5826ca8",
+      "roots": 3,
+      "terraformFiles": 23,
+      "ms": 51,
+      "passed": 247,
+      "secretAttributes": 0,
+      "violations": 3,
+      "couldNotEvaluate": 4,
+      "byRule": {
+        "Secret-looking variables must be marked sensitive": {
+          "v": 3
+        },
+        "pluvian.module-following": {
+          "c": 4
+        }
+      }
+    },
+    {
+      "repo": "Azure/terraform-azurerm-avm-res-keyvault-vault",
+      "sha": "67c7a1064ce5b1192b358238f2149fb538fc5e06",
+      "roots": 7,
+      "terraformFiles": 35,
+      "ms": 186,
+      "passed": 648,
+      "secretAttributes": 0,
+      "violations": 0,
+      "couldNotEvaluate": 27,
+      "byRule": {
+        "Role assignments must not grant Contributor": {
+          "c": 4
+        },
+        "Role assignments must not grant Owner": {
+          "c": 4
+        },
+        "pluvian.module-following": {
+          "c": 19
+        }
+      }
+    },
+    {
+      "repo": "Azure/terraform-azurerm-compute",
+      "sha": "fe57914a9301ceba61bf28e284933f470c174018",
+      "roots": 3,
+      "terraformFiles": 20,
+      "ms": 113,
+      "passed": 858,
+      "secretAttributes": 0,
+      "violations": 38,
+      "couldNotEvaluate": 1,
+      "byRule": {
+        "Secret-looking variables must be marked sensitive": {
+          "v": 6
+        },
+        "Storage account network rules must default to Deny": {
+          "v": 6
+        },
+        "Storage accounts must disable public network access": {
+          "v": 6
+        },
+        "Storage accounts must enable infrastructure encryption": {
+          "w": 7
+        },
+        "Storage accounts must enforce TLS 1.2 minimum": {
+          "v": 6
+        },
+        "Storage accounts must not allow public nested items": {
+          "v": 7
+        },
+        "pluvian.module-following": {
+          "c": 1
+        }
+      }
+    },
+    {
+      "repo": "terraform-google-modules/terraform-google-kubernetes-engine",
+      "sha": "5b11fc68e2c1708928cd2abc05c12ba65a6c4026",
+      "roots": 46,
+      "terraformFiles": 536,
+      "ms": 155,
+      "passed": 1534,
+      "secretAttributes": 0,
+      "violations": 6,
+      "couldNotEvaluate": 78,
+      "byRule": {
+        "A project IAM audit config must be declared (Cloud Audit Logs)": {
+          "w": 1
+        },
+        "Compute instances must not enable IP forwarding": {
+          "v": 2
+        },
+        "Firewall rules must not open SSH to the internet": {
+          "c": 2
+        },
+        "GKE clusters must disable legacy ABAC": {
+          "v": 1
+        },
+        "GKE clusters must enable Shielded GKE Nodes": {
+          "w": 1
+        },
+        "GKE clusters must enable Workload Identity": {
+          "c": 1
+        },
+        "GKE clusters must use private nodes": {
+          "v": 1
+        },
+        "pluvian.module-following": {
+          "c": 75
+        }
+      }
+    },
+    {
+      "repo": "terraform-google-modules/terraform-google-sql-db",
+      "sha": "5e5788a6e2a85e9a7d82866e39c1e2527d909f74",
+      "roots": 21,
+      "terraformFiles": 111,
+      "ms": 88,
+      "passed": 839,
+      "secretAttributes": 4,
+      "violations": 18,
+      "couldNotEvaluate": 34,
+      "byRule": {
+        "A project IAM audit config must be declared (Cloud Audit Logs)": {
+          "w": 1
+        },
+        "Cloud SQL instances must not have a public IPv4 address": {
+          "c": 7
+        },
+        "Cloud SQL instances must require SSL": {
+          "c": 7
+        },
+        "KMS crypto keys must have a rotation period set": {
+          "v": 2
+        },
+        "Secret-looking variables must be marked sensitive": {
+          "v": 9
+        },
+        "Storage buckets must enable uniform bucket-level access": {
+          "v": 2
+        },
+        "Storage buckets must enable versioning": {
+          "v": 2
+        },
+        "Storage buckets must enforce public access prevention": {
+          "v": 2
+        },
+        "pluvian.module-following": {
+          "c": 20
+        }
+      }
+    },
+    {
+      "repo": "terraform-google-modules/terraform-google-network",
+      "sha": "91352bed3014ddbfb323d979b6413a90e7253acf",
+      "roots": 35,
+      "terraformFiles": 255,
+      "ms": 199,
+      "passed": 1805,
+      "secretAttributes": 0,
+      "violations": 9,
+      "couldNotEvaluate": 61,
+      "byRule": {
+        "A project IAM audit config must be declared (Cloud Audit Logs)": {
+          "w": 1
+        },
+        "Compute instances must enable secure boot": {
+          "v": 5
+        },
+        "Compute instances must not enable IP forwarding": {
+          "v": 1
+        },
+        "Compute instances must not have public IPs": {
+          "v": 2
+        },
+        "pluvian.module-following": {
+          "c": 61
+        }
+      }
+    },
+    {
+      "repo": "terraform-google-modules/terraform-google-cloud-storage",
+      "sha": "c7effc0be0f4de78ae45d8d9d426f8478cc397ca",
+      "roots": 3,
+      "terraformFiles": 20,
+      "ms": 12,
+      "passed": 82,
+      "secretAttributes": 0,
+      "violations": 2,
+      "couldNotEvaluate": 4,
+      "byRule": {
+        "A project IAM audit config must be declared (Cloud Audit Logs)": {
+          "w": 1
+        },
+        "Storage buckets must enable uniform bucket-level access": {
+          "c": 1
+        },
+        "Storage buckets must enable versioning": {
+          "c": 1
+        },
+        "Storage buckets must enforce public access prevention": {
+          "v": 1
+        },
+        "pluvian.module-following": {
+          "c": 2
+        }
+      }
+    },
+    {
+      "repo": "terraform-google-modules/terraform-google-iam",
+      "sha": "9b9eacfa2b4f849b5ef183cf5124b1e72aa72363",
+      "roots": 46,
+      "terraformFiles": 185,
+      "ms": 83,
+      "passed": 976,
+      "secretAttributes": 0,
+      "violations": 2,
+      "couldNotEvaluate": 38,
+      "byRule": {
+        "IAM members must not grant access to allAuthenticatedUsers": {
+          "c": 4
+        },
+        "IAM members must not grant access to allUsers (public)": {
+          "c": 4
+        },
+        "IAM must not grant the Editor primitive role": {
+          "c": 4
+        },
+        "IAM must not grant the Owner primitive role": {
+          "c": 4
+        },
+        "Secret-looking variables must be marked sensitive": {
+          "v": 2
+        },
+        "pluvian.module-following": {
+          "c": 22
+        }
+      }
+    },
+    {
+      "repo": "aws-ia/terraform-aws-eks-blueprints",
+      "sha": "a166b8d06f38170903b99a701f0ea788916dfa4c",
+      "roots": 17,
+      "terraformFiles": 93,
+      "ms": 44,
+      "passed": 228,
+      "secretAttributes": 2,
+      "violations": 2,
+      "couldNotEvaluate": 67,
+      "byRule": {
+        "An IAM Access Analyzer must be declared in the project": {
+          "w": 1
+        },
+        "IAM policies must not grant Action \"*\"": {
+          "c": 2
+        },
+        "IAM policies must not grant access to Principal \"*\"": {
+          "c": 2
+        },
+        "Required tags: team, cost_center, environment": {
+          "v": 1
+        },
+        "pluvian.module-following": {
+          "c": 63
+        }
+      }
+    },
+    {
+      "repo": "terraform-google-modules/terraform-example-foundation",
+      "sha": "4930e0a36cdfbaebb897d247055da159d93b0a07",
+      "roots": 25,
+      "terraformFiles": 282,
+      "ms": 293,
+      "passed": 3441,
+      "secretAttributes": 0,
+      "violations": 24,
+      "couldNotEvaluate": 254,
+      "byRule": {
+        "A project IAM audit config must be declared (Cloud Audit Logs)": {
+          "w": 1
+        },
+        "Compute instances must enable secure boot": {
+          "v": 1
+        },
+        "Compute instances must not enable IP forwarding": {
+          "v": 1
+        },
+        "IAM members must not grant access to allAuthenticatedUsers": {
+          "c": 18
+        },
+        "IAM members must not grant access to allUsers (public)": {
+          "c": 18
+        },
+        "IAM must not grant the Editor primitive role": {
+          "c": 45
+        },
+        "IAM must not grant the Owner primitive role": {
+          "c": 45
+        },
+        "State backend must be encrypted": {
+          "v": 19
+        },
+        "Storage buckets must enforce public access prevention": {
+          "v": 2
+        },
+        "pluvian.module-following": {
+          "c": 128
+        }
+      }
+    }
+  ]
+}

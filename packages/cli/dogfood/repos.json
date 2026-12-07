@@ -1,0 +1,191 @@
+[
+  {
+    "repo": "terraform-aws-modules/terraform-aws-vpc",
+    "cloud": "aws",
+    "tag": "v6.9.0",
+    "sha": "de96717ffa9ef9315ea14687055c0d53f85db5c6",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+    "cloud": "aws",
+    "tag": "v5.18.0",
+    "sha": "65413ddedcd584e8e7601bc72792a827ec773c23",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "terraform-aws-modules/terraform-aws-rds",
+    "cloud": "aws",
+    "tag": "v7.2.2",
+    "sha": "175da043429cbbe41c512f976105719f6d0e538c",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "terraform-aws-modules/terraform-aws-rds-aurora",
+    "cloud": "aws",
+    "tag": "v10.4.2",
+    "sha": "652c0648a304e04bb53b5411874f519ace3585b6",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "terraform-aws-modules/terraform-aws-security-group",
+    "cloud": "aws",
+    "tag": "v6.0.0",
+    "sha": "58d8e895915f5573767081142d063b7caf7a2b47",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "terraform-aws-modules/terraform-aws-iam",
+    "cloud": "aws",
+    "tag": "v6.12.0",
+    "sha": "b14e67d712ffe778cee3e6861b39e6a9c0502fe7",
+    "roots": ["modules/*", "examples/*"]
+  },
+  {
+    "repo": "terraform-aws-modules/terraform-aws-eks",
+    "cloud": "aws",
+    "tag": "v21.30.2",
+    "sha": "25c846a384bc66d16cc801d2f851431deb38de5d",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "terraform-aws-modules/terraform-aws-lambda",
+    "cloud": "aws",
+    "tag": "v8.13.4",
+    "sha": "a3aef1392880f02f6b52bbd553c4d12f565541db",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "terraform-aws-modules/terraform-aws-alb",
+    "cloud": "aws",
+    "tag": "v10.5.1",
+    "sha": "6c6e48c10d450d01cf6715346e926df0b858efc2",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "terraform-aws-modules/terraform-aws-secrets-manager",
+    "cloud": "aws",
+    "tag": "v2.2.0",
+    "sha": "f3d3da1c801816563080065c5f37f212c8dee444",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "terraform-aws-modules/terraform-aws-elasticache",
+    "cloud": "aws",
+    "tag": "v1.11.2",
+    "sha": "41a277b73b9d375a2856886ab8469fd3f8b6d0ef",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "cloudposse/terraform-aws-rds",
+    "cloud": "aws",
+    "tag": "v1.3.0",
+    "sha": "0ea40fa3592093c588fffec1cada3ada9b99bce9",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "cloudposse/terraform-aws-elasticache-redis",
+    "cloud": "aws",
+    "tag": "v2.1.0",
+    "sha": "3cd8ecd3efc9f84420af61c526a1e3c74ab968d3",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "cloudposse/terraform-aws-mq-broker",
+    "cloud": "aws",
+    "tag": "v3.6.0",
+    "sha": "964072d4b16d33f7effade85d558c7e4cbd5ea4f",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "Azure/terraform-azurerm-aks",
+    "cloud": "azure",
+    "tag": "11.7.0",
+    "sha": "58ffc7c71a36871dc955ded13816fd29ac798791",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "Azure/terraform-azurerm-avm-res-sql-server",
+    "cloud": "azure",
+    "tag": "v0.3.0",
+    "sha": "4f6c09d9d7538d09ebc621fe22a7a57b262f2b5b",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "Azure/terraform-azurerm-avm-res-dbforpostgresql-flexibleserver",
+    "cloud": "azure",
+    "tag": "v0.3.0",
+    "sha": "5efe881fd526da76a2d262bde1c475a1b5826ca8",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "Azure/terraform-azurerm-avm-res-keyvault-vault",
+    "cloud": "azure",
+    "tag": "v0.13.2",
+    "sha": "67c7a1064ce5b1192b358238f2149fb538fc5e06",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "Azure/terraform-azurerm-compute",
+    "cloud": "azure",
+    "tag": "v5.3.1",
+    "sha": "fe57914a9301ceba61bf28e284933f470c174018",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "terraform-google-modules/terraform-google-kubernetes-engine",
+    "cloud": "gcp",
+    "tag": "v47.1.0",
+    "sha": "5b11fc68e2c1708928cd2abc05c12ba65a6c4026",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "terraform-google-modules/terraform-google-sql-db",
+    "cloud": "gcp",
+    "tag": "v28.4.0",
+    "sha": "5e5788a6e2a85e9a7d82866e39c1e2527d909f74",
+    "roots": ["modules/*", "examples/*"]
+  },
+  {
+    "repo": "terraform-google-modules/terraform-google-network",
+    "cloud": "gcp",
+    "tag": "v18.3.1",
+    "sha": "91352bed3014ddbfb323d979b6413a90e7253acf",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "terraform-google-modules/terraform-google-cloud-storage",
+    "cloud": "gcp",
+    "tag": "v12.4.1",
+    "sha": "c7effc0be0f4de78ae45d8d9d426f8478cc397ca",
+    "roots": [".", "examples/*"]
+  },
+  {
+    "repo": "terraform-google-modules/terraform-google-iam",
+    "cloud": "gcp",
+    "tag": "v8.3.0",
+    "sha": "9b9eacfa2b4f849b5ef183cf5124b1e72aa72363",
+    "roots": ["modules/*", "examples/*"]
+  },
+  {
+    "repo": "aws-ia/terraform-aws-eks-blueprints",
+    "cloud": "aws",
+    "tag": "v5.0.0",
+    "sha": "a166b8d06f38170903b99a701f0ea788916dfa4c",
+    "roots": ["examples/*"]
+  },
+  {
+    "repo": "terraform-google-modules/terraform-example-foundation",
+    "cloud": "gcp",
+    "tag": "v7.0.0",
+    "sha": "4930e0a36cdfbaebb897d247055da159d93b0a07",
+    "roots": [
+      "0-bootstrap",
+      "1-org/envs/*",
+      "2-environments/envs/*",
+      "3-networks-*/envs/*",
+      "4-projects/*/*",
+      "5-app-infra/*/*"
+    ]
+  }
+]

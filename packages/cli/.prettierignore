@@ -3,3 +3,4 @@ node_modules
 coverage
 tests/**/fixtures/**
 reports
+dogfood/results
