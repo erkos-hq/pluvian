@@ -1025,7 +1025,8 @@ own-the-WASM future mitigation.
   `%{if var.tls}…`, is passed on as text, so this false pass also travels
   through module arguments.)
   A fix was built in step 7c and archived unmerged (tag
-  `archive/step-7c-round-27`, `docs/RETHINK-BRIEF.md`).
+  `archive/step-7c-round-27`, `docs/RETHINK-BRIEF.md`). **Moved to 2.6.0**
+  (the user's decision, 2026-12-07).
 - **A ref to one `for_each` instance associates every instance** — OPEN,
   **silent false pass** (pre-existing). `RESOURCE_REF` (`graph.ts`) and the
   association index drop the instance index: with `aws_s3_bucket.data`
@@ -1034,7 +1035,8 @@ own-the-WASM future mitigation.
   a literal index as part of the association key; an index that does not
   resolve associates no specific instance (could-not-evaluate).
   A fix was built in step 7c and archived unmerged (tag
-  `archive/step-7c-round-27`, `docs/RETHINK-BRIEF.md`).
+  `archive/step-7c-round-27`, `docs/RETHINK-BRIEF.md`). **Moved to 2.6.0**
+  (the user's decision, 2026-12-07).
 - **Resource refs passed into a module are re-scoped to the child** — OPEN,
   false violation and possible false pass (pre-existing). Root
   `aws_s3_bucket.this` + `module "enc" { bucket = aws_s3_bucket.this.id }`
@@ -1048,7 +1050,8 @@ own-the-WASM future mitigation.
   one held in a list — written in the argument or in a `local` — still hits
   this.)
   A fix was built in step 7c and archived unmerged (tag
-  `archive/step-7c-round-27`, `docs/RETHINK-BRIEF.md`).
+  `archive/step-7c-round-27`, `docs/RETHINK-BRIEF.md`). **Moved to 2.6.0**
+  (the user's decision, 2026-12-07).
 - **Availability: unbounded resolver output and spread pushes** — OPEN
   (pre-existing, found by the 2.5.0 step-7b security gate; a crash, never a
   pass). (a) `tryEvalFunctionCall` / `resolveArrayLiteral` build a whole
@@ -1953,9 +1956,10 @@ How to read them on `main`:
   **As built on the archive tag:** a literal `true` or `false` condition picks its branch, and
   a condition in parentheses is read inside them (`(var.prod) ? …`,
   `(var.env == "a") ? …` are decided too).
-- **`denyLiteral` passes a function of constants** — OPEN, HIGH, **next:
-  step 7d** (the user's decision, 7c gate round 24, F5: after the 7c branch
-  merges, before the dogfood run; pre-existing on `main`). The shipped
+- **`denyLiteral` passes a function of constants** — OPEN, HIGH, **2.6.0**
+  (the user's decision, 2026-12-07; was step 7d, decided in 7c gate round 24,
+  F5; pre-existing on `main`). Its narrow case — a literal under a
+  secret-like key in `jsonencode({…})` — is a 2.5.0 candidate (step 8b). The shipped
   preset rule `no-hardcoded-secret-string` passes `secret_string =
   jsonencode({ username = "admin", password = "S3cret" })` — the standard
   way to write a Secrets Manager secret. So do `sensitive("S3cret")`,
