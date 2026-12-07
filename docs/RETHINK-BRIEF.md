@@ -6,8 +6,8 @@ there is no round 28 until a new path is decided.
 
 **Update 2026-12-07.** The branch is archived and work restarts from `main`
 (the user's decision; `DECISIONS.md`). The analysis below was reviewed the
-same day; read "Review and revised recommendation" and "Open decisions" at
-the end before acting on the directions.
+same day, and every open question was decided ("Decisions" at the end).
+Read that section before the directions above it, which it overrides.
 
 ## Where things stand
 
@@ -126,8 +126,8 @@ Round 27's open findings (`denyLiteral` silent passes unless noted):
 
 ## How to work in the next session
 
-- Plan first, with Opus. No code until the user has decided the open
-  questions below; the `grilling` skill fits.
+- The open questions were decided on 2026-12-07 ("Decisions" below); the
+  plan is step 8 onward in `docs/SESSION_HANDOFF.md`.
 - Prototype the chosen direction against the dogfood repos, the 60-project
   snapshot and the 850 cases before running any gate round.
 
@@ -197,16 +197,27 @@ Revised recommendation (not decided):
 6. Possible 2.6.0 item: an opt-in setting that fails the build on
    could-not-evaluate for secret rules.
 
-## Open decisions
+## Decisions (2026-12-07, all taken)
 
-Decided 2026-12-07: restart from `main`; the branch is archived as a tag.
-Still open:
+Each is recorded in full in `docs/DECISIONS.md` (2026-12-07 entries); the
+plan that follows from them is step 8 onward in `docs/SESSION_HANDOFF.md`.
 
-- Reverse the 2026-12-05 decision ("P1, P2 and n4 join 2.5.0") and the
-  round-24 decision to do 7d before step 8, moving all four to 2.6.0?
-- Order: dogfood (step 8) first, then the flip and the `%{` floor join
-  2.5.0 only if measured and gated?
-- How many more could-not-evaluate results on real code are acceptable?
-  Decide from the dogfood measurement.
-- Gate: adopt recommendation 5? Install `tofu` or `terraform` as a
-  dev/CI-only oracle (never shipped, CLAUDE.md §9)?
+1. **Restart from `main`.** The branch is archived as the tag
+   `archive/step-7c-round-27`; its docs were carried over (#85).
+2. **Scope.** P1, P2, n4 and the general 7d move to 2.6.0, on the redesign.
+   A narrow 7d (`jsonencode({…})` with a literal under a secret-like key is a
+   violation) is a 2.5.0 candidate, with the `denyLiteral` flip and the `%{`
+   stopgap.
+3. **Order.** Dogfood baseline on `main` first; the three candidates are
+   prototyped and measured against it; accepted ones get one gate round; a
+   candidate that does not pass goes to 2.5.1 and 2.5.0 ships without it.
+4. **The bar for more could-not-evaluate.** Zero false violations; a
+   could-not-evaluate that hid a real literal or is genuinely ambiguous is
+   fine in any number; one on a plainly safe value at most 1 in 10 secret
+   attributes, and never a shape found in 3 or more repos.
+5. **The gate.** The standard gate, plus: no unsafe move on a fixed corpus;
+   absolute time limits; only regressions and silent passes in the change's
+   own code block; at most 3 rounds, then re-plan. Expected verdicts come
+   from OpenTofu (labelling only, never shipped) or, where it cannot answer,
+   from hand labels with a reason. The labelled corpus is committed under
+   `packages/cli/tests/corpus/`.
