@@ -30,3 +30,6 @@ graphify-out/
 .session/
 
 # Keep package-lock.json committed (needed for reproducible `npm ci`).
+
+# Dogfood: per-finding detail on third-party repos stays local
+packages/cli/dogfood/results/

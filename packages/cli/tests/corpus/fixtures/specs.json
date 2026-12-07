@@ -1,0 +1,31 @@
+{
+ "imports": [
+  "AwsAttribute",
+  "AwsResource",
+  "AzureAttribute",
+  "AzureResource",
+  "GcpAttribute",
+  "GcpResource",
+  "Port",
+  "rule"
+ ],
+ "specs": {
+  "s0564137d6c": "export const spec = [ rule().resource(AwsResource.DbInstance).denyLiteral(AwsAttribute.Password).message('x') ]\n",
+  "s0ec91b4ec8": "export const spec = [ rule().resource(AwsResource.DbInstance).denyWhenTrue(AwsAttribute.PubliclyAccessible).message('x') ]\n",
+  "s0f9cdf1a30": "export const spec = [ rule().id('dl').resource(AwsResource.DbInstance).denyLiteral(AwsAttribute.Password).message('x') ]\n",
+  "s35180414df": "export const spec = [ rule().resource(AwsResource.DbInstance).mustBeTrue(AwsAttribute.StorageEncrypted).message('x') ]\n",
+  "s3ae8d46938": "export const spec = [\n  rule().resource(AwsResource.DbInstance).mustBeTrue(AwsAttribute.StorageEncrypted).message('enc'),\n  rule().resource(AwsResource.DbInstance).denyWhenTrue(AwsAttribute.PubliclyAccessible).message('pub'),\n  rule().resource(AwsResource.DbInstance).mustBeAtLeast(AwsAttribute.BackupRetentionPeriod, 7).message('ret'),\n]\n",
+  "s519353c245": "export const spec = [ rule().resource(AwsResource.DbInstance).mustBeAtLeast(AwsAttribute.BackupRetentionPeriod, 7).message('x') ]\n",
+  "s53d1efdf3c": "export const spec = [ rule().id('dia').resource(AwsResource.IamUser).denyIfAssociated(AwsResource.IamUserPolicy, AwsAttribute.User).message('no inline') ]\n",
+  "s5842d35bcd": "export const spec = [\n  rule().resource(AwsResource.DbInstance).denyLiteral(AwsAttribute.Password).message('L-db'),\n  rule().resource(AwsResource.RdsCluster).denyLiteral(AwsAttribute.MasterPassword).message('L-rds'),\n  rule().resource(AwsResource.SecretsmanagerSecretVersion).denyLiteral(AwsAttribute.SecretString).message('L-sm'),\n  rule().resource(AwsResource.MqBroker).denyLiteral('user.password' as any).message('L-mq'),\n  rule().resource(AwsResource.MqBroker).denyLiteral('u.b.c.d.e.f.pw' as any).message('L-deep6'),\n  rule().resource(AwsResource.MqBroker).denyLiteral('u.b.c.pw' as any).message('L-deep3'),\n  rule().resource(AwsResource.MqBroker).denyLiteral('u.b.c.d.e.f.g.h.i.j.pw' as any).message('L-deep10'),\n  rule().resource(AwsResource.MqBroker).denyLiteral('u.b.c.d.e.f.g.h.i.j.k.l.m.n.o.pw' as any).message('L-deep15'),\n  rule().resource(AwsResource.SecurityGroup).denyIngress(Port.SSH).message('I-sg'),\n  rule().resource(AwsResource.SecurityGroupRule).denyIngress(Port.SSH).message('I-sgr'),\n  rule().resource(AwsResource.NetworkAcl).denyIngress(Port.SSH).message('I-nacl'),\n  rule().resource(AzureResource.NetworkSecurityGroup).denyIngress(Port.SSH).message('I-nsg'),\n  rule().resource(AzureResource.NetworkSecurityRule).denyIngress(Port.SSH).message('I-nsr'),\n  rule().resource(GcpResource.ComputeFirewall).denyIngress(Port.SSH).message('I-fw'),\n  rule().resource(AwsResource.EcsTaskDefinition).denyPlaintextEnvSecrets().message('E-ecs'),\n  rule().resource(AwsResource.LambdaFunction).denyPlaintextEnvSecrets().message('E-lambda'),\n  rule().resource(AwsResource.RdsCluster).mustBeTrue(AwsAttribute.StorageEncrypted).message('T-rds'),\n  rule().resource(AwsResource.S3Bucket).mustHaveAssociated(AwsResource.S3BucketServerSideEncryptionConfiguration, AwsAttribute.Bucket).message('A-s3'),\n  rule().allResources().denyPlaintextLocalSecret().message('L-local'),\n]\n",
+  "s6c2a63008d": "export const spec = [\nrule().resource(AwsResource.MqBroker).denyLiteral('user.inner.l1.l2.l3.l4.l5.l6.l7.pw' as any).message('deep pw'),\nrule().resource(AwsResource.MqBroker).denyLiteral('user.own.l1.l2.l3.l4.l5.l6.l7.pw' as any).message('own deep pw'),\n]\n",
+  "s7b17e08648": "export const spec = [\nrule().resource(AwsResource.MqBroker).denyLiteral('user.inner.l1.l2.l3.l4.l5.l6.l7.l8.l9.pw' as any).message('deep pw'),\nrule().resource(AwsResource.MqBroker).denyLiteral('user.own.l1.l2.l3.l4.l5.l6.l7.l8.l9.pw' as any).message('own deep pw'),\n]\n",
+  "s8097502d31": "export const spec = [ rule().id('mbt').resource(AwsResource.DbInstance).mustBeTrue(AwsAttribute.StorageEncrypted).message('x') ]\n",
+  "s8dfccdcacd": "export const spec = [\nrule().resource(AwsResource.MqBroker).denyLiteral('user.inner.l1.l2.l3.l4.l5.l6.l7.l8.l9.l10.l11.l12.pw' as any).message('deep pw'),\nrule().resource(AwsResource.MqBroker).denyLiteral('user.own.l1.l2.l3.l4.l5.l6.l7.l8.l9.l10.l11.l12.pw' as any).message('own deep pw'),\n]\n",
+  "saf406e1a9a": "export const spec = [\nrule().resource(AwsResource.DbInstance).denyLiteral(AwsAttribute.Password).message('pw literal'),\n]\n",
+  "sb2c27545e2": "export const spec = [ rule().resource(AwsResource.SecurityGroup).denyIngress(Port.SSH).message('x') ]\n",
+  "sc3bc24b1f0": "export const spec = [\nrule().resource(AwsResource.MqBroker).denyLiteral('user.inner.l1.l2.l3.l4.l5.l6.l7.l8.l9.l10.l11.l12.l13.l14.l15.l16.l17.l18.l19.l20.pw' as any).message('deep pw'),\nrule().resource(AwsResource.MqBroker).denyLiteral('user.own.l1.l2.l3.l4.l5.l6.l7.l8.l9.l10.l11.l12.l13.l14.l15.l16.l17.l18.l19.l20.pw' as any).message('own deep pw'),\n]\n",
+  "sd41bb5e304": "export const spec = [\nrule().resource(AwsResource.MqBroker).denyLiteral('user.inner.l1.l2.l3.l4.l5.l6.l7.l8.pw' as any).message('deep pw'),\nrule().resource(AwsResource.MqBroker).denyLiteral('user.own.l1.l2.l3.l4.l5.l6.l7.l8.pw' as any).message('own deep pw'),\n]\n",
+  "sf114133463": "export const spec = [\nrule().resource(AwsResource.MqBroker).denyLiteral('user.inner.l1.l2.pw' as any).message('deep pw'),\nrule().resource(AwsResource.MqBroker).denyLiteral('user.own.l1.l2.pw' as any).message('own deep pw'),\n]\n"
+ }
+}

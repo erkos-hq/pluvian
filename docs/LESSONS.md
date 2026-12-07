@@ -837,3 +837,16 @@ REST update verbs — the rulesets API is PUT-based.
 - **AVOID:** calling a measurement "real code" without checking what is in it: 58 of the
   "60-project snapshot" folders are pluvian's own integration fixtures. **KEEP:** say what a
   corpus contains next to every number it produces; only the dogfood repos measure real code.
+
+## 2026-12-07 — testing — a converted corpus can pass while testing something else
+
+- **AVOID:** importing test cases by copying only the folder that is checked. The gate cases kept
+  their modules in a sibling `modules/` folder; dropping it still ran every case, with module
+  calls reported as "not followed" — a baseline of could-not-evaluate that looked like engine
+  behaviour. **KEEP:** after a conversion, check the baseline for the failure the loss would
+  produce (module-following skips, parse errors) before recording it, and verify a gate can fail
+  at all by breaking a rule once (step 8a: 878 cases moved toward unsafe).
+- **AVOID:** treating "same as the baseline" as "tested". 21 imported cases had no `.tf` in the
+  folder checked (copies of repository fixtures, inputs missing their root file): the engine
+  ran an empty project and they matched their own empty baseline. **KEEP:** assert per case that
+  it checks something, and compare the number of checks run as well as the findings.

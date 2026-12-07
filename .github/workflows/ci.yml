@@ -54,6 +54,9 @@ jobs:
       - run: npm test
       - run: npm run test:integration
       - run: npm run coverage
+      # The gate corpus: no case may give a different verdict than recorded
+      # (packages/cli/tests/corpus/README.md). Separate from coverage.
+      - run: npm run test:corpus
       # Rule-doc freshness: docs/user/reference/rules/ must match gen-docs
       # output. A preset change without regenerating blocks the gate.
       - run: npm run check-docs
