@@ -199,3 +199,68 @@ describe('evaluate (denyPlaintextEnvSecrets) — end-to-end through normalize', 
     expect(report.couldNotEvaluate).toHaveLength(0)
   })
 })
+
+// 7c quality + test gates round 10: a template pluvian cannot read to its
+// end is neither a reference nor text it knows — `hunter2` in every branch
+// of one passed.
+describe('evaluate (denyPlaintextEnvSecrets) — a template it cannot read to its end', () => {
+  const UNREAD = '%{if var.c == <<EOT\nEOT}\nEOT}hunter2%{endif}'
+  const lambdaRule = (
+    rule()
+      .resource(AwsResource.LambdaFunction)
+      .denyPlaintextEnvSecrets()
+      .message('no plaintext env secrets')
+      .validate(0) as { ok: true; value: Rule }
+  ).value
+
+  it('a function env var is could-not-evaluate', () => {
+    const parsed = {
+      resource: {
+        aws_lambda_function: {
+          f: [{ environment: [{ variables: { DB_PASSWORD: UNREAD } }] }],
+        },
+      },
+    }
+    const report = evaluate(
+      [lambdaRule],
+      normalize(parsed, 'main.tf', '', new Map()),
+    )
+    expect(report.violations).toHaveLength(0)
+    expect(report.couldNotEvaluate).toHaveLength(1)
+  })
+
+  it('a container env var is could-not-evaluate', () => {
+    const r = evaluate(
+      [envSecretRule],
+      [
+        container('app', [
+          { ...env('DB_PASSWORD', UNREAD, false), unread: true },
+        ]),
+      ],
+    )
+    expect(r.violations).toHaveLength(0)
+    expect(r.couldNotEvaluate).toHaveLength(1)
+  })
+
+  it('a non-secret name is not read', () => {
+    const r = evaluate(
+      [envSecretRule],
+      [container('app', [{ ...env('APP_MODE', UNREAD, false), unread: true }])],
+    )
+    expect(r.couldNotEvaluate).toHaveLength(0)
+    expect(r.passed).toBe(1)
+    const parsed = {
+      resource: {
+        aws_lambda_function: {
+          f: [{ environment: [{ variables: { APP_MODE: UNREAD } }] }],
+        },
+      },
+    }
+    const fn = evaluate(
+      [lambdaRule],
+      normalize(parsed, 'main.tf', '', new Map()),
+    )
+    expect(fn.couldNotEvaluate).toHaveLength(0)
+    expect(fn.passed).toBe(1)
+  })
+})

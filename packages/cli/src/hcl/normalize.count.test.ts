@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { normalize, buildScope } from './normalize'
+import { normalize, buildScope, MAX_COUNT_INSTANCES } from './normalize'
 
 describe('normalize — resource count = 0 disables the resource', () => {
   const raw = `resource "aws_s3_bucket" "a" {
@@ -450,5 +450,133 @@ describe('normalize — resource for_each per-element expansion', () => {
     expect(a.attributes.for_each).toBeUndefined()
     expect(a.attributes.count).toBeUndefined()
     expect(a.attributes.bucket).toEqual({ kind: 'literal', value: 'b' })
+  })
+})
+
+// 7c gates round 12: a `string` variable holds `0` as the text "0" (round
+// 11), and Terraform converts text to the number `count` takes — so a
+// resource whose count was the text "0" was evaluated (a false violation),
+// and "2" was one unexpanded instance, which a reference to `[0]` covered.
+describe('normalize — a count written as text is the number', () => {
+  const D = '$' + '{'
+  const instances = (
+    count: unknown,
+    variables: Record<string, unknown> = {},
+  ) => {
+    const parsed = {
+      variable: Object.fromEntries(
+        Object.entries(variables).map(([k, v]) => [k, [v]]),
+      ),
+      resource: { aws_s3_bucket: { a: [{ count, bucket: 'b' }] } },
+    }
+    return normalize(parsed, 'main.tf', '', buildScope([parsed])).map(
+      (r) => r.instanceKey ?? '-',
+    )
+  }
+  const str = (value: unknown) => ({ type: D + 'string}', default: value })
+
+  it.each([
+    ['the literal text "0"', '0', {}],
+    ['a string variable holding 0', D + 'var.n}', { n: str(0) }],
+  ])('%s disables the resource', (_, count, variables) => {
+    expect(instances(count, variables)).toEqual([])
+  })
+
+  it.each([
+    ['the literal text "2"', '2', {}],
+    ['a string variable holding 2', D + 'var.n}', { n: str(2) }],
+    [
+      'a number variable holding "2"',
+      D + 'var.n}',
+      { n: { type: D + 'number}', default: '2' } },
+    ],
+  ])('%s expands into that many instances', (_, count, variables) => {
+    expect(instances(count, variables)).toEqual(['0', '1'])
+  })
+
+  // 7c test gate round 13: the readings no test held. Terraform reads
+  // "0.0", "00" and "0e5" as 0 too; "-1" it refuses, and "1e1" is 10.
+  it.each(['0.0', '00', '0e5', '0E5'])(
+    'the text "%s" is 0: no instance',
+    (count) => {
+      expect(instances(count)).toEqual([])
+    },
+  )
+
+  it('the text "1e1" is ten instances', () => {
+    expect(instances('1e1')).toHaveLength(10)
+  })
+
+  it.each(['-1', '-0'])('the text "%s" is followed once', (count) => {
+    expect(instances(count)).toEqual(['-'])
+  })
+
+  it.each(['+2', '0x2', '2.00000000000000000001'])(
+    'number text pluvian cannot read exactly ("%s") is followed once, honestly',
+    (count) => {
+      expect(instances(count)).toEqual(['-'])
+    },
+  )
+})
+
+// 7c gates round 13: nothing bounded the expansion, so `count = 1e9` (or,
+// since round 12, the text "1e9") hung or ran out of memory, and 1e6 threw
+// a RangeError out of the check. A count past the bound is followed once.
+// Round 14: unlike a count that does not resolve (`c ? 1 : 0`: at most
+// one), it is known to be many, so it stands for unknown many instances.
+describe('normalize — a count past the bound is followed once', () => {
+  const instances = (count: unknown) => {
+    const parsed = {
+      variable: { n: [{}] },
+      resource: { aws_s3_bucket: { a: [{ count, bucket: 'b' }] } },
+    }
+    return normalize(parsed, 'main.tf', '', buildScope([parsed]))
+  }
+
+  it('expands up to the bound', () => {
+    const rs = instances(MAX_COUNT_INSTANCES)
+    expect(rs).toHaveLength(MAX_COUNT_INSTANCES)
+    expect(rs.every((r) => r.instancesUnknown === undefined)).toBe(true)
+  })
+
+  it.each([MAX_COUNT_INSTANCES + 1, 1e9, '1e9'])(
+    'is followed once past it, as unknown many instances (%s)',
+    (count) => {
+      const rs = instances(count)
+      expect(rs).toHaveLength(1)
+      expect(rs[0]?.instanceKey).toBeUndefined()
+      expect(rs[0]?.instancesUnknown).toBe(true)
+    },
+  )
+
+  // 7c test gate round 15: number text pluvian cannot read exactly, but
+  // past the bound even so, read as a count that does not resolve.
+  it.each(['1e21', '10000000000000001', '1e400'])(
+    'number text past it that pluvian cannot read exactly ("%s") is many',
+    (count) => {
+      const rs = instances(count)
+      expect(rs).toHaveLength(1)
+      expect(rs[0]?.instancesUnknown).toBe(true)
+    },
+  )
+
+  it.each([
+    '+2',
+    '0x2',
+    '2.00000000000000000001',
+    '+10000',
+    'Infinity',
+    ' 20000',
+  ])(
+    'number text below it, or not a number, that pluvian cannot read ("%s") is not marked many',
+    (count) => {
+      expect(instances(count)[0]?.instancesUnknown).toBeUndefined()
+    },
+  )
+
+  it('a count that does not resolve is not marked many', () => {
+    const rs = instances('${var.n}')
+    expect(rs).toHaveLength(1)
+    expect(rs[0]?.instancesUnknown).toBeUndefined()
   })
 })

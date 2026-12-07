@@ -254,6 +254,21 @@ describe('evaluate (denyPlaintextLocalSecret) — #12', () => {
     // an object isn't a plaintext secret string → no violation
     expect(r.violations).toHaveLength(0)
   })
+  // 7c quality + test gates round 10: a template pluvian cannot read to its
+  // end is neither a reference nor text it knows — `hunter2` in every branch
+  // of one passed.
+  it('a template it cannot read to its end is could-not-evaluate', () => {
+    const parsed = {
+      locals: [
+        { db_password: '%{if var.c == <<EOT\nEOT}\nEOT}hunter2%{endif}' },
+      ],
+    }
+    const bs = normalizeBindings(parsed as never, 'main.tf', '')
+    const r = evaluate([localSecretRule], [], [], bs)
+    expect(r.violations).toHaveLength(0)
+    expect(r.couldNotEvaluate).toHaveLength(1)
+    expect(r.couldNotEvaluate[0]?.resource).toBe('local.db_password')
+  })
 })
 
 describe('evaluate bindings pass — isolation from resources/outputs', () => {

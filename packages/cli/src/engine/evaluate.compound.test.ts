@@ -216,3 +216,46 @@ describe('evaluate (denyValue — bare resource-attr ref, provider semantics)', 
     expect(report.couldNotEvaluate).toHaveLength(1)
   })
 })
+
+// P1: the literal-text proof must read the template's structure. A directive
+// is not literal text, and an interpolation ends at its own closing brace.
+describe('evaluate (denyValue — literal text is read as a template)', () => {
+  it('a directive before the interpolation is not a prefix: could-not-evaluate', () => {
+    // Value "all" + var.x can be "allUsers"; reading `%{if…}all%{endif}` as
+    // literal text ruled it out — a silent false pass.
+    const r = iamMember(unresolved('%{if var.c}all%{endif}${var.x}'))
+    const report = evaluate([noPublicMember], [r])
+    expect(report.passed).toBe(0)
+    expect(report.couldNotEvaluate).toHaveLength(1)
+  })
+
+  it('a brace inside the interpolation does not end it: could-not-evaluate', () => {
+    // The suffix is empty, not `)}` — "all" + lookup(…) can be "allUsers".
+    const r = iamMember(unresolved('all${lookup(var.m, "k", {})}'))
+    const report = evaluate([noPublicMember], [r])
+    expect(report.passed).toBe(0)
+    expect(report.couldNotEvaluate).toHaveLength(1)
+  })
+
+  it('a brace in a comment inside the interpolation is no suffix: could-not-evaluate', () => {
+    // Before: `/* } */` ended the interpolation, and the rest read as a
+    // literal suffix that ruled `allUsers` out — a definite pass.
+    for (const expr of [
+      'try(var.m /* } */, "allUsers")',
+      'try(\n  var.m, # }\n  "allUsers"\n)',
+    ]) {
+      const r = iamMember(unresolved('${' + expr + '}'))
+      const report = evaluate([noPublicMember], [r])
+      expect(report.passed).toBe(0)
+      expect(report.couldNotEvaluate).toHaveLength(1)
+    }
+  })
+
+  it('an escape is literal text of the prefix', () => {
+    // Value starts with the text "all${x}" — never a bare public member.
+    const r = iamMember(unresolved('all$${x}${var.e}'))
+    const report = evaluate([noPublicMember], [r])
+    expect(report.passed).toBe(1)
+    expect(report.couldNotEvaluate).toHaveLength(0)
+  })
+})

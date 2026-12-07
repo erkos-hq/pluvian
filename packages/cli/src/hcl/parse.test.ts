@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { parseTf, ModuleSkip } from './parse'
+import { append, parseTf, ModuleSkip } from './parse'
 import { NormalizedResource } from './model'
 
 const root = (p: string): string => path.join(__dirname, p)
@@ -476,6 +476,28 @@ module "db" {
 module "db" {
   source        = "../../modules/rds"
   count         = var.disabled
+  allowed_cidrs = ["0.0.0.0/0"]
+}`),
+      'modules/rds/main.tf': moduleRds,
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.resources).toHaveLength(0)
+    expect(r.value.skips).toHaveLength(0)
+  })
+
+  it('count = a string variable holding 0 (the text "0") disables the module', async () => {
+    // 7c gates round 12: Terraform converts the text to the number count takes.
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`variable "off" {
+  type    = string
+  default = 0
+}
+
+module "db" {
+  source        = "../../modules/rds"
+  count         = var.off
   allowed_cidrs = ["0.0.0.0/0"]
 }`),
       'modules/rds/main.tf': moduleRds,
@@ -1360,5 +1382,221 @@ module "m" {
     if (!r.ok) return
     const def = r.value.resources.find((x) => x.name === 'default_prov')
     expect(def?.providerAlias).toBeUndefined()
+  })
+})
+
+// 7c security gate round 8: hcl2json gives a bare map key as written (a
+// Kelvin sign stays one), but Terraform keys every map in NFC — and since
+// round 7 a literal is read in NFC. Through the real parser, so the test
+// holds whatever hcl2json does with the key.
+describe('parseTf — a for_each key is NFC, as Terraform keys a map', () => {
+  const K = String.fromCodePoint(0x212a) // KELVIN SIGN, whose NFC is "K"
+
+  it.each([
+    ['an ASCII literal', 'Key'],
+    ['a Kelvin-sign literal', K + 'ey'],
+  ])(
+    "a module's each.key equals %s Terraform reads alike",
+    async (_, literal) => {
+      const dir = scratch({
+        [`${ENV}/main.tf`]: caller(`module "m" {
+  source   = "../../modules/inner"
+  for_each = { ${K}ey = 1 }
+  k        = each.key
+}`),
+        'modules/inner/main.tf': `variable "k" { type = string }
+
+resource "aws_lb_listener" "l" {
+  protocol = var.k == "${literal}" ? "HTTP" : "HTTPS"
+}`,
+      })
+      const r = await scan(dir)
+      expect(r.ok).toBe(true)
+      if (!r.ok) return
+      const l = r.value.resources.find((x) => x.type === 'aws_lb_listener')
+      expect(l?.attributes.protocol).toEqual({ kind: 'literal', value: 'HTTP' })
+    },
+  )
+
+  // 7c gates round 9: a key the module call wrote names the caller's
+  // variables; read in the module, `var.env` would be the module's own.
+  it("a key the call wrote is not evaluated in the module's scope", async () => {
+    const D = '$' + '{'
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`variable "env" {
+  default = "prod"
+}
+
+module "m" {
+  source = "../../modules/inner"
+  users  = { "${D}var.env}-x" = "a" }
+}`),
+      'modules/inner/main.tf': `variable "users" { type = map(string) }
+variable "env" {
+  default = "dev"
+}
+
+resource "aws_iam_user" "u" {
+  for_each = var.users
+  name     = each.value
+}`,
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const u = r.value.resources.find((x) => x.type === 'aws_iam_user')
+    expect(u?.instanceKey).toBeUndefined()
+    expect(u?.instancesUnknown).toBe(true)
+  })
+
+  // 7c gates round 26: a key that names the iteration still, and may be a
+  // constant, is that unknown as the next call's `each.key` — not one that
+  // reads as a reference ("one" or "S3cret" either way, in Terraform).
+  // hcl2json writes the quoted key as a directive; the one in parentheses
+  // stays a conditional, and names `each.key` still in the module.
+  it.each([
+    ['quoted', '"' + '$' + '{var.c ? each.key : "S3cret"}"'],
+    ['in parentheses', '(var.c ? each.key : "S3cret")'],
+  ])(
+    'a key naming an iteration that may be a constant (%s) is one as `each.key` two calls down',
+    async (_, key) => {
+      const dir = scratch({
+        [`${ENV}/main.tf`]: caller(`variable "c" {}
+
+module "a" {
+  source   = "../../modules/a"
+  for_each = { one = 1 }
+  keyed    = { ${key} = 1 }
+}`),
+        'modules/a/main.tf': `variable "keyed" {}
+
+module "c" {
+  source   = "../c"
+  for_each = var.keyed
+  pw       = each.key
+}`,
+        'modules/c/main.tf': `variable "pw" {}
+
+resource "aws_db_instance" "x" {
+  password = var.pw
+}`,
+      })
+      const r = await scan(dir)
+      expect(r.ok).toBe(true)
+      if (!r.ok) return
+      const x = r.value.resources.find((v) => v.type === 'aws_db_instance')
+      expect(x?.attributes.password).toMatchObject({
+        kind: 'unresolved',
+        candidates: { constant: true },
+      })
+    },
+  )
+
+  it('a resource instance is keyed in NFC', async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`resource "aws_iam_user" "u" {
+  for_each = { ${K}ey = "a" }
+  name     = each.value
+}`),
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const u = r.value.resources.find((x) => x.type === 'aws_iam_user')
+    expect(u?.instanceKey).toBe('Key')
+  })
+})
+
+// 7c security gate round 10: Terraform converts a module argument to the
+// variable's declared type — `n = "1.0"` for a `number` is 1, key "1".
+describe('parseTf — a module argument is converted to its declared type', () => {
+  it.each([
+    ['"1.0"', '1'],
+    ['"080"', '80'],
+  ])('a number argument %s keys the instance %s', async (arg, key) => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`module "m" {
+  source = "../../modules/inner"
+  n      = ${arg}
+}`),
+      'modules/inner/main.tf': `variable "n" { type = number }
+
+resource "aws_iam_user" "u" {
+  for_each = { (var.n) = 1 }
+  name     = "x"
+}`,
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const u = r.value.resources.find((x) => x.type === 'aws_iam_user')
+    expect(u?.instanceKey).toBe(key)
+  })
+
+  it('a string Terraform cannot read as the declared number is unknown', async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: caller(`module "m" {
+  source = "../../modules/inner"
+  n      = "eighty"
+}`),
+      'modules/inner/main.tf': `variable "n" { type = number }
+
+resource "aws_lb_listener" "l" {
+  port = var.n
+}`,
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const l = r.value.resources.find((x) => x.type === 'aws_lb_listener')
+    expect(l?.attributes.port?.kind).toBe('unresolved')
+  })
+})
+
+// 7c quality gate round 11: a `number` argument read by a `string`
+// variable is its text again, as Terraform converts it.
+describe('parseTf — a number passed on to a string variable is its text', () => {
+  it.each([
+    ['80', 'HTTP'],
+    ['443', 'HTTPS'],
+  ])(
+    'a number variable holding "%s" compares as text downstream',
+    async (n, protocol) => {
+      const dir = scratch({
+        [`${ENV}/main.tf`]: caller(`variable "n" {
+  type    = number
+  default = "${n}"
+}
+
+module "b" {
+  source = "../../modules/inner"
+  s      = var.n
+}`),
+        'modules/inner/main.tf': `variable "s" { type = string }
+
+resource "aws_lb_listener" "l" {
+  protocol = var.s == "80" ? "HTTP" : "HTTPS"
+}`,
+      })
+      const r = await scan(dir)
+      expect(r.ok).toBe(true)
+      if (!r.ok) return
+      const l = r.value.resources.find((x) => x.type === 'aws_lb_listener')
+      expect(l?.attributes.protocol).toEqual({
+        kind: 'literal',
+        value: protocol,
+      })
+    },
+  )
+})
+
+// 7c gates round 13: `push(...items)` throws a RangeError past ~120 000
+// items, so a file whose resources expanded to that many aborted the check.
+describe('append', () => {
+  it('adds any number of items', () => {
+    const into = [0]
+    append(into, new Array<number>(200_000).fill(1))
+    expect(into).toHaveLength(200_001)
+    expect(into[200_000]).toBe(1)
   })
 })

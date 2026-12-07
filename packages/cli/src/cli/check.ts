@@ -4,6 +4,7 @@ import { EngineError } from '../result/errors'
 import { readEngineConfig, enforceVersion } from '../version/config'
 import { importSpecModule, loadSpec } from '../spec/load'
 import {
+  append,
   parseTf,
   ModuleSkip,
   IgnoreDirective,
@@ -79,14 +80,14 @@ export async function check(
     const env = typeof root === 'string' ? undefined : root.environment
     const parsed = await parseTf(path.resolve(baseDir, rootPath), baseDir, env)
     if (!parsed.ok) return parsed
-    resources.push(...parsed.value.resources)
-    outputs.push(...parsed.value.outputs)
-    bindings.push(...parsed.value.bindings)
-    settings.push(...parsed.value.settings)
-    moduleCalls.push(...parsed.value.moduleCalls)
-    ignores.push(...parsed.value.ignores)
-    ungoverned.push(...parsed.value.ungoverned)
-    skips.push(...parsed.value.skips)
+    append(resources, parsed.value.resources)
+    append(outputs, parsed.value.outputs)
+    append(bindings, parsed.value.bindings)
+    append(settings, parsed.value.settings)
+    append(moduleCalls, parsed.value.moduleCalls)
+    append(ignores, parsed.value.ignores)
+    append(ungoverned, parsed.value.ungoverned)
+    append(skips, parsed.value.skips)
   }
 
   // Modules pluvian could NOT follow (remote/escape/missing, doc 08) surface

@@ -7,19 +7,54 @@ import { AnyResource } from '../vocabulary'
  */
 
 /**
- * A resource reference (`<type>.<name>`) that a `var`/`local` chain was
- * followed to at normalize time. Populated ONLY when the chain bottoms
- * out at a sole `${<type>.<name>.<attr>}` expression — the engine's
- * association index uses this to link a child to its parent through
- * local indirection (`bucket = local.bucket_id` where
- * `local.bucket_id = aws_s3_bucket.main.id`), without needing scope
- * access at evaluate time. Absent for direct refs (the existing
- * `RESOURCE_REF` regex handles those) and for unresolvable chains
- * (the `expr` still starts with `${var.` / `${local.` in that case).
+ * A resource reference (`<type>.<name>`): the first live `${` of a value that
+ * is directly followed by `type.name` (see `refAtBottom`), written directly or
+ * reached through a `var`/`local` chain at
+ * normalize time — the engine's association index and graph use it to link a
+ * child to its parent (`bucket = local.bucket_id` where
+ * `local.bucket_id = aws_s3_bucket.main.id`) without needing scope access at
+ * evaluate time. Absent for unresolvable chains, when that first `${` is a
+ * `var.`/`local.`/`data.` ref, for a `%{…}` directive and for a bare
+ * conditional (those carry `candidates` instead) — unless its condition
+ * resolves, and the branch it picks is a ref (`tryEvalTernary`).
  */
 export interface ResolvedRef {
   readonly type: string
   readonly name: string
+  /**
+   * The instance the ref names, spelled as `instanceKey` spells it:
+   * `aws_s3_bucket.data["a"]` → "a", `[0]` or `[count.index]` → "0" (P2,
+   * 2.5.0). `null`: an index that does not resolve — some instance, unknown
+   * which. Absent: no index, or the splat `[*]` — the resource as a whole.
+   */
+  readonly instance?: string | null
+  /**
+   * The module instance (`moduleInstance`) that declares the resource, when
+   * the ref reached this module through a call argument — it was written in
+   * the caller, so it names the caller's resource (n4, 2.5.0; `imports.ts`).
+   * A list: the instances it may be in, unknown which — this module declares
+   * the same address too. Absent: the resource is in the referring resource's
+   * own instance.
+   */
+  readonly origin?: string | readonly string[]
+}
+
+/**
+ * The resources a value selects among — a `%{…}` directive's branches, a bare
+ * conditional's operands (`var.c ? aws_iam_user.a.name : aws_iam_user.b.name`):
+ * it names one of `refs` (or none), unknown which. `open`: it may also be
+ * something that is not one of them (a `var`, a function call, a directive's
+ * other text), so any parent may be the one. `unread`: a part nested past
+ * what pluvian follows was not read at all (`open` too) — not even whether
+ * it is a constant. `constant`: one of the operands is written in the file
+ * (`var.prod ? "S3cret" : var.pw`) — the value may be that constant, unknown
+ * whether (7c gates round 24).
+ */
+export interface Candidates {
+  readonly refs: readonly ResolvedRef[]
+  readonly open: boolean
+  readonly unread?: true
+  readonly constant?: true
 }
 
 /** A scalar HCL literal — the value types that can appear as a sole
@@ -40,12 +75,20 @@ export type NormalizedValue =
       readonly kind: 'unresolved'
       readonly expr: string
       readonly resolvedRef?: ResolvedRef
+      /** Set instead of `resolvedRef` when the value selects among resources. */
+      readonly candidates?: Candidates
     }
 
 export interface IngressRule {
   readonly fromPort: NormalizedValue
   readonly toPort: NormalizedValue
   readonly cidrBlocks: NormalizedValue[]
+  /**
+   * Whether the rule admits this traffic at all is unknown: an Azure rule
+   * whose `access` or `direction` does not resolve. A port and source that
+   * match then make the check could-not-evaluate, never a violation.
+   */
+  readonly admitsUnknown?: true
 }
 
 /**
@@ -100,7 +143,15 @@ export type PolicyInfo =
 
 /** A list-valued attribute (array of scalars), for `listContains`/`listMustInclude`. */
 export type ListInfo =
-  | { readonly kind: 'resolved'; readonly items: NormalizedValue[] }
+  | {
+      readonly kind: 'resolved'
+      readonly items: NormalizedValue[]
+      /**
+       * Repeated blocks that leave this key out (a key set in some of them):
+       * each reads as absent to a single-value check (7c quality gate round 6).
+       */
+      readonly absent?: number
+    }
   | { readonly kind: 'unresolved' }
 
 /** One ECS container environment variable (from `container_definitions`). */
@@ -110,6 +161,11 @@ export interface EnvVar {
   readonly value: string
   /** true = a plaintext literal (potential secret); false = a `${...}` reference. */
   readonly isLiteral: boolean
+  /**
+   * A template pluvian cannot read to its end (`isLiteral` false): neither a
+   * reference nor text it knows — could-not-evaluate (7c quality gate round 10).
+   */
+  readonly unread?: true
 }
 
 /** One ECS container (from a parsed literal-JSON or jsonencode `container_definitions`). */
@@ -166,13 +222,24 @@ export interface NormalizedResource {
    * The `for_each` element key when this resource is one of several expanded
    * instances (e.g. `for_each = toset(["dev","prd"])` → two instances with
    * instanceKey "dev" / "prd"). Absent for a plain single-instance resource
-   * and for an UNRESOLVABLE for_each (followed once, no key). Used only for
-   * DISPLAY (the violation `resource` field shows `type.name[key]`); the
-   * association index and `address()` use the BASE `type.name` so a child
-   * referencing `aws_s3_bucket.x.id` matches regardless of which instance
-   * (the static tool cannot disambiguate instances — that is honest).
+   * and for an UNRESOLVABLE for_each (followed once, no key). Shown in the
+   * violation `resource` field (`type.name[key]`). `address()` stays the BASE
+   * `type.name`: a ref without an index matches every instance. Since 2.5.0
+   * (P2) a ref WITH an index (`ResolvedRef.instance`) links only the
+   * instance whose key it names.
    */
   readonly instanceKey?: string
+  /**
+   * `true` when the resource's own `for_each` did not resolve, or its keys
+   * did not: it stands for unknown many instances (no `instanceKey`) — one
+   * per element whose keys are unknown, each with its `each.value` and its
+   * key's text as `each.key` (7c gates rounds 9–10), or followed once with
+   * no `each.*` when the collection is unknown. Also when its `count` is
+   * past `MAX_COUNT_INSTANCES`: followed once, as many (7c gates round 14).
+   * An indexed ref to it (`aws_s3_bucket.data["logs"]`) names one of them,
+   * which is unknown.
+   */
+  readonly instancesUnknown?: true
   readonly ingress: IngressRule[]
   /** Egress rules (security groups). Optional — absent means none. */
   readonly egress?: IngressRule[]
@@ -254,6 +321,9 @@ export interface NormalizedBinding {
    *  variables (a boolean/numeric config flag is definitionally not a
    *  secret value). local: always undefined. */
   readonly type?: string
+  /** local: a template pluvian cannot read to its end (`isLiteral` false) —
+   *  neither a reference nor text it knows (7c quality gate round 10). */
+  readonly unread?: true
 }
 
 /**

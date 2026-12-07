@@ -45,6 +45,33 @@ describe('evaluate — mustBeSet (attribute presence)', () => {
     })
     expect(evaluate([rule], [trail]).violations).toHaveLength(0)
   })
+
+  // A list-valued attribute lives in `lists` (a literal list, a function
+  // call that yields one, and since 7c a var/local that holds one) — it is
+  // set all the same.
+  it('passes when the attribute is a list', () => {
+    const listRule: Rule = {
+      ...rule,
+      target: { kind: 'resource', types: [AwsResource.EksCluster] },
+      conditions: [
+        { kind: 'mustBeSet', attrs: [AwsAttribute.PublicAccessCidrs] },
+      ],
+    }
+    const eks = {
+      ...res(AwsResource.EksCluster, {}),
+      lists: {
+        'vpc_config.public_access_cidrs': {
+          kind: 'resolved' as const,
+          items: [ref('${var.office_cidr}')],
+        },
+      },
+    }
+    expect(evaluate([listRule], [eks]).violations).toHaveLength(0)
+    // Absent from both is still unset.
+    expect(
+      evaluate([listRule], [res(AwsResource.EksCluster, {})]).violations,
+    ).toHaveLength(1)
+  })
 })
 
 describe('evaluate — CloudTrail + password policy (reuses existing conditions)', () => {

@@ -137,3 +137,73 @@ describe('evaluate (denyIamWildcard) — jsonencode end-to-end', () => {
     expect(report.couldNotEvaluate).toHaveLength(1)
   })
 })
+
+// P1: a policy document is read as a template. A directive is not the text
+// it holds; an escape is the literal sequence.
+describe('evaluate (denyIamWildcard — template policy text)', () => {
+  const policyOf = (policy: string) =>
+    normalize(
+      { resource: { aws_iam_policy: { x: [{ policy }] } } },
+      'main.tf',
+      '',
+      undefined as never,
+    )
+  const doc = (action: string, resource: string) =>
+    `{"Statement":[{"Effect":"Allow","Action":"${action}","Resource":"${resource}"}]}`
+
+  it('a directive in the JSON is could-not-evaluate, not its text', () => {
+    // Before: the Action was the directive text, never "*" — a silent pass.
+    const report = evaluate(
+      [policyRule],
+      policyOf(doc('%{if var.admin}*%{else}s3:GetObject%{endif}', '*')),
+    )
+    expect(report.passed).toBe(0)
+    expect(report.couldNotEvaluate).toHaveLength(1)
+  })
+
+  it('an escaped policy variable is literal text: the document is read', () => {
+    // Before: the `$${` made the whole document unreadable (could-not-evaluate).
+    const report = evaluate(
+      [policyRule],
+      policyOf(doc('*', 'arn:aws:s3:::b/$${aws:username}/*')),
+    )
+    expect(report.violations).toHaveLength(1)
+    expect(report.couldNotEvaluate).toHaveLength(0)
+  })
+
+  it('inside jsonencode(…) too: a directive is unknown, an escape is text', () => {
+    // Concatenated, not a template literal: CodeQL reads `\$` there as a
+    // useless regexp escape.
+    const encoded = (action: string, resource: string) =>
+      '${jsonencode({ Statement = [{ Effect = "Allow", Action = "' +
+      action +
+      '", Resource = "' +
+      resource +
+      '" }] })}'
+    const directive = evaluate(
+      [policyRule],
+      policyOf(encoded('%{if var.admin}*%{endif}', '*')),
+    )
+    expect(directive.passed).toBe(0)
+    expect(directive.couldNotEvaluate).toHaveLength(1)
+    const escaped = evaluate(
+      [policyRule],
+      policyOf(encoded('*', 'arn:aws:s3:::b/$${aws:username}/*')),
+    )
+    expect(escaped.violations).toHaveLength(1)
+    expect(escaped.couldNotEvaluate).toHaveLength(0)
+  })
+
+  // 7c test gate: the common non-jsonencode forms had no test.
+  it('a policy from a variable or a file is could-not-evaluate', () => {
+    for (const policy of ['${var.p}', '${file("p.json")}']) {
+      const report = evaluate([policyRule], policyOf(policy))
+      expect(report.passed).toBe(0)
+      expect(report.violations).toHaveLength(0)
+      expect(report.couldNotEvaluate).toHaveLength(1)
+      expect(report.couldNotEvaluate[0]?.reason).toMatch(
+        /not statically resolvable/,
+      )
+    }
+  })
+})

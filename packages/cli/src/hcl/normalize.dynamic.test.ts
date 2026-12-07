@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { normalize, buildScope } from './normalize'
+import { normalize, buildScope, RESERVED_UNKNOWN_VARIABLE } from './normalize'
+import { evaluate } from '../engine/evaluate'
+import type { Rule } from '../spec/rule'
+import { AwsResource, AwsAttribute, Cidr, Effect, Port } from '../vocabulary'
+
+const UNKNOWN = '$' + '{var.' + RESERVED_UNKNOWN_VARIABLE + '}'
 
 // hcl2json shape (verified): `dynamic: { <name>: [ { content: [{ ... }],
 // for_each, iterator? } ] }`. The default iterator is the block NAME, so
@@ -38,14 +43,56 @@ describe('normalize — dynamic blocks (non-ingress/egress/tags) expanded into a
     const scope = buildScope([parsed])
     const res = normalize(parsed, 'main.tf', raw, scope)
     const x = res[0]!
-    // Two elements → two `settings.enabled` values collected; the LAST one
-    // wins for the dotted attribute key (both write settings.enabled). The
-    // block path `settings` is recorded.
+    // Two elements → two `settings` blocks: both values are kept (7c quality
+    // gate round 6 — the last element used to win). The block path
+    // `settings` is recorded.
     expect(x.blocks).toContain('settings')
-    expect(x.attributes['settings.enabled']).toEqual({
-      kind: 'literal',
-      value: false, // last element wins
+    expect(x.lists?.['settings.enabled']).toEqual({
+      kind: 'resolved',
+      items: [
+        { kind: 'literal', value: true },
+        { kind: 'literal', value: false },
+      ],
     })
+  })
+
+  // 7c security gate round 24 (F2), the user's decision: content that names
+  // the iterator in an expression pluvian cannot work out, one of whose
+  // operands is a constant, may be that constant — never the plain unknown,
+  // which reads as a reference and passed `denyLiteral`.
+  it.each([
+    ['user.value.admin ? var.pw : "S3cretDyn"', true],
+    ['var.cc ? "S3cretDynU" : user.value.pw', true],
+    ['user.value.admin ? var.pw : var.other', false],
+  ])('content naming the iterator: %s may be a constant: %s', (expr, may) => {
+    const D = '$' + '{'
+    const parsed = {
+      variable: { pw: [{}], cc: [{}], other: [{}] },
+      resource: {
+        aws_mq_broker: {
+          b: [
+            {
+              dynamic: {
+                user: [
+                  {
+                    for_each: [{ admin: true }, { admin: false }],
+                    content: [{ password: D + expr + '}' }],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    }
+    const [b] = normalize(parsed, 'main.tf', '', buildScope([parsed]))
+    const items = b?.lists?.['user.password']
+    expect(items?.kind).toBe('resolved')
+    if (items?.kind !== 'resolved') return
+    for (const item of items.items)
+      expect(
+        item.kind === 'unresolved' && item.candidates?.constant === true,
+      ).toBe(may)
   })
 
   it('expands a resolvable map for_each and substitutes <iterator>.value.<field>', () => {
@@ -74,9 +121,12 @@ describe('normalize — dynamic blocks (non-ingress/egress/tags) expanded into a
     const res = normalize(parsed, 'main.tf', raw, scope)
     const x = res[0]!
     expect(x.blocks).toContain('settings')
-    expect(x.attributes['settings.flag']).toEqual({
-      kind: 'literal',
-      value: false, // last map entry (b) wins
+    expect(x.lists?.['settings.flag']).toEqual({
+      kind: 'resolved',
+      items: [
+        { kind: 'literal', value: true },
+        { kind: 'literal', value: false },
+      ],
     })
   })
 
@@ -109,10 +159,11 @@ describe('normalize — dynamic blocks (non-ingress/egress/tags) expanded into a
     // denyBlockPresence). mustHaveBlock / denyBlockPresence degrade to CNE.
     expect(x.blocks).not.toContain('settings')
     expect(x.conditionalBlocks).toContain('settings')
-    const enabled = x.attributes['settings.enabled']
-    expect(enabled?.kind).toBe('unresolved')
-    if (enabled?.kind === 'unresolved')
-      expect(enabled.expr).toBe('${settings.value}')
+    // The iterator names no resource (7c quality gate round 6): unknown.
+    expect(x.attributes['settings.enabled']).toEqual({
+      kind: 'unresolved',
+      expr: UNKNOWN,
+    })
   })
 
   it('does NOT record a dynamic block whose for_each resolves empty', () => {
@@ -275,9 +326,12 @@ describe('normalize — dynamic blocks (non-ingress/egress/tags) expanded into a
     }
     const scope = buildScope([parsed])
     const res = normalize(parsed, 'main.tf', raw, scope)
-    expect(res[0]?.attributes['settings.enabled']).toEqual({
-      kind: 'literal',
-      value: 'off', // last element wins
+    expect(res[0]?.lists?.['settings.enabled']).toEqual({
+      kind: 'resolved',
+      items: [
+        { kind: 'literal', value: 'on' },
+        { kind: 'literal', value: 'off' },
+      ],
     })
   })
 })
@@ -303,6 +357,82 @@ describe('normalize — dynamic block fields are the element’s own', () => {
     return normalize(parsed, 'main.tf', raw, buildScope([parsed]))[0]!
   }
 
+  // 7c quality gate round 4: an `optional(...)` field the element leaves out
+  // was `undefined`, kept as a value whose `expr` was no string — and every
+  // check that read it threw, ending the whole run. Round 5: it is not unset
+  // either — the type's `optional(bool, true)` default is not read here, so
+  // it stays the reference, unresolved; only an explicit `null` is unset.
+  it('a field the element leaves out is unresolved, and no check fails on it', () => {
+    const ref = '$' + '{settings.value.missing}'
+    const x = expand({ missing: ref, ids: [ref] })
+    expect(x.attributes['settings.missing']).toEqual({
+      kind: 'unresolved',
+      expr: UNKNOWN,
+    })
+    expect(x.lists?.['settings.ids']).toEqual({
+      kind: 'resolved',
+      items: [{ kind: 'unresolved', expr: UNKNOWN }],
+    })
+    const linkRule: Rule = {
+      id: 'sse',
+      target: { kind: 'resource', types: [AwsResource.S3Bucket] },
+      conditions: [
+        {
+          kind: 'mustHaveAssociated',
+          childType: AwsResource.S3BucketServerSideEncryptionConfiguration,
+          via: AwsAttribute.Bucket,
+        },
+      ],
+      effect: Effect.Block,
+      message: 'm',
+    }
+    expect(() => evaluate([linkRule], [x])).not.toThrow()
+  })
+
+  it('a field the element sets to null is unset', () => {
+    const parsed = {
+      resource: {
+        azurerm_linux_function_app: {
+          x: [
+            {
+              dynamic: {
+                settings: [
+                  {
+                    for_each: [{ off: null }],
+                    content: [{ off: '$' + '{settings.value.off}' }],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    }
+    const x = normalize(parsed, 'main.tf', raw, buildScope([parsed]))[0]!
+    expect(x.attributes['settings.off']).toBeUndefined()
+  })
+
+  // 7c quality gate round 6: a nested block is substituted too, and what
+  // still names the iterator is unknown — never a resource `settings.value`.
+  it('substitutes nested blocks; what still names the iterator is unknown', () => {
+    const x = expand({
+      inner: [{ on: '$' + '{settings.value.flag}' }],
+      key: '$' + '{settings.key}',
+      upper: '$' + '{upper(settings.value.name)}',
+      text: 'settings.value (in plain text)',
+    })
+    expect(x.attributes['settings.inner.on']).toEqual({
+      kind: 'literal',
+      value: true,
+    })
+    for (const k of ['settings.key', 'settings.upper'])
+      expect(x.attributes[k]).toEqual({ kind: 'unresolved', expr: UNKNOWN })
+    expect(x.attributes['settings.text']).toEqual({
+      kind: 'literal',
+      value: 'settings.value (in plain text)',
+    })
+  })
+
   it('an inherited name (`constructor`) is not a field of the element', () => {
     const x = expand({ enabled: '${settings.value.constructor}' })
     expect(x.attributes['settings.enabled']?.kind).not.toBe('literal')
@@ -323,5 +453,200 @@ describe('normalize — dynamic block fields are the element’s own', () => {
       kind: 'literal',
       value: true,
     })
+  })
+})
+
+// 7c gates round 25 (Q1/Q2, the user's decisions): content naming the
+// iterator that does not settle may be a constant when a branch names one —
+// a local, a variable's default — read where the content is written. Read
+// as text alone, `local.fallback` passed `denyLiteral`.
+describe('normalize — dynamic content naming the iterator, read where it is written', () => {
+  const D = '$' + '{'
+  const password = (forEach: unknown, value: string) => {
+    const parsed = {
+      variable: { users: [{}], c: [{}], pw: [{}], on: [{ default: true }] },
+      locals: [{ fallback: 'S3cret', ref: D + 'var.pw}' }],
+      resource: {
+        aws_mq_broker: {
+          b: [
+            {
+              dynamic: {
+                user: [
+                  {
+                    for_each: forEach,
+                    content: [{ username: 'u', password: value }],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    }
+    return normalize(
+      parsed as never,
+      'main.tf',
+      '',
+      buildScope([parsed as never]),
+    )[0]!.attributes['user.password']
+  }
+
+  it.each([
+    ['an unknown collection', D + 'var.users}'],
+    ['a known one', [{ pw: D + 'var.pw}' }]],
+  ])(
+    'a branch naming a local that holds a constant may be one, over %s',
+    (_, forEach) => {
+      const v = password(forEach, D + 'var.c ? user.value.pw : local.fallback}')
+      expect(v?.kind === 'unresolved' && v.candidates?.constant).toBe(true)
+    },
+  )
+
+  it('a branch naming a reference is unknown', () => {
+    expect(
+      password(D + 'var.users}', D + 'var.c ? user.value.pw : local.ref}'),
+    ).toEqual({ kind: 'unresolved', expr: UNKNOWN })
+  })
+
+  it('content that settles where it is written is that value', () => {
+    expect(
+      password(
+        D + 'var.users}',
+        D + 'var.on ? local.fallback : user.value.pw}',
+      ),
+    ).toEqual({ kind: 'literal', value: 'S3cret' })
+  })
+
+  // An iterator named as the scope's own names (`dynamic "local"`): its
+  // `local.value` is the element, never a `local` named `value` — read as
+  // text alone.
+  it('an iterator named as a scope name is read as text alone', () => {
+    const parsed = {
+      variable: { users: [{}], c: [{}], pw: [{}] },
+      locals: [{ value: 'S3cret' }],
+      resource: {
+        aws_mq_broker: {
+          b: [
+            {
+              dynamic: {
+                local: [
+                  {
+                    for_each: D + 'var.users}',
+                    content: [{ x: D + 'var.c ? local.value : var.pw}' }],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    }
+    const r = normalize(
+      parsed as never,
+      'main.tf',
+      '',
+      buildScope([parsed as never]),
+    )[0]!
+    expect(r.attributes['local.x']).toEqual({
+      kind: 'unresolved',
+      expr: UNKNOWN,
+    })
+  })
+})
+
+// 7c quality gate round 5: an element the expansion cannot read (here a
+// `local` named in the `for_each` list) has no known fields — a field read
+// from it is unresolved, never unset (o3/o4: both checks passed).
+describe('normalize — a dynamic element that is not a known object', () => {
+  const el = '$' + '{local.net}'
+  const field = (f: string) => '$' + '{' + f + '}'
+  it('leaves an ECS field unresolved: denyWhenTrue cannot evaluate', () => {
+    const parsed = {
+      locals: [{ net: { public: true } }],
+      resource: {
+        aws_ecs_service: {
+          s: [
+            {
+              dynamic: {
+                network_configuration: [
+                  {
+                    for_each: [el],
+                    content: [
+                      {
+                        assign_public_ip: field(
+                          'network_configuration.value.public',
+                        ),
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    }
+    const rs = normalize(parsed, 'main.tf', '', buildScope([parsed]))
+    const report = evaluate(
+      [
+        {
+          id: 'r',
+          target: { kind: 'resource', types: [AwsResource.EcsService] },
+          conditions: [
+            { kind: 'denyWhenTrue', attrs: [AwsAttribute.AssignPublicIp] },
+          ],
+          effect: Effect.Block,
+          message: 'm',
+        },
+      ],
+      rs,
+    )
+    expect(report.passed).toBe(0)
+    expect(report.couldNotEvaluate).toHaveLength(1)
+  })
+
+  it('leaves dynamic ingress sources unresolved: denyIngress cannot evaluate', () => {
+    const parsed = {
+      locals: [{ admin: { cidrs: ['0.0.0.0/0'] } }],
+      resource: {
+        aws_security_group: {
+          sg: [
+            {
+              dynamic: {
+                ingress: [
+                  {
+                    for_each: ['$' + '{local.admin}'],
+                    content: [
+                      {
+                        from_port: 22,
+                        to_port: 22,
+                        cidr_blocks: field('ingress.value.cidrs'),
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    }
+    const rs = normalize(parsed, 'main.tf', '', buildScope([parsed]))
+    const report = evaluate(
+      [
+        {
+          id: 'r',
+          target: { kind: 'resource', types: [AwsResource.SecurityGroup] },
+          conditions: [
+            { kind: 'denyIngress', ports: [Port.SSH], from: [Cidr.Internet] },
+          ],
+          effect: Effect.Block,
+          message: 'm',
+        },
+      ],
+      rs,
+    )
+    expect(report.passed).toBe(0)
+    expect(report.couldNotEvaluate).toHaveLength(1)
   })
 })

@@ -5,7 +5,8 @@
  * the graph conditions (`denyIfReachable`, `denyIfSharedWith`,
  * `denyIfReachableAttr`) query it.
  */
-import { NormalizedResource, NormalizedValue } from '../hcl/model'
+import { NormalizedResource, NormalizedValue, ResolvedRef } from '../hcl/model'
+import { hasDirective } from '../hcl/template'
 import { moduleInstance } from '../hcl/trace'
 
 /**
@@ -22,7 +23,43 @@ import { moduleInstance } from '../hcl/trace'
  * broke every cross-file link).
  */
 export const scopeKey = (file: string, addr: string): string =>
-  `${moduleInstance(file)}\0${addr}`
+  scopeKeyIn(moduleInstance(file), addr)
+
+/** `scopeKey` for a module instance given directly. */
+export const scopeKeyIn = (instance: string, addr: string): string =>
+  `${instance}\0${addr}`
+
+/**
+ * The module instance a resolved ref's parent is looked up in: where the ref
+ * was written (`origin`, n4) when it reached this module through a call
+ * argument, else the referring resource's own. A list: the instances it may
+ * be in, unknown which — the module declares the same address as the caller
+ * it came from.
+ */
+export const refInstance = (
+  file: string,
+  ref: ResolvedRef,
+): string | readonly string[] =>
+  ref.origin === undefined ? moduleInstance(file) : ref.origin
+
+/** The one module instance a ref names, or `undefined` when it names candidates. */
+export const soleInstance = (
+  file: string,
+  ref: ResolvedRef,
+): string | undefined => {
+  const home = refInstance(file, ref)
+  if (typeof home === 'string') return home
+  return home.length === 1 ? home[0] : undefined
+}
+
+/** The scoped keys a ref may name: one, or each candidate instance's. */
+export const refKeys = (file: string, ref: ResolvedRef): string[] => {
+  const home = refInstance(file, ref)
+  const addr = `${ref.type}.${ref.name}`
+  return typeof home === 'string'
+    ? [scopeKeyIn(home, addr)]
+    : home.map((h) => scopeKeyIn(h, addr))
+}
 
 /**
  * A resource reference embedded in an unresolved expression, e.g.
@@ -30,9 +67,11 @@ export const scopeKey = (file: string, addr: string): string =>
  * Used only as a fallback when `resolvedRef` is not set — normalize
  * surfaces `resolvedRef` for both direct refs and `var`/`local` chains
  * that bottom out at a resource ref, so the engine usually does not
- * need to inspect the expr string itself.
+ * need to inspect the expr string itself. A live `${` only: `$${…}` is
+ * read as the escape (`template.ts`; hcl2json also renders the rare
+ * `${"$"}${…}` that way).
  */
-export const RESOURCE_REF = /\$\{\s*([a-z][a-z0-9_]*)\.([A-Za-z0-9_-]+)/
+export const RESOURCE_REF = /(?<!\$)\$\{\s*([a-z][a-z0-9_]*)\.([A-Za-z0-9_-]+)/
 
 // ── v2 graph layer (doc 10) ──────────────────────────────────────────────
 
@@ -121,10 +160,12 @@ export interface GraphEdge {
 
 /** Result of a graph reachability query.
  *  - `reachable`: a DEFINITE path (all-resolved edges) reaches the target.
- *  - `conditional`: target NOT reached via definite edges, BUT a node on the
- *    traversed sub-graph carries an unresolvable edge of a type the query
- *    follows — the chain MIGHT continue to the target through an opaque ref.
- *    Evaluators degrade this to could-not-evaluate (never a false pass). */
+ *  - `conditional`: target NOT reached via definite edges, BUT it is reached
+ *    once POSSIBLE edges count too (an edge to one of several known
+ *    resources, unknown which), or a node on the traversed sub-graph carries
+ *    an unresolvable edge of a type the query follows — the chain MIGHT
+ *    continue to the target. Evaluators degrade this to could-not-evaluate
+ *    (never a false pass). */
 export interface ReachResult {
   readonly reachable: boolean
   readonly conditional: boolean
@@ -137,9 +178,11 @@ export interface ReachResult {
  * BFS — the "no DB in a public subnet" chain alternates forward (db→subnet)
  * and reverse (who references this subnet?) hops.
  *
- * v1: definite edges only (a resolvedRef chain that bottoms out at a concrete
- * resource). Unresolvable refs produce no edge → the evaluator handles CNE
- * separately (same pattern as the association index). See doc 10.
+ * Definite edges are resolvedRef chains that bottom out at a concrete
+ * resource; a value that may name one of several (`candidates`, an ambiguous
+ * origin) adds POSSIBLE edges, and an unresolvable ref marks its node opaque.
+ * A query that reaches its target only through a possible edge, or touches
+ * an opaque node, is conditional (could-not-evaluate). See doc 10.
  */
 export interface ResourceGraph {
   /** BFS: can `start` reach any resource of `targetType`? */
@@ -195,10 +238,24 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
    *  routing/security/encryption but whose var/local ref never bottomed out at
    *  a concrete resource. Such an edge points somewhere the graph cannot see —
    *  a query that would follow it degrades to could-not-evaluate rather than
-   *  producing a false pass (doc 10 §degradation). Structural opacity is NOT
-   *  recorded (structural is the unclassified default; the rules reason only
-   *  about routing/security/encryption semantics). */
+   *  producing a false pass (doc 10 §degradation). An opaque structural ref
+   *  is NOT recorded (structural is the unclassified default, and a `var` ref
+   *  in one is everywhere). An edge to one of several KNOWN resources is a
+   *  possible edge instead (`maybeForward`). */
   const conditionalEdges = new Map<string, Set<EdgeType>>()
+  /** POSSIBLE edges: to each of several known resources, unknown which one
+   *  (a conditional's operands, a directive's branches, a ref passed into a
+   *  module that declares the same address). Never a definite path; a query
+   *  follows them only to tell a pass from could-not-evaluate — so a node a
+   *  candidate edge reaches keeps its verdict for every query that reaches
+   *  it over definite edges (7c gate round 3), structural edges included. */
+  const maybeForward = new Map<string, GraphEdge[]>()
+  const maybeReverse = new Map<string, GraphEdge[]>()
+  const markConditional = (node: string, et: EdgeType): void => {
+    const set = conditionalEdges.get(node) ?? new Set<EdgeType>()
+    set.add(et)
+    conditionalEdges.set(node, set)
+  }
 
   const addEdge = (
     fwd: Map<string, GraphEdge[]>,
@@ -224,28 +281,42 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
   ) => {
     if (value.kind !== 'unresolved') return
     const et = classifyEdge(attr, resType)
+    const opaque = () => {
+      if (et !== 'structural') markConditional(from, et)
+    }
+    /** An edge to one of `targets`, unknown which: a possible edge to each. */
+    const possible = (targets: readonly string[]) => {
+      for (const to of targets) {
+        const edge: GraphEdge = { from, to, via: attr, edgeType: et }
+        addEdge(maybeForward, from, edge)
+        addEdge(maybeReverse, to, edge)
+      }
+    }
     // Prefer resolvedRef (structured — covers var/local chains).
     if (value.resolvedRef) {
-      const toAddr = scopeKey(
-        file,
-        `${value.resolvedRef.type}.${value.resolvedRef.name}`,
-      )
+      const targets = refKeys(file, value.resolvedRef)
+      // Passed into a module that declares the same address (n4): one of the
+      // candidates, unknown which — never an edge to the wrong resource.
+      if (targets.length !== 1) return possible(targets)
+      const toAddr = targets[0] as string
       const edge: GraphEdge = { from, to: toAddr, via: attr, edgeType: et }
       addEdge(forward, from, edge)
       addEdge(reverse, toAddr, edge)
       return
     }
+    // It selects among resources — a directive's branches, a conditional's
+    // operands (P1): one of them, unknown which.
+    if (value.candidates) {
+      possible(value.candidates.refs.flatMap((r) => refKeys(file, r)))
+      if (value.candidates.open) opaque()
+      return
+    }
+    // A `%{…}` directive branch may hold a ref that is not in the value (P1).
+    if (hasDirective(value.expr)) return opaque()
     // Fallback: RESOURCE_REF regex for direct (non-var/local/data) refs.
     const m = RESOURCE_REF.exec(value.expr)
     if (!m || m[1] === undefined || m[2] === undefined) return
-    if (m[1] === 'var' || m[1] === 'local' || m[1] === 'data') {
-      if (et !== 'structural') {
-        const set = conditionalEdges.get(from) ?? new Set<EdgeType>()
-        set.add(et)
-        conditionalEdges.set(from, set)
-      }
-      return
-    }
+    if (m[1] === 'var' || m[1] === 'local' || m[1] === 'data') return opaque()
     const toAddr = scopeKey(file, `${m[1]}.${m[2]}`)
     const edge: GraphEdge = { from, to: toAddr, via: attr, edgeType: et }
     addEdge(forward, from, edge)
@@ -271,11 +342,7 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
             consider(addr, res.file, attr, res.type, item)
         } else {
           const et = classifyEdge(attr, res.type)
-          if (et !== 'structural') {
-            const set = conditionalEdges.get(addr) ?? new Set<EdgeType>()
-            set.add(et)
-            conditionalEdges.set(addr, set)
-          }
+          if (et !== 'structural') markConditional(addr, et)
         }
       }
     }
@@ -294,6 +361,42 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
       for (const et of types) if (allow(et)) return true
     }
     return false
+  }
+
+  /** BFS over definite AND possible edges the query follows: whether it
+   *  reaches a node `hit` accepts, and every node it visited (for
+   *  `conditionalOn`). Run after the definite search failed, so a hit here
+   *  went through a possible edge. */
+  const explore = (
+    start: string,
+    direction: 'forward' | 'reverse' | 'both',
+    allow: (et: EdgeType) => boolean,
+    hit: (addr: string) => boolean,
+  ): { found: boolean; visited: Set<string> } => {
+    const visited = new Set<string>([start])
+    const queue: string[] = [start]
+    for (let i = 0; i < queue.length; i++) {
+      const addr = queue[i] as string
+      const next: string[] = []
+      for (const [fwd, rev] of [
+        [forward, reverse],
+        [maybeForward, maybeReverse],
+      ] as const) {
+        if (direction !== 'reverse')
+          for (const e of fwd.get(addr) ?? [])
+            if (allow(e.edgeType)) next.push(e.to)
+        if (direction !== 'forward')
+          for (const e of rev.get(addr) ?? [])
+            if (allow(e.edgeType)) next.push(e.from)
+      }
+      for (const n of next) {
+        if (visited.has(n)) continue
+        visited.add(n)
+        if (hit(n)) return { found: true, visited }
+        queue.push(n)
+      }
+    }
+    return { found: false, visited }
   }
 
   /** BFS from `start` in the given direction, checking each visited node's
@@ -329,7 +432,16 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
         queue.push(n)
       }
     }
-    return { reachable: false, conditional: conditionalOn(visited, allow) }
+    const maybe = explore(
+      start,
+      direction,
+      allow,
+      (n) => nodeTypes.get(n) === targetType,
+    )
+    return {
+      reachable: false,
+      conditional: maybe.found || conditionalOn(maybe.visited, allow),
+    }
   }
 
   /** The SG-bridge chain [start→shared, other→shared], or null if not shared.
@@ -354,8 +466,9 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
 
   /** Does `start` share a `sharedType` resource with any `otherType` resource?
    *  Definite: forward to a `sharedType` node, then reverse to an `otherType`.
-   *  Conditional: `start` (or a reached shared node) has an opaque security
-   *  edge — sharing cannot be ruled out → could-not-evaluate. */
+   *  Conditional: the two meet only when a possible edge counts, or `start`
+   *  (or a reached shared node) has an opaque security edge — sharing cannot
+   *  be ruled out → could-not-evaluate. */
   const sharedWith = (
     start: string,
     sharedType: string,
@@ -364,9 +477,17 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
     if (sharedWithPath(start, sharedType, otherType))
       return { reachable: true, conditional: false }
     const visited = new Set<string>([start])
-    for (const e of forward.get(start) ?? [])
-      if (e.edgeType === 'security' && nodeTypes.get(e.to) === sharedType)
-        visited.add(e.to)
+    for (const m of [forward, maybeForward])
+      for (const e of m.get(start) ?? [])
+        if (e.edgeType === 'security' && nodeTypes.get(e.to) === sharedType)
+          visited.add(e.to)
+    for (const shared of visited) {
+      if (shared === start) continue
+      for (const m of [reverse, maybeReverse])
+        for (const e of m.get(shared) ?? [])
+          if (e.from !== start && nodeTypes.get(e.from) === otherType)
+            return { reachable: false, conditional: true }
+    }
     return {
       reachable: false,
       conditional: conditionalOn(visited, (et) => et === 'security'),
@@ -402,23 +523,14 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
   ): ReachResult => {
     if (reachableAttrPath(start, targetType, attr, values, direction))
       return { reachable: true, conditional: false }
-    // Recompute the visited set to assess conditional edges honestly.
-    const visited = new Set<string>([start])
-    const queue: string[] = [start]
-    while (queue.length > 0) {
-      const addr = queue.shift()!
-      const neighbors: string[] = []
-      if (direction !== 'reverse')
-        for (const e of forward.get(addr) ?? []) neighbors.push(e.to)
-      if (direction !== 'forward')
-        for (const e of reverse.get(addr) ?? []) neighbors.push(e.from)
-      for (const n of neighbors) {
-        if (visited.has(n)) continue
-        visited.add(n)
-        queue.push(n)
-      }
+    const all = () => true
+    const maybe = explore(start, direction, all, (n) =>
+      matchesAttr(n, targetType, attr, values),
+    )
+    return {
+      reachable: false,
+      conditional: maybe.found || conditionalOn(maybe.visited, all),
     }
-    return { reachable: false, conditional: conditionalOn(visited, () => true) }
   }
 
   /** BFS: the edge chain from `start` to the first `targetType` whose `attr`

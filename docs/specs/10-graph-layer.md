@@ -339,7 +339,26 @@ Edges are scoped by `scopeKey(file, address)` — the module-instance scope
 shared with the association index (2.5.0; the v1.9.21 fix keyed by file). A forward edge from a root resource
 can only reach resources in the same module instance. Cross-module
 references (via `module.x.y` outputs) are a future edge type
-(`module-output`) — not in v1.
+(`module-output`) — not in v1. One exception since 2.5.0 (n4): a resource
+ref that reached a module through a call argument was written in the
+caller, so its edge points at the caller's resource (`ResolvedRef.origin`,
+`refInstance`) — decided by who wrote the ref's text (a bound variable is
+the call's, the module's own attribute or `local` is the module's; 7c gate
+round 3). When that is not tracked and the module declares the same address
+too, the ref has two candidates (the module's instance and the caller's,
+`refKeys`). A value that selects among resources (a `%{…}` directive's
+references, a conditional's operands: `NormalizedValue.candidates`) has
+candidates likewise. A candidate is a **possible edge** to each of them
+(`maybeForward` / `maybeReverse`), any edge type, structural included: a
+query searches definite edges first (a hit is reachable), then definite and
+possible edges together (a hit is conditional — could-not-evaluate), then
+checks the opaque marks on every node it visited. So a node that a possible
+edge reaches keeps its verdict for any query that reaches it over definite
+edges, and the same address in any other module is not touched. When the
+value may also be something else (a `var` operand, a directive's other
+text) its referring node is conditional for typed edges too, like any
+unresolvable ref; a value that names no resource adds nothing to a
+structural attr.
 
 This prevents the cross-module aliasing false-positive that v1.9.21 fixed
 for associations: a submodule's `aws_iam_role_policy` referencing

@@ -492,6 +492,10 @@ builds the engine:
 > **resource-level** `count`/`for_each`, function-wrapped collections
 > (`toset(...)`), `each.*`, and module-input resolution — all of which
 > correctly remain "could not evaluate" when they would affect a result.
+> (Correction, 2.5.0: not so for `.tfvars` — pluvian does not read them, so a
+> variable with a `default` takes the default even when an auto-loaded
+> `terraform.tfvars` sets it; see ROADMAP "Auto-loaded `.tfvars` are not
+> read".)
 
 > **v1.4–v1.6 — conservative ternary evaluator.** The engine resolves the
 > common AI-generated pattern `local.is_prod = var.env == "prd"` followed
@@ -694,7 +698,8 @@ builds the engine:
 > Two engine-internal changes that convert could-not-evaluate findings to
 > definite verdicts (no new spec DSL vocabulary): `count = N` (literal N >
 > 0) now expands into N instances with `count.index` threaded per instance
-> (was: followed once); and `each.value.<field>` dotted field access on a
+> (was: followed once; since 2.5.0 up to 10 000 — past that it is followed
+> once, as many instances pluvian cannot tell apart); and `each.value.<field>` dotted field access on a
 > `for_each` map-of-objects element now resolves (a for_each over scalars
 > degrades honestly — a scalar has no fields). An unresolvable count or a
 > compound caller input still degrades to could-not-evaluate — never a

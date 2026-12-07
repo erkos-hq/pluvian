@@ -163,9 +163,15 @@ describe('evaluate — conservative ternary eval (#16)', () => {
     })
   })
 
-  it('stays unresolved for a nested ternary in a branch — no guess', () => {
+  // 7c gates round 24: a conditional in parentheses is that conditional, so
+  // a nested one in a branch is decided as Terraform decides it — and stays
+  // unresolved, never a guess, where its own condition does not resolve.
+  it.each([
+    [{ default: true }, { kind: 'literal', value: true }],
+    [{}, { kind: 'unresolved' }],
+  ])('a nested ternary in a branch (x = %j) is %j', (x, expected) => {
     const parsed = {
-      variable: { env: [{ default: 'prod' }], x: [{ default: true }] },
+      variable: { env: [{ default: 'prod' }], x: [x] },
       resource: {
         aws_db_instance: {
           x: [
@@ -183,7 +189,7 @@ describe('evaluate — conservative ternary eval (#16)', () => {
       '',
       buildScope([parsed as never]),
     )
-    expect(res[0]?.attributes.storage_encrypted?.kind).toBe('unresolved')
+    expect(res[0]?.attributes.storage_encrypted).toMatchObject(expected)
   })
 
   it('a non-ternary interpolation stays unresolved', () => {

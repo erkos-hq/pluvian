@@ -269,6 +269,503 @@ describe('check (end-to-end)', () => {
     }
   })
 
+  it('P1: a template directive is never read as its text — could-not-evaluate, not a pass', async () => {
+    // Before: both passed silently — the directive text was taken as the
+    // CIDR and the protocol. hcl2json renders the in-template ternary as a
+    // directive too, so this is the common `"${cond ? "a" : "b"}/0"` shape.
+    const r = await check(fixture('template-directives'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations).toHaveLength(0)
+      expect(r.value.passed).toBe(0)
+      expect(r.value.couldNotEvaluate).toHaveLength(2)
+    }
+  })
+
+  it('n4: a resource ref passed into a module names the caller’s resource, not the module’s', async () => {
+    // Before: the module's SSE `bucket = var.bucket` was looked up among the
+    // MODULE's resources, so the root buckets it encrypts were violations.
+    const r = await check(fixture('module-resource-ref-arg'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations).toHaveLength(0)
+      expect(r.value.couldNotEvaluate).toHaveLength(0)
+      expect(r.value.passed).toBe(2)
+    }
+  })
+
+  it('n4: a module that declares the same address still reads the call’s argument as the caller’s', async () => {
+    // The module's own `aws_s3_bucket.this` has no SSE. Before, the passed-in
+    // ref linked it (false pass) and left the root's bucket a violation;
+    // gate rounds 1–2 made both could-not-evaluate. The module's
+    // `var.bucket` holds the call's text, so it names the root's bucket
+    // (round 3). Unrelated buckets keep their verdicts.
+    const r = await check(fixture('module-resource-ref-collision'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(
+        r.value.violations.map((v) => `${v.file} ${v.resource}`).sort(),
+      ).toEqual([
+        'env/prd › modules/enc/main.tf (enc) aws_s3_bucket.this',
+        'env/prd › modules/other/main.tf (other) aws_s3_bucket.this',
+        'env/prd/main.tf aws_s3_bucket.logs',
+      ])
+      expect(r.value.passed).toBe(1)
+      expect(r.value.couldNotEvaluate).toHaveLength(0)
+    }
+  })
+
+  // 7c gates round 3: the operands of a conditional argument were never
+  // imported, so the module keyed them in its own instance — both users
+  // passed `denyIfAssociated`, both buckets failed `mustHaveAssociated`,
+  // and a load balancer's conditional group was invisible to the database.
+  it('n4: a conditional argument names one of the caller’s resources — could-not-evaluate, never a pass', async () => {
+    const r = await check(fixture('module-conditional-arg'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations).toHaveLength(0)
+      expect(r.value.couldNotEvaluate.map((c) => c.resource).sort()).toEqual([
+        'aws_db_instance.db',
+        'aws_iam_user.u1',
+        'aws_iam_user.u2',
+        'aws_s3_bucket.a',
+        'aws_s3_bucket.b',
+      ])
+      expect(r.value.passed).toBe(1) // aws_iam_user.u3
+    }
+  })
+
+  // 7c gates round 24 (test F1, F2): a caller `local` that does not settle
+  // reaches the module as its text, as if the call wrote it there — never
+  // evaluated in the module, but read for what it may be.
+  it('a caller local that does not settle reaches a module as its text', async () => {
+    const r = await check(fixture('module-local-unsettled'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      const at = (f: { file: string; resource: string }) =>
+        `${f.file} ${f.resource}`
+      // A module's `for_each` keys are not evaluated: two instances, each a
+      // constant — hardcoded, as Terraform's one instance is either way.
+      expect(r.value.violations.map(at).sort()).toEqual([
+        'env › modules/db/main.tf (dup[${var.stage}]) aws_db_instance.d',
+        'env › modules/db/main.tf (dup[prod]) aws_db_instance.d',
+        'env › modules/db/main.tf (dupfield[${var.stage}]) aws_db_instance.d',
+        'env › modules/db/main.tf (dupfield[prod]) aws_db_instance.d',
+        'env › modules/db/main.tf (hard) aws_db_instance.d',
+      ])
+      expect(r.value.couldNotEvaluate.map(at).sort()).toEqual([
+        'env › modules/db/main.tf (alias) aws_db_instance.d',
+        'env › modules/db/main.tf (maybe) aws_db_instance.d',
+        'env/main.tf aws_iam_user.u1',
+        'env/main.tf aws_iam_user.u2',
+        // `local.user` names resources only: unknown in the module, as before.
+        'env/main.tf aws_iam_user.u3',
+      ])
+      // The `ref` instance's password.
+      expect(r.value.passed).toBe(1)
+    }
+  })
+
+  // 7c security gate round 24 (Q2), the user's decision: a branch naming a
+  // value written in the caller's file is read there — the module cannot
+  // read the caller's references, and the argument read as a reference.
+  it('a module argument with a branch naming a caller’s constant is could-not-evaluate', async () => {
+    const r = await check(fixture('module-branch-constant'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations).toEqual([])
+      expect(r.value.couldNotEvaluate.map((u) => u.file).sort()).toEqual([
+        'env › modules/db/main.tf (alias)',
+        'env › modules/db/main.tf (each[a])',
+        'env › modules/db/main.tf (local)',
+        'env › modules/db/main.tf (random)',
+        'env › modules/outer/main.tf (nested) › modules/db/main.tf (inner)',
+        'env › modules/own/main.tf (own)',
+        'env › modules/same/main.tf (same)',
+      ])
+      expect(
+        r.value.couldNotEvaluate.find((u) => u.file.includes('(same)'))
+          ?.resource,
+      ).toBe('aws_db_instance.d')
+      // `ref`, `same`'s own, `shadow` and `shadow_outer`'s inner password.
+      expect(r.value.passed).toBe(4)
+    }
+  })
+
+  // 7c gates round 25: who wrote a module's text. Read by value, a module's
+  // own call that read the same as its caller's was the caller's (a
+  // hardcoded password passed), and a nested call's `each.value` was read
+  // where the module is — its own constant chose (a false violation), or a
+  // constant its caller wrote passed.
+  it('a module’s own text is its own; an element its caller passed is the caller’s', async () => {
+    const r = await check(fixture('module-own-text'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations.map((v) => v.file)).toEqual([
+        'env › modules/outer/main.tf (outer) › modules/db/main.tf (inner)',
+      ])
+      expect(r.value.couldNotEvaluate.map((u) => u.file).sort()).toEqual([
+        'env › modules/items/main.tf (items) › modules/db/main.tf (held[a])',
+        'env › modules/iter/main.tf (iter[x]) › modules/db/main.tf (own[a])',
+      ])
+      expect(r.value.passed).toBe(1) // `picked`: the caller's random password
+    }
+  })
+
+  // 7c security gate round 24 (S2): each element of an object-typed
+  // variable has its attribute's type — read with none, every verdict came
+  // out the other way round.
+  it('a module’s `for_each` over an object reads each element by its attribute’s type', async () => {
+    const r = await check(fixture('module-object-for-each'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations.map((v) => v.file).sort()).toEqual([
+        'env › modules/num/main.tf (num[b])',
+        'env › modules/text/main.tf (text[a])',
+      ])
+      expect(r.value.couldNotEvaluate).toHaveLength(0)
+      expect(r.value.passed).toBe(2)
+    }
+  })
+
+  // 7c test gate round 4: who wrote the text, end to end.
+  it('n4: a module call’s element — `each.value` or a field of it — names the caller’s resource', async () => {
+    const r = await check(fixture('module-for-each-resource-ref'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(
+        r.value.violations.map((v) => `${v.file} ${v.resource}`).sort(),
+      ).toEqual([
+        'env › modules/field/main.tf (field[a]) aws_s3_bucket.x',
+        'env › modules/val/main.tf (val[a]) aws_s3_bucket.x',
+      ])
+      expect(r.value.passed).toBe(1) // the root's aws_s3_bucket.x
+      expect(r.value.couldNotEvaluate).toHaveLength(0)
+    }
+  })
+
+  // A resource's own `for_each` map is its module's text too (quality gate
+  // round 4, a6): both buckets were could-not-evaluate.
+  it('n4: `dynamic` content over a passed list names the caller’s group; the module’s own lists and `for_each` map name its own', async () => {
+    const r = await check(fixture('module-resource-ref-writer'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(
+        r.value.violations.map((v) => `${v.file} ${v.resource}`).sort(),
+      ).toEqual([
+        'env › modules/db/main.tf (db) aws_db_instance.db',
+        'env › modules/fn/main.tf (fn) aws_lambda_function.f',
+        'env/main.tf aws_s3_bucket.a',
+      ])
+      expect(r.value.passed).toBe(1) // the module's own aws_s3_bucket.a
+      expect(r.value.couldNotEvaluate).toHaveLength(0)
+    }
+  })
+
+  // 7c quality gate round 4: the call's unsettled text was still evaluated
+  // in the module's scope when it reached the module through the element of
+  // a resource's own `for_each`, through `dynamic` content, or as a bare
+  // condition — the module's own `c`/`env` defaults picked the branch.
+  it('n4: the call’s text is never evaluated in the module’s scope — could-not-evaluate, never a pass', async () => {
+    const r = await check(fixture('module-caller-text-scope'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations).toHaveLength(0)
+      expect(r.value.couldNotEvaluate.map((c) => c.resource).sort()).toEqual([
+        'aws_ebs_volume.v',
+        'aws_iam_user.a',
+        'aws_iam_user.b',
+        'aws_s3_bucket.logs',
+        'aws_security_group.web',
+        'aws_vpc_security_group_ingress_rule.r[ssh]',
+      ])
+      expect(r.value.passed).toBe(0)
+    }
+  })
+
+  // 7c gates round 19: a list a function builds may keep an item as written
+  // (`${var.admin_cidr}`); bound as escaped text, SSH open to the world
+  // passed. Such a list is not settled; one of text alone is.
+  it('a list argument holding an unread item is could-not-evaluate, never text', async () => {
+    const r = await check(fixture('module-list-arg-template'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations.map((v) => v.file)).toEqual([
+        expect.stringContaining('modules/sg/main.tf (plain)'),
+      ])
+      expect(r.value.couldNotEvaluate).toHaveLength(3)
+      expect(r.value.passed).toBe(0)
+    }
+  })
+
+  // 7c gates round 20: a value a caller's declared type converts, which
+  // pluvian keeps as written, reached a module variable with no type, and the
+  // module compared it as written — the branch Terraform does not pick, so
+  // the hardcoded password passed (as on `main`). 7c gates round 21: the
+  // module compares it as Terraform does, by the caller's type — refused, a
+  // `!= ""` passed `denyLiteral` — and the same text no type converted
+  // compares as text.
+  it('a value kept as written is compared in a module as Terraform compares it', async () => {
+    const r = await check(fixture('module-kept-as-written'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      const traces = r.value.violations.map((v) => v.file).sort()
+      expect(traces).toEqual(
+        [
+          'modules/elem/main.tf (each[k])',
+          'modules/local/main.tf (local)',
+          'modules/neq/main.tf (neq)',
+          'modules/num/main.tf (num)',
+          'modules/numtext/main.tf (field_num[k])',
+          'modules/outer/main.tf (nested) › modules/num/main.tf (inner)',
+          'modules/own/main.tf (own)',
+          'modules/str/main.tf (field[k])',
+          // Keyed by the item's text (ROADMAP).
+          'modules/str/main.tf (local_set[',
+          'modules/str/main.tf (mixed[4111111111111111])',
+          'modules/str/main.tf (set[4111111111111111])',
+          'modules/str/main.tf (str)',
+          'modules/text22/main.tf (cond_text)',
+          'modules/text22/main.tf (cond_unknown)',
+          'modules/twice/main.tf (twice) › modules/text/main.tf (inner)',
+          'modules/typed/main.tf (typed)',
+        ].map((t) => expect.stringContaining(t)),
+      )
+      expect(r.value.couldNotEvaluate).toHaveLength(0)
+      expect(r.value.passed).toBe(5)
+    }
+  })
+
+  // Quality gate round 6 (m1, m2, m3, sg1): a reference in parentheses, or
+  // beside a comment, was read by one reader only — every check passed.
+  it('a reference in parentheses is that reference — as a module argument', async () => {
+    const r = await check(fixture('parenthesized-refs-module'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations.map((v) => v.resource).sort()).toEqual([
+        'aws_efs_mount_target.mt',
+        'aws_iam_user.a',
+      ])
+      expect(r.value.couldNotEvaluate).toHaveLength(0)
+      expect(r.value.passed).toBe(1)
+    }
+  })
+
+  it('a reference in parentheses is that reference — at the root', async () => {
+    const r = await check(fixture('parenthesized-refs-root'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations.map((v) => v.resource)).toEqual([
+        'aws_db_instance.db',
+      ])
+      expect(r.value.couldNotEvaluate.map((c) => c.resource).sort()).toEqual([
+        'aws_efs_mount_target.mt',
+        'aws_iam_user.a',
+        'aws_iam_user.b',
+      ])
+      expect(r.value.passed).toBe(0)
+    }
+  })
+
+  // Security gate round 6: hcl2json writes a last heredoc operand as
+  // `…EOT}`, a heredoc operand in parentheses was open, and a literal in
+  // parentheses was no literal — every resource here passed.
+  it('a heredoc operand is text; a literal in parentheses is a literal', async () => {
+    const r = await check(fixture('heredoc-operands'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations.map((v) => v.resource).sort()).toEqual([
+        'aws_db_instance.first',
+        'aws_db_instance.last',
+        'aws_db_instance.paren',
+      ])
+      // 7c round 24, the user's decision: `var.c ? var.pw : <<EOT…` may be
+      // the heredoc — could-not-evaluate, no longer a pass.
+      expect(r.value.couldNotEvaluate.map((c) => c.resource).sort()).toEqual([
+        'aws_db_instance.ref',
+        'aws_iam_user.a',
+      ])
+      expect(r.value.passed).toBe(1)
+    }
+  })
+
+  // Quality gate round 6 (az1, az2): an iterator reference the expansion
+  // cannot replace named a resource `ip_configuration.value` — both passed.
+  it('a dynamic iterator the expansion cannot replace is unknown', async () => {
+    const r = await check(fixture('dynamic-iterator-unknown'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations).toHaveLength(0)
+      expect(r.value.couldNotEvaluate.map((c) => c.resource).sort()).toEqual([
+        'azurerm_linux_virtual_machine.local',
+        'azurerm_linux_virtual_machine.unread',
+      ])
+      expect(r.value.passed).toBe(0)
+    }
+  })
+
+  // Quality gate round 5 (k2): the module's own `var.admin_port` (8022)
+  // chose the port of a key the caller wrote — SSH passed.
+  it('a map key the caller wrote is not read in the module', async () => {
+    const r = await check(fixture('module-caller-map-key'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations).toHaveLength(0)
+      expect(r.value.couldNotEvaluate).toHaveLength(1)
+      expect(r.value.passed).toBe(0)
+    }
+  })
+
+  it('n4: a ref passed through two modules still names the root’s resource', async () => {
+    const r = await check(fixture('module-resource-ref-nested'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations).toHaveLength(0)
+      expect(r.value.couldNotEvaluate).toHaveLength(0)
+      expect(r.value.passed).toBe(1)
+    }
+  })
+
+  // The 7c gates' reproductions — each was a pass where `main` was not.
+  it('n4: a middle module that declares the address stays ambiguous for its callee', async () => {
+    // Before: the outer module's unencrypted bucket passed.
+    const r = await check(
+      fixture('module-resource-ref-passthrough-collision'),
+      '0.0.1',
+    )
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations).toHaveLength(0)
+      expect(r.value.passed).toBe(0)
+      expect(r.value.couldNotEvaluate.map((c) => c.file).sort()).toEqual([
+        'env/prd › modules/outer/main.tf (outer)',
+        'env/prd/main.tf',
+      ])
+    }
+  })
+
+  it('n4: an index written in the caller is never read in the module’s scope', async () => {
+    // Before: `var.k` was read as the module's "b", so data[b] passed.
+    const r = await check(fixture('module-resource-ref-caller-index'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations).toHaveLength(0)
+      expect(r.value.passed).toBe(0)
+      expect(r.value.couldNotEvaluate.map((c) => c.resource).sort()).toEqual([
+        'aws_s3_bucket.data[a]',
+        'aws_s3_bucket.data[b]',
+      ])
+    }
+  })
+
+  it('n4: a graph query follows the call’s argument to the caller’s bucket, even when the module declares one too', async () => {
+    // Gate rounds 1–2 made both buckets could-not-evaluate; `var.bucket`
+    // holds the call's text, so the edge is the root bucket's (round 3).
+    const r = await check(
+      fixture('module-resource-ref-graph-collision'),
+      '0.0.1',
+    )
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations.map((v) => `${v.file} ${v.resource}`)).toEqual([
+        'env/prd/main.tf aws_s3_bucket.this',
+      ])
+      expect(r.value.couldNotEvaluate).toHaveLength(0)
+      expect(r.value.passed).toBe(2) // the module's bucket, aws_s3_bucket.logs
+    }
+  })
+
+  it('P2: an index naming no instance, inside a module called twice, is some instance of each call', async () => {
+    // 7c gates rounds 11–12: `["01"]` over `count` is `[1]` to Terraform;
+    // pluvian keys "0" and "1", so it is unknown which — never a link to none.
+    const r = await check(fixture('module-dangling-index'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations).toHaveLength(0)
+      expect(r.value.passed).toBe(0)
+      expect(
+        r.value.couldNotEvaluate.map((c) => `${c.file} ${c.resource}`).sort(),
+      ).toEqual([
+        'env/prd › modules/u/main.tf (a) aws_iam_user.u[0]',
+        'env/prd › modules/u/main.tf (a) aws_iam_user.u[1]',
+        'env/prd › modules/u/main.tf (b) aws_iam_user.u[0]',
+        'env/prd › modules/u/main.tf (b) aws_iam_user.u[1]',
+      ])
+    }
+  })
+
+  it('P2: an index naming no instance, written in the caller and passed into a module, is some instance', async () => {
+    const r = await check(fixture('module-dangling-index-arg'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations).toHaveLength(0)
+      expect(r.value.passed).toBe(0)
+      expect(r.value.couldNotEvaluate.map((c) => c.resource).sort()).toEqual([
+        'aws_iam_user.u[0]',
+        'aws_iam_user.u[1]',
+      ])
+    }
+  })
+
+  it('a number or bool passed into a string module variable is read as the provider reads it', async () => {
+    // 7c gates round 12: the module holds 22 as "22" and true as "true".
+    const r = await check(fixture('module-string-args'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(
+        r.value.violations.map((v) => `${v.file} ${v.resource}`).sort(),
+      ).toEqual([
+        'env/prd › modules/m/main.tf (open) aws_db_instance.d',
+        'env/prd › modules/m/main.tf (open) aws_db_instance.d',
+        'env/prd › modules/m/main.tf (open) aws_security_group.s',
+      ])
+      expect(r.value.couldNotEvaluate).toHaveLength(0)
+      expect(r.value.passed).toBe(3)
+    }
+  })
+
+  it('n4: a whole list passed into a module keeps where its refs were written', async () => {
+    // Before: `vpc_security_group_ids = var.sgs` lost the root SG — a pass.
+    const r = await check(fixture('module-resource-ref-list'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations.map((v) => v.resource)).toEqual([
+        'aws_db_instance.db',
+      ])
+      expect(r.value.couldNotEvaluate).toHaveLength(0)
+    }
+  })
+
+  it('P2: a quoted template index names the instance its template resolves to', async () => {
+    // Before: the key was the text `${each.key}`, so both roles passed.
+    const r = await check(fixture('quoted-template-index'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations.map((v) => v.resource).sort()).toEqual([
+        'aws_iam_role.r[a]',
+        'aws_iam_role.r[b]',
+      ])
+      expect(r.value.couldNotEvaluate).toHaveLength(0)
+    }
+  })
+
+  it('an Azure rule’s access/direction resolve like any value; unknown is could-not-evaluate', async () => {
+    // Before: anything but the literal "Inbound"/"Allow" skipped the rule —
+    // the for_each rule allowing SSH from anywhere passed silently.
+    const r = await check(fixture('azure-nsg-resolved-access'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.violations.map((v) => v.resource)).toEqual([
+        'azurerm_network_security_rule.map[ssh]',
+      ])
+      expect(r.value.couldNotEvaluate.map((c) => c.resource).sort()).toEqual([
+        'azurerm_network_security_rule.directive',
+        'azurerm_network_security_rule.unknown',
+      ])
+      expect(r.value.passed).toBe(1) // map[out]
+    }
+  })
+
   it('E2: a for_each instance without its own SSE does not pass on a sibling’s literal-name link', async () => {
     // Before 2.5.0 m[b] passed because m[a]'s SSE names "data" literally.
     // The match is outside m[b]'s instance, so it is an honest unknown.

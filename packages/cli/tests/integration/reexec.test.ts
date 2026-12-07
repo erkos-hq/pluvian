@@ -62,6 +62,10 @@ exit 1
 
 describe.skipIf(process.platform === 'win32')(
   'pin re-exec (end-to-end, fake npm)',
+  // Each test starts the CLI from source through jiti (~0.6 s alone); under
+  // heavy parallel load that passed the default 5 s (7c test gates rounds
+  // 10 and 13).
+  { timeout: 30_000 },
   () => {
     let tmp: string
     let bin: string

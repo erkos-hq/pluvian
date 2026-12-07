@@ -3,8 +3,20 @@ import * as path from 'path'
 import { parse as hcl2json } from '@cdktf/hcl2json'
 import { Result, ok, err } from '../result/result'
 import { EngineError } from '../result/errors'
-import { traceLabel, tracePath, traceRootDir, traceRootPath } from './trace'
-import { bindCallArguments } from './call-args'
+import {
+  moduleInstance,
+  traceLabel,
+  tracePath,
+  traceRootDir,
+  traceRootPath,
+} from './trace'
+import { bindCallArguments, passedConstant } from './call-args'
+import {
+  declaredAddresses,
+  importsOf,
+  callImports,
+  withImports,
+} from './imports'
 import {
   NormalizedResource,
   NormalizedOutput,
@@ -14,6 +26,7 @@ import {
   PolicyInfo,
 } from './model'
 import {
+  canonicalValues,
   normalize,
   normalizeOutputs,
   normalizeBindings,
@@ -33,6 +46,15 @@ import {
   Hcl2JsonRoot,
   Scope,
 } from './normalize'
+
+/**
+ * Append `items` to `into` one by one: `into.push(...items)` throws a
+ * RangeError past ~120 000 items (7c gates round 13 — a file whose
+ * resources expanded to that many aborted the check).
+ */
+export function append<T>(into: T[], items: readonly T[]): void {
+  for (const item of items) into.push(item)
+}
 
 function findTfFiles(dir: string): string[] {
   const entries = fs.readdirSync(dir) as string[]
@@ -190,7 +212,9 @@ async function parseDir(
       // unreadable .tf (TOCTOU/EACCES) is a ParseFailed, never a raw
       // exception escaping the Result contract.
       const text = fs.readFileSync(file, 'utf8')
-      const parsed = (await hcl2json(path.basename(file), text)) as Hcl2JsonRoot
+      const parsed = canonicalValues(
+        (await hcl2json(path.basename(file), text)) as Hcl2JsonRoot,
+      )
       out.push({ file, text, parsed })
     } catch (e) {
       return err({
@@ -256,6 +280,12 @@ async function followModules(
    * a nested module name every hop — full chain visibility.
    */
   traceRoot: string,
+  /**
+   * The trace a caller file's own resources carry (a root file: its path;
+   * a followed module's file: its hop chain) — so `moduleInstance` of it is
+   * the caller's instance, the one its resources are keyed by (n4).
+   */
+  callerTrace: (fileRel: string) => string,
   projectRoot: string,
   callerScope: Scope,
   environmentOverride: string | undefined,
@@ -285,12 +315,16 @@ async function followModules(
   const ignores: IgnoreDirective[] = []
   const ungoverned: UngovernedResource[] = []
   const moduleOutputPolicies = new Map<string, PolicyInfo>()
+  // A resource ref in a call argument names the caller's resource (n4).
+  const callerDeclares = declaredAddresses(callerFiles.map((f) => f.parsed))
+  const callerImports = importsOf(callerScope)
 
   for (const { file, text, parsed } of callerFiles) {
     const fileRel = toPosix(path.relative(projectRoot, file))
+    const callerInstance = moduleInstance(callerTrace(fileRel))
     // Inline ignore directives in this caller file (a directive on a module
     // block suppresses findings on the module's resources via the block line).
-    ignores.push(...scanIgnores(text, fileRel))
+    append(ignores, scanIgnores(text, fileRel))
     for (const [label, calls] of Object.entries(parsed.module ?? {})) {
       for (const raw of Array.isArray(calls) ? calls : []) {
         const block = (raw ?? {}) as Record<string, unknown>
@@ -349,6 +383,9 @@ async function followModules(
 
         const parsedModule = await parseDir(moduleDir)
         if (!parsedModule.ok) return parsedModule
+        const childDeclares = declaredAddresses(
+          parsedModule.value.map((f) => f.parsed),
+        )
 
         // Expand for_each (or fall back to a single iteration).
         const elements = expandForEach(block.for_each, callerScope) ?? [
@@ -358,6 +395,17 @@ async function followModules(
         // no instances: skip silently (correct, like count=0).
         if (elements.length === 0) continue
 
+        // The call's instances share what it passes (`imports.ts`).
+        const importsFor = callImports({
+          childDeclares,
+          callerDeclares,
+          callerInstance,
+          callerImports,
+          // The call's text a branch of which names a constant written
+          // here: what the module cannot read (7c security gate round 24),
+          // as the arguments read it, by who wrote it (round 25).
+          constantInCaller: (text) => passedConstant(callerScope, text),
+        })
         for (const el of elements) {
           // Module scope: its own defaults/locals, then caller inputs win.
           const moduleScope = buildScope(
@@ -367,11 +415,39 @@ async function followModules(
           // they resolve in the caller's scope, never an enclosing call's
           // element (E1). The element itself is threaded in as each.* when
           // keyed; never when unkeyed (`call-args.ts`).
-          bindCallArguments(
+          const args = Object.entries(block).filter(
+            ([name]) => !MODULE_META.has(name),
+          )
+          bindCallArguments(moduleScope, args, el, callerScope, block.for_each)
+          // Per-instance trace. for_each expansions append `[key]`. An
+          // `unkeyed` element (no for_each, or an unresolvable one: one
+          // iteration, no each bindings) has no tag — decided by the marker,
+          // never by the key text, so the real keys `""` and `"?"` stay
+          // distinct instances (`[]`, `[?]`).
+          const keyTag = el.unkeyed ? '' : `[${traceLabel(el.key)}]`
+          // The trace one of this call's files carries (its findings too).
+          const traceOf = (modRel: string): string => {
+            const tracedRel = tracePath(modRel)
+            const base = traceRoot ? `${traceRoot} › ${tracedRel}` : tracedRel
+            return `${base} (${traceLabel(label)}${keyTag})`
+          }
+          // This instance, as its resources' traces name it.
+          const firstFile = parsedModule.value[0]?.file ?? moduleDir
+          const childInstance = moduleInstance(
+            traceOf(toPosix(path.relative(projectRoot, firstFile))),
+          )
+          // The resource refs those arguments carry name the CALLER's
+          // resources: record where each lives, and which scope keys hold
+          // the call's text (n4, `imports.ts`).
+          const bound = new Set(args.map(([name]) => `var.${name}`))
+          if (!el.unkeyed) bound.add('each.key').add('each.value')
+          withImports(
             moduleScope,
-            Object.entries(block).filter(([name]) => !MODULE_META.has(name)),
-            el,
-            callerScope,
+            importsFor(
+              [...bound].map((key) => moduleScope.get(key)),
+              childInstance,
+              bound,
+            ),
           )
           // Provider defaults for this module dir, merged with the inherited
           // chain: the child's own provider blocks (resolved against the
@@ -411,12 +487,6 @@ async function followModules(
             inheritedRegions,
             providerRegions(parsedModule.value.map((f) => f.parsed)),
           )
-          // Per-instance trace. for_each expansions append `[key]`. An
-          // `unkeyed` element (no for_each, or an unresolvable one: one
-          // iteration, no each bindings) has no tag — decided by the marker,
-          // never by the key text, so the real keys `""` and `"?"` stay
-          // distinct instances (`[]`, `[?]`).
-          const keyTag = el.unkeyed ? '' : `[${traceLabel(el.key)}]`
           // Cross-file index of the child module's own
           // `data.aws_iam_policy_document` policies (data sources are
           // module-local in Terraform — a child does NOT inherit the
@@ -451,6 +521,7 @@ async function followModules(
           const nested = await followModules(
             parsedModule.value,
             childTraceRoot,
+            traceOf,
             projectRoot,
             moduleScope,
             environmentOverride,
@@ -480,12 +551,10 @@ async function followModules(
           // Normalize the child's resources — grandchildPolicies lets a child
           // resource consume a nested module's policy output.
           for (const m of parsedModule.value) {
-            const modRel = toPosix(path.relative(projectRoot, m.file))
-            const tracedRel = tracePath(modRel)
-            const base = traceRoot ? `${traceRoot} › ${tracedRel}` : tracedRel
-            const trace = `${base} (${traceLabel(label)}${keyTag})`
-            out.push(
-              ...normalize(
+            const trace = traceOf(toPosix(path.relative(projectRoot, m.file)))
+            append(
+              out,
+              normalize(
                 m.parsed,
                 trace,
                 m.text,
@@ -500,30 +569,31 @@ async function followModules(
             )
             // Outputs declared in the followed module — normalize with the
             // traced file (a leak in a module output names the hop).
-            outputs.push(
-              ...normalizeOutputs(m.parsed, trace, m.text, moduleScope),
+            append(
+              outputs,
+              normalizeOutputs(m.parsed, trace, m.text, moduleScope),
             )
             // Bindings (variables/locals) declared in the followed module.
-            bindings.push(...normalizeBindings(m.parsed, trace, m.text))
+            append(bindings, normalizeBindings(m.parsed, trace, m.text))
             // Settings (terraform block) declared in the followed module.
-            settings.push(...normalizeSettings(m.parsed, trace, m.text))
+            append(settings, normalizeSettings(m.parsed, trace, m.text))
             // Inline ignores in the module file — keyed by this call's exact
             // TRACE (the same string its findings carry), once per call, so
             // one directive covers every instantiation and matching is plain
             // string equality (never a parse of the display trace).
-            ignores.push(...scanIgnores(m.text, trace))
+            append(ignores, scanIgnores(m.text, trace))
             // Ungoverned resources in the followed module file.
-            ungoverned.push(...collectUngoverned(m.parsed, trace, m.text))
+            append(ungoverned, collectUngoverned(m.parsed, trace, m.text))
           }
 
-          out.push(...nested.value.resources)
-          skips.push(...nested.value.skips)
-          outputs.push(...nested.value.outputs)
-          bindings.push(...nested.value.bindings)
-          settings.push(...nested.value.settings)
-          moduleCalls.push(...nested.value.moduleCalls)
-          ignores.push(...nested.value.ignores)
-          ungoverned.push(...nested.value.ungoverned)
+          append(out, nested.value.resources)
+          append(skips, nested.value.skips)
+          append(outputs, nested.value.outputs)
+          append(bindings, nested.value.bindings)
+          append(settings, nested.value.settings)
+          append(moduleCalls, nested.value.moduleCalls)
+          append(ignores, nested.value.ignores)
+          append(ungoverned, nested.value.ungoverned)
         }
       }
     }
@@ -591,6 +661,7 @@ export async function parseTf(
   const followed = await followModules(
     parsedFiles.value,
     traceRootPath(rootRel),
+    (rel) => rel, // a root file's resources carry its raw path
     projectRoot,
     scope,
     environmentOverride,
@@ -609,8 +680,9 @@ export async function parseTf(
   const ungoverned: UngovernedResource[] = []
   for (const { file, text, parsed } of parsedFiles.value) {
     const rel = toPosix(path.relative(projectRoot, file))
-    resources.push(
-      ...normalize(
+    append(
+      resources,
+      normalize(
         parsed,
         rel,
         text,
@@ -624,25 +696,25 @@ export async function parseTf(
       ),
     )
     // Ungoverned resources in this root file (type not in vocabulary).
-    ungoverned.push(...collectUngoverned(parsed, rel, text))
+    append(ungoverned, collectUngoverned(parsed, rel, text))
     // Direct outputs in this root (the common case — outputs live at the
     // root, not inside child modules).
-    outputs.push(...normalizeOutputs(parsed, rel, text, scope))
+    append(outputs, normalizeOutputs(parsed, rel, text, scope))
     // Direct bindings (variables/locals) in this root.
-    bindings.push(...normalizeBindings(parsed, rel, text))
+    append(bindings, normalizeBindings(parsed, rel, text))
     // Direct terraform settings in this root.
-    settings.push(...normalizeSettings(parsed, rel, text))
+    append(settings, normalizeSettings(parsed, rel, text))
     // Inline ignore directives in this root file.
-    ignores.push(...scanIgnores(text, rel))
+    append(ignores, scanIgnores(text, rel))
   }
 
-  resources.push(...followed.value.resources)
-  outputs.push(...followed.value.outputs)
-  bindings.push(...followed.value.bindings)
-  settings.push(...followed.value.settings)
-  moduleCalls.push(...followed.value.moduleCalls)
-  ignores.push(...followed.value.ignores)
-  ungoverned.push(...followed.value.ungoverned)
+  append(resources, followed.value.resources)
+  append(outputs, followed.value.outputs)
+  append(bindings, followed.value.bindings)
+  append(settings, followed.value.settings)
+  append(moduleCalls, followed.value.moduleCalls)
+  append(ignores, followed.value.ignores)
+  append(ungoverned, followed.value.ungoverned)
 
   // If NO terraform {} block was found in any file (root or followed module),
   // synthesize a default entry so settings-surface rules still evaluate

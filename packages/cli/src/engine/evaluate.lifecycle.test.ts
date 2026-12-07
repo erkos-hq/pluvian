@@ -171,6 +171,44 @@ describe('evaluate — lifecycle.ignore_changes (denyIgnoreChanges)', () => {
     expect(r.violations).toHaveLength(1)
   })
 
+  // 7c test gate round 14: an entry with no text (round 13's `textOf`) and
+  // an entry that is not a bare path cannot be read — never a pass.
+  const ignoring = (entries: unknown[]) => {
+    const parsed = {
+      resource: {
+        aws_s3_bucket: { x: [{ lifecycle: [{ ignore_changes: entries }] }] },
+      },
+    }
+    return evaluate(
+      [noIgnoreTags],
+      normalize(parsed as never, 'main.tf', '', buildScope([parsed as never])),
+    )
+  }
+
+  // A number Terraform prints differently from JavaScript reaches the engine
+  // as a literal item (an object or a nested list, which Terraform refuses
+  // here, does not).
+  it.each([[1e21], [-0], [1e-7]])(
+    'an entry with no text (%j) is could-not-evaluate',
+    (entry) => {
+      const r = ignoring([entry, '${bucket}'])
+      expect(r.violations).toHaveLength(0)
+      expect(r.couldNotEvaluate.map((c) => c.reason)).toEqual([
+        'lifecycle.ignore_changes has an unresolvable entry: ?',
+      ])
+      // …and the entry that does name the attribute still decides.
+      expect(ignoring([entry, '${tags}']).violations).toHaveLength(1)
+    },
+  )
+
+  it('an entry that is not a bare path is could-not-evaluate', () => {
+    const r = ignoring(['${local.x["a"]}'])
+    expect(r.violations).toHaveLength(0)
+    expect(r.couldNotEvaluate.map((c) => c.reason)).toEqual([
+      'lifecycle.ignore_changes has an unresolvable entry: ${local.x["a"]}',
+    ])
+  })
+
   it('passes a resource whose ignore_changes omits the flagged attr', () => {
     const parsed = {
       resource: {

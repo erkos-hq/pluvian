@@ -208,7 +208,337 @@ link now counts only inside the parent's own module instance. A match found only
 another instance or root is ambiguous — every instance has a resource with that
 label, and the literal names a cloud resource, not an instance — so it is reported
 as could-not-evaluate (`mustHaveAssociated` and `denyIfAssociated` alike), never a
-pass and never a new violation. Fixture: `module-for-each-literal-sse`.
+pass and never a new violation. The label is compared in NFC, as the literal is
+(`resource "aws_iam_user" "Café"` written with a combining accent). Fixture:
+`module-for-each-literal-sse`.
+
+### Fixed — a `%{…}` template directive is no longer read as its text
+
+`cidr_blocks = ["%{if var.open}0.0.0.0/0%{else}10.0.0.0/8%{endif}"]` on port 22
+passed `denyIngress(SSH)`, and `protocol = "%{if var.tls}HTTPS%{else}HTTP%{endif}"`
+passed `denyPlaintextListener()`: the directive's text was taken as the value.
+The parser renders an in-string ternary the same way, so the everyday
+`"${var.open ? "0.0.0.0" : "10.0.0.0"}/0"` passed too. A string with a live
+directive is now could-not-evaluate everywhere — also an IAM policy whose JSON
+holds one, and a reference inside a directive branch (it may not be in the
+value, so it links nothing and is no definite graph edge). The `$${…}` and
+`%%{…}` escapes are now literal text, as in Terraform, instead of a live
+reference. Evaluators read a string's template structure in one place
+(`hcl/template.ts`); the ternary, comparison and function-call evaluators now
+accept only a string that is exactly one interpolation, so
+`"${var.on ? "a" : "b"}-${var.x}"` is no longer read as one ternary. A brace
+inside a comment or a heredoc in an interpolation no longer ends it early, and
+a string pluvian cannot read to its end counts as a directive, so every
+resource it may name is could-not-evaluate (it was read as plain text, and a
+conditional in it passed both users). A heredoc ends
+where Terraform ends it: a marker line inside an interpolation of its body, a
+marker that is not ASCII (`<<ÉOT`), or a marker line ending in U+0085 or U+FEFF
+no longer moves its end — each hid a conditional's `?`, and both users passed.
+Nor does a heredoc that ends the expression keep it open:
+`user = var.c ? aws_iam_user.a.name : <<EOT … EOT` passed both users, and
+`password = var.c ? "hunter2" : <<EOT … EOT` passed `denyLiteral`. A heredoc
+operand of plain text is a literal, as a quoted one is. A quoted
+operand or branch of a ternary is a value only when it is plain text:
+`var.on ? "${var.other}" : "b"` is no longer the text `${var.other}`; and it
+is read in NFC, as Terraform reads a string, so `"KMS"` written with a Kelvin
+sign (U+212A) no longer passes `denyValue("KMS")` when the condition picks it.
+When the condition resolves, the conditional reads as the branch it picks: a
+quoted template is evaluated
+(`var.env == "prod" ? "Prod-${local.suffix}" : var.pw` is `Prod-` and the
+local's value), its backslash escapes decoded and its `~` strip markers
+applied as hcl2json does for the same string written alone (an escape that
+spells `${` or `%{` stays text), and one that is a sole interpolation is
+its value with its type, blanks or strip markers and all
+(`"${~ var.port ~}"` is the number 22, not the text "22"). A conditional has
+one type, as in Terraform: a number or bool chosen beside a branch of text —
+a quoted template with any text, a heredoc, a reference holding text, a
+function that returns text (`upper(…)`), a nested conditional of text — is
+that text (`var.b ? 22 : "x"` is "22", and number text a `number` variable
+holds is the text Terraform writes for it: `"+5"` is "5"); a number literal
+no double holds exactly is its own text, never the double it rounds to
+(`5.0000000000000001`); a chosen
+`null` (or `"${null}"`) is no hardcoded value for `denyLiteral`, and other
+checks read it as unknown. A
+branch pluvian cannot evaluate names only what it names itself — an escaped
+string, a directive with no live `${…}` or a template whose every splice is
+a constant is hardcoded for `denyLiteral`, whatever the other branch holds;
+one nested deeper than pluvian follows, or text ending in the `$` of a
+`${…}` after it (which hcl2json writes ambiguously), is could-not-evaluate.
+A comparison on a value a declared type converted is made as Terraform's
+`==` makes it, converting neither side. The type goes with the value — through
+a local naming it, a module argument, `each.value` of a typed collection or of
+`toset`/`tolist` over one, a conditional whose branches unify to it (a nested
+conditional, a function, an operator, an element of a list, `each.value`), and
+a part of a declared object or tuple (`var.cfg.port`, `var.t[0]`,
+`each.value.port`, by the declared type, not what the value holds) — so
+the number a `string` variable holds equals no number, and number text a
+`number` variable holds equals a number exactly (`"+1" == 1`;
+`5.0000000000000001` is not 5). A module variable with no type compared such
+a value as written, picking the branch Terraform does not (as on `main`).
+Number text a `number` type kept as written is the text Terraform writes for
+it when it reaches a `string` variable or a template (`"${var.n} "` is "5 "
+for `"+5"`), or stays as written where pluvian cannot write that (`"-0"`,
+`"1e1000"`: still a constant for `denyLiteral`); text written as a string
+stays as written. A comparison pluvian
+cannot answer is not made, and the conditional is unknown: a number it cannot
+write beside text Terraform may write for it (`"1e21"`, never Terraform's
+text, compares false); a value converted twice that it cannot write; a number
+or bool, or number text, a conditional chose beside a branch whose type it
+cannot tell, for a module variable with no type to convert it — written in
+the call, held by a local, or the call's own `for_each` element; text built
+from number text, or from a number it cannot write, that a conversion on the
+way kept as written (from a `number` field of a typed `for_each`, or a
+`number` variable — the field or variable itself compares as its number); number
+text it cannot write as Terraform does (`1e1000`, `-0`) when that branch is
+chosen beside text; and a number literal no double holds exactly
+(`80.0000000000000001`). Text no conversion kept compares as text: a version,
+a CIDR, a date, a phone or card number or an account ID passed in a template,
+as `each.value.<field>` or as `each.key` — through a `string`, `any` or
+`set(string)` variable, an object's text field, or a map's keys, which are
+never converted — and a conditional of constants whose condition names a
+variable, is that text.
+An ECS
+container's `privileged` written as a directive is could-not-evaluate. A value
+that selects between resources — a directive's branches, or a bare conditional
+such as `user = var.c ? aws_iam_user.a.name : aws_iam_user.b.name`, which
+passed `denyIfAssociated` for both users — now names each of them as a
+candidate, wherever an operand names it: in parentheses, in a list, or inside
+a function call (`one([aws_s3_bucket.b.id])`). Those resources are
+could-not-evaluate, other resources keep their verdict, and an operand that is
+not only resources and literals (`var.other`, a function call) leaves every
+parent unknown; a resource read only in the condition is no candidate. A
+comment (`# don't …`), an apostrophe or a quoted template inside the
+expression no longer hides its `?`, and a reference in parentheses or beside
+a comment (`user = (aws_iam_user.a.name)`, `user = (local.u)`,
+`sn = (local.sn)` as a module argument, `vpc_security_group_ids = (local.sgs)`)
+is that reference for every check — each was a pass. Likewise a literal in
+parentheses is that literal: `password = ("hunter2")` passed `denyLiteral`. When
+the condition resolves (`var.c` has a default) the chosen operand is the
+reference. In the graph layer a candidate is a possible edge: a query that
+reaches a target only through one is could-not-evaluate, and one that reaches
+it over definite edges keeps its verdict. `denyLiteral` now also flags a bare
+conditional whose operands are all text (`password = var.prod ? "Sup3rS3cret"
+: "devpass"`), heredoc operands included, and still flags a directive with no
+live `${…}` — every branch is hardcoded. A conditional whose condition
+pluvian cannot decide (a variable with no value, or a comparison it will not
+make), one of whose operands is written in the file and another a reference
+(`password = var.acct != "" ? "SuperSecret123" : var.db_password`), is
+could-not-evaluate for `denyLiteral`: it was a pass, and since a chosen
+number's type depends on the other branch, every comparison pluvian refused
+was one. So is one with a branch that names a value written in the file — a
+variable's default, a local, the `for_each` element, `count.index` — read
+for each instance (`password = var.pw != "" ? var.pw : local.fallback`), and
+passed into a module, where the caller reads it; and a module argument or
+`dynamic` content naming `each.*`, `count.index` or the iterator that does
+not settle, one of whose operands is a constant or names one, whether or not
+pluvian knows the `for_each` (`password = count.index == 0 ? "hunter2" :
+var.pw`, `password = each.value.password != null ? each.value.password :
+local.default_password`); map entries whose keys evaluate alike (Terraform
+keeps the later one, which hcl2json's sorted keys hide) when either value may
+be a constant; and a template splicing any of these (`"pre-${local.m}"`).
+This changes verdicts on configurations 2.4.4 passes. A module's own text
+is read as its own even where it reads exactly like the text its call passed
+in: a wrapper module repeating its caller's `var.override != null ?
+var.override : local.default_pw` with its own `local.default_pw =
+"changeme"` passed (2.4.4 too) and is could-not-evaluate now. A map key of a module argument that names the call's element is read with it (`{ "${each.key}-S3cret" = 1 }` passed as the module's `each.key`, 2.4.4 too), and a key that may be a constant — a templated one included, which hcl2json writes as a `%{if}` directive — is could-not-evaluate as `each.key`, also at a call made inside the module (2.4.4 passed). A `null` beside a reference still passes; the same choice written as
+a `%{if}` directive, a function of a constant (`jsonencode({ password =
+"S3cret" })`) and a part of a value (`local.db.password`) still pass
+(ROADMAP). A literal condition picks its branch
+(`password = true ? "hunter2" : var.pw` passed), and a condition in
+parentheses is read inside them. A template pluvian cannot read to
+its end is could-not-evaluate for `denyLiteral`, neither flagged nor passed,
+and for `denyPlaintextEnvSecrets` and `denyPlaintextLocalSecret`, which took
+it for a reference. A module's `for_each` over an object-typed variable gives
+each element its attribute's type, as Terraform converts it: read with none,
+every verdict on such a module came out the other way round (2.4.4 too).
+Fixtures: `template-directives`, `heredoc-operands`, `module-local-unsettled`,
+`module-branch-constant`, `module-object-for-each`, `module-own-text`.
+
+### Fixed — a reference to one `for_each` instance no longer covers every instance
+
+With `aws_s3_bucket.data` over `toset(["a", "b"])`, an SSE configuration whose
+`bucket = aws_s3_bucket.data["a"].id` made BOTH buckets pass
+`mustHaveAssociated`. A reference's index (`["a"]`, `[0]`, `[each.key]`,
+`["${each.key}"]`, `[count.index]`, resolved in the referring instance; also
+the legacy `.0` form) now links only that instance; an index pluvian cannot
+resolve — or cannot read, such as a `]` pluvian cannot find — makes each
+instance could-not-evaluate. An index after a legacy splat applies to the list
+the splat makes, as in Terraform: `aws_s3_bucket.b.*.id[0]` is `b[0]` (a `.0`
+inside the splat's path, `b.*.nic.0.id`, indexes each element). `denyIfAssociated` follows the same rule. A
+parent whose `count` did not resolve is still linked by any indexed reference,
+as before: right for the module presence gate `count = var.create ? 1 : 0`,
+a known gap for `count = var.n` (ROADMAP). One whose `for_each` did not
+resolve stands for unknown many instances, so a reference to one key is
+could-not-evaluate for `mustHaveAssociated` (and still a violation for
+`denyIfAssociated`: that instance has the child). A child that iterates its
+parent — `for_each = aws_iam_user.this`, or the very `for_each` the parent
+has — has one instance per parent instance, so its `[each.key]` and
+`each.value.<attribute>` link every parent instance (the second was a false
+violation on every instance before). A `for_each` key is matched as
+Terraform matches it, in NFC: a bare key written with a Kelvin sign (U+212A)
+or a decomposed accent is the instance an index spelled either way names, and
+a module's `each.key == "Key"` holds for it (it took the other branch).
+And a key is the value Terraform evaluates, not its source text: a role keyed
+`"${var.prefix}-lambda"` is the instance `["app-lambda"]` — the
+`iam-*-no-inline-policy` presets passed it. A key pluvian cannot evaluate
+leaves the keys unknown: each instance is one of unknown many, as for a
+`for_each` that does not resolve, its `each.key` the key as written, and
+the instances of such an address report each finding once. Keys that
+evaluate alike are one instance, as in Terraform: with
+`toset(concat(local.admins, local.devs))`, a user in both lists is named
+once. A variable's value is converted to its declared type, as Terraform
+converts it, for `number`, `bool` and `string` and a list, set or map of
+one (not yet an `object` or `tuple` type): `n = "1.0"` for a `type = number`
+variable keys the instance `"1"`, `80` for a `type = string` variable is the
+text `"80"`, and a value Terraform would refuse (`"eighty"` for a number,
+`"yes"` for a bool) is could-not-evaluate; number text pluvian cannot read
+exactly (`"+1"`, `"1e21"`) stays as written, as before. An index that names no instance pluvian made — a key it
+evaluated differently — is could-not-evaluate rather than a link to nothing.
+Fixture: `quoted-template-index`.
+
+### Fixed — a bool or number attribute written as text is read as the provider reads it
+
+`publicly_accessible = "true"` (or `"1"`) passed `denyWhenTrue`, and
+`retention_in_days = "90"` was a false violation of `mustBeAtLeast(90)`: a
+provider converts the text to the bool or number its attribute takes, and the
+checks read only a literal bool or number. `mustBeTrue`, `mustBeFalse`,
+`denyWhenTrue`, `mustBeAtLeast`, `mustBeAtMost`, a port range in
+`denyIngress`/`denyEgress` and a network ACL rule's `egress` now read
+`"true"`/`"1"` and `"false"`/`"0"` as the bool and decimal text as the number.
+Number text pluvian cannot read exactly (`"+40"`, more than 15 significant
+digits) is could-not-evaluate. This also covers a `string` variable, which now
+holds `true` as `"true"` and `0` as `"0"`. The same reading applies to
+`count` (`"0"` disables a resource or a module; a resource's `"2"` is two
+instances — the text `"0"` was a false violation, and `"2"` one instance that
+a reference to `[0]` covered whole), to a conditional's condition
+(`var.public ? … : …` over `"true"`), and to `listContains` /
+`listMustInclude`, which now compare a list's items as text, as `denyValue`
+compares a value (a literal `[22]` passed `listContains("22")`). The checks
+that compare text (`mustEqual`, `mustBeOneOf`, `denyValue`, `listContains`,
+`listMustInclude`, `denyPlaintextListener`, `denyIgnoreChanges`) compare a
+value as the text Terraform gives it: a list, an object, or a number Terraform
+prints otherwise (`1e21`, `-0`, more than 15 significant digits) is
+could-not-evaluate. Text with such a number written into it keeps
+JavaScript's spelling, as before (`"p-${var.n}"` with `1e21` is `"p-1e+21"`;
+see the roadmap). A number a spec names is compared as its text in `mustEqual`,
+`mustBeOneOf`, `denyValue`, `listContains` and `listMustInclude`
+(`denyValue(attr, 22)` never matched `22`). An object item with a `toString` key no longer
+aborts the run, and a nested list is no longer read as its items joined with
+commas. `denyIfReachableAttr` still compares as before (see the roadmap).
+Fixtures: `module-string-args`, `module-dangling-index`,
+`module-dangling-index-arg`.
+
+### Fixed — a very large `count` on a resource no longer exhausts the engine
+
+`count = 1000000` threw a `RangeError` out of the check, and `count = 1e9` ran
+out of memory: nothing bounded the expansion, and a file's resources were
+appended with a spread that overflows past about 120 000 items. A `count` above
+10 000 is now followed once, as many instances pluvian cannot tell apart — a
+reference to one of them (`aws_s3_bucket.b[0]`) is could-not-evaluate for
+`mustHaveAssociated` — and results are appended one by one. The bound is per
+resource: many such resources still take time and memory in proportion. What
+every instance reads of a long value — a shared `local`, a conditional written
+in the resource or passed to a module — is read from its text once, not again
+for each instance (a 3000-instance conditional tree: 5 s to 0.3 s).
+
+### Fixed — a resource reference passed into a module names the caller's resource
+
+`module "enc" { bucket = aws_s3_bucket.this.id }` with a module SSE configuration
+`bucket = var.bucket` left the root bucket a false violation: the module's
+reference was looked up among the module's own resources. If the module also
+declared an `aws_s3_bucket.this` without SSE, that one passed instead. A
+reference that reaches a module through a call argument (at any depth of
+nested calls, inside lists and maps — also a list in a `for_each` element's
+field, `each.value.sgs` — or through a caller `local` holding the reference;
+anywhere in the argument's expression, a conditional's operands included) now
+names the resource where it was written, for associations and the graph layer
+alike. Which resource a reference in the module names follows who wrote its
+text: the module's own text (an attribute, a `local`) names the module's
+resource; the call's (a bound variable, the call's `each.*`) names the
+caller's — also when the module declares the same address; a module
+resource's own `for_each` element, whoever wrote its collection. Only text
+whose writer pluvian does not track (an element of a collection a function
+built, a `dynamic` block's content) is ambiguous when the module declares the
+address:
+both are could-not-evaluate, with a reason that says so, while any other
+resource, the same address in another module included, keeps its verdict. A
+middle module that declares the address and passes it on stays ambiguous for
+the module it calls. An index written in the caller
+(`aws_s3_bucket.data[var.k]`) names the caller's `var.k`, so only a literal
+index is read in the module; likewise, the call's text that did not resolve in
+the caller is never evaluated in the module — as a conditional, a comparison, a
+concatenation, a function call, the keys of a `merge` of tags, or a reference
+to follow — wherever it reaches there (a variable, a resource's own `for_each`
+element, a `dynamic` block, a map key the call wrote, which becomes a module's
+`each.key`): a module variable of the same name chose its branch, so `var.env ==
+"prd" ? "10.0.0.0/8" : "0.0.0.0/0"` passed `denyIngress`, `merge(var.base, { …
+})` passed `mustHaveTags` with the module's own `var.base`, and
+`{ "${var.admin_port}" = "0.0.0.0/0" }` was read as the module's port. It is
+could-not-evaluate. The module's own text that reads the same as the call's is
+its own, and is evaluated. A list passed whole
+(`vpc_security_group_ids = var.sgs`) keeps each of its references. Text the
+call settles to that holds `${` or `%{` — an escaped `"$${each.key}"`, which
+is that text, not a reference — is passed on as that text, read as such
+inside the module too (a resource there with its own `for_each` does not
+read its own key); `denyLiteral` passed it, and other checks could not
+evaluate it. A list a function builds that holds such text is not settled:
+it may hold an item still as written (`concat(local.r, [])` with
+`${var.cidr}`), which is no text. A list written out, or a local holding
+one, keeps its items' text. Fixtures:
+`module-resource-ref-arg`, `-collision`, `-nested`, `-passthrough-collision`,
+`-caller-index`, `-graph-collision`, `-list`, `-writer`,
+`module-conditional-arg`, `module-for-each-resource-ref`,
+`module-caller-text-scope`, `module-caller-map-key`,
+`module-list-arg-template`, `module-kept-as-written`.
+
+### Changed — an attribute set to a variable that holds a list is read as that list
+
+`vpc_security_group_ids = var.sgs`, where `var.sgs` (or a `local`, or a module
+argument) holds a list, was one unresolved value: list conditions said
+could-not-evaluate. It is now the list, each item resolved, like a literal list
+— so `denyValue`, `listContains` and the graph layer see its items, and an
+unresolved item is still could-not-evaluate. `mustBeSet` now counts a list
+attribute as set (a literal list was reported as unset before), and
+`mustHaveAssociated` / `denyIfAssociated` read the references in a list-valued
+`via` (`users = [aws_iam_user.u.name]` linked nothing before). A single-value
+condition given a list — a key repeated across blocks, or a single-value
+attribute set to a list (`publicly_accessible = local.flags`, which Terraform
+rejects) — judges each item: a failing literal item is a violation, an
+unresolved one could-not-evaluate, otherwise a pass; `denyLiteral` flags it
+when an item is hardcoded. A field a `dynamic` block's element does not hold —
+an `optional(...)` field it leaves out (its type's default is not read), or
+any field of an element pluvian cannot read (`for_each = [local.net]`) — is
+unresolved, never unset: `denyWhenTrue` and `denyIngress` passed. A field set
+to `null` is unset. Such a field no longer stops the run.
+
+### Fixed — a `dynamic` block's elements are blocks
+
+Each element of a `dynamic` block was written into the resource in turn, so
+the last one won: `dynamic "access" { for_each = ["allAuthenticatedUsers",
+"projectReaders"] … }` passed cis-gcp `bigquery-no-public-access`, and a
+`dynamic` block beside literal blocks of the same name hid them. Each element
+is now one block, joined with the literal blocks of that name, so a value set
+in several blocks keeps every block's value. A single-value check now also
+counts a block that leaves the key out (three `access` blocks, one without a
+`special_group`, no longer pass a `mustBeOneOf` on it), a list inside repeated
+blocks keeps every block's items, and a `dynamic` block nested in one of
+several blocks (`network_interface { dynamic "access_config" … }`) is no
+longer lost. A reference to the iterator that pluvian cannot replace —
+`ip_configuration.value.pip` when the element is unknown, `<iterator>.key` —
+is unknown: it was read as a resource named `ip_configuration.value`, a
+definite link to nothing, and cis-azure `no-vm-public-ip-reachable` passed.
+Fixtures: `dynamic-iterator-unknown`, `parenthesized-refs-module`,
+`parenthesized-refs-root`.
+
+### Fixed — an Azure NSG rule whose `access` or `direction` needs resolving
+
+A rule that was not literally `access = "Allow"` and `direction = "Inbound"` was
+skipped: the common `for_each` shape (`access = each.value.access`) allowing SSH
+from anywhere passed `denyIngress`. Both are now resolved like any value, and
+so is `destination_port_range`. One that does not resolve (a directive, a
+variable with no value) makes a matching port and source could-not-evaluate;
+another port or a private source still passes. Fixture:
+`azure-nsg-resolved-access`.
 
 ### Fixed — the VS Code extension keeps its diagnostics when a file does not parse
 
