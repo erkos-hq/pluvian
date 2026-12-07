@@ -495,3 +495,345 @@ REST update verbs — the rulesets API is PUT-based.
   before the fix and run them — two of mine were red, which showed the reported bug was one
   symptom of a wider one (arguments read in the wrong scope). A guard you never saw pass proves
   nothing.
+
+## 2026-12-05 — engine — templates, instances and where a ref was written (P1/P2/n4)
+
+- **AVOID:** deciding "is this a value?" by looking for `${` with a regex or `includes`. The
+  parser keeps `$${`/`%%{` escapes, renders an in-string ternary (`"${c ? "a" : "b"}/0"`) as a
+  `%{if}` directive, and keeps nested quoted templates inside `${…}` verbatim — each defeats a
+  substring test differently. **KEEP:** probe what `@cdktf/hcl2json` actually emits before
+  designing, then read the structure in ONE place (`hcl/template.ts`) and keep two questions
+  apart: "is it a hardcoded literal?" (a live `${`) and "is it a value?" (plain text).
+- **AVOID:** resolving a reference where it is READ. A module argument is written in the
+  caller, so its `type.name` names the caller's resource; looked up in the child it was a false
+  violation (or a false pass on a same-named child resource). **KEEP:** carry the writer's
+  instance with the value, and when two meanings cannot be told apart, report
+  could-not-evaluate with a reason that says why.
+- **AVOID:** a fixture Terraform itself would reject: `for_each = toset([aws_s3_bucket.x.id])`
+  has apply-time keys, and pluvian "expanded" it with the interpolation text as the key.
+  **KEEP:** keep fixtures valid Terraform (known `for_each` keys — use a map whose values are
+  refs), or the test pins behaviour on input no user can have.
+- **AVOID:** reading "the corpus snapshot did not change" as evidence. **KEEP:** count how often
+  the corpus contains the pattern you changed (here: two module arguments with resource refs,
+  neither read by an association rule) and say so with the result.
+- **AVOID:** fixing the place a ref is RESOLVED and forgetting the place a query STARTS. The
+  first n4 graph fix marked only the referring node opaque; a `reachableAttr` query starts at
+  the bucket, never visits that node, and passed. **KEEP:** for an unknown edge, mark both ends
+  (every candidate it may point at), and write the test from the end the rule queries.
+- **AVOID:** moving a value to a new home (`attributes` → `lists`) without listing every reader
+  of the old one. `mustBeSet` read only `attributes`, so the move would have made a list
+  "unset". **KEEP:** grep every evaluator that reads the field before rerouting a value, and pin
+  each one that cares with a test.
+- **AVOID:** `.sort()` on paths holding `›` in a test expectation written by eye: a space sorts
+  before `/`, so `env/prd › m/main.tf` comes before `env/prd/main.tf`. **KEEP:** paste the order
+  the run prints, after checking the members are the right ones.
+- **AVOID:** widening an unknown to "everything with the same name" to be safe. Round 1 keyed the
+  n4 ambiguity by bare `type.name`; `this` is the conventional name in community modules, so one
+  ambiguous call turned every unencrypted `aws_s3_bucket.this` in the monorepo into
+  could-not-evaluate — true violations lost. **KEEP:** record WHO the candidates are where the
+  ambiguity is born (here: the import table knows both instances) and mark exactly those.
+- **AVOID:** fixing a false pass in one evaluator path and assuming its siblings agree. The P1
+  directive path in the graph skipped structural edges while the n4 path in the same diff marked
+  them; `reachableAttr` follows every type, so the directive form passed. **KEEP:** when two
+  branches mean the same thing ("an edge to one of several resources"), route them through one
+  helper (`unknownAmong`; since round 3, `possible`).
+- **AVOID:** saying an uncertain edge by marking the nodes at its ends. Round 2 marked each
+  candidate node "conditional"; a query that reached that node over a perfectly definite path
+  then lost its verdict too (a bucket with its own CMK became could-not-evaluate because a
+  neighbour's SSE *might* use the same key). **KEEP:** model it as a possible edge and search
+  twice — definite edges decide a violation, definite + possible edges decide could-not-evaluate.
+  The unknown then reaches exactly the queries whose answer depends on it.
+- **AVOID:** writing "pluvian cannot tell the two apart" before checking what the resolver
+  already knows. The n4 collision was declared indistinguishable in round 1; the resolver reads
+  `var.bucket` (bound by the call) or the module's own text, and knows which. **KEEP:** carry
+  provenance with the value from the scope key that supplied it; reserve "ambiguous" for text
+  whose writer is genuinely not tracked.
+- **AVOID:** giving an evaluator more power over text read in the wrong scope. Picking a
+  conditional's resource branch (round 3) was right for the module's own text and a false pass
+  for the call's carried text, whose `var.c` the module read as its own variable. **KEEP:** when
+  an evaluator starts returning more (a ref, not only a literal), re-check every path that feeds
+  it text from another scope — and refuse to evaluate text whose scope is not this one.
+- **AVOID:** guarding one path by a label the value loses on the way. Round 3 refused to evaluate
+  the call's text where its provenance was `caller`; the same text also reached the module as a
+  resource's own `for_each` element, as substituted `dynamic` content and as the scope value a bare
+  condition reads — all `unknown` — and the module's default still chose the branch. **KEEP:** find
+  what every path preserves (here the string itself) and check that at the evaluator, not at one of
+  its callers.
+- **AVOID:** hand-rolled scanners that know "quotes" but not the language. Each of
+  `topLevelIndex`/`listItems`/`unwrapped` took `'` for a quote, read `#` comments and toggled on every
+  `"` of a nested template, so a `?` went unseen and both users of a conditional passed. **KEEP:** one
+  shared mask of what is code (`codeMask`: string content, comments and heredocs blanked, same
+  length) and every reader scans the mask. A fuzzer that writes the same expression with comments,
+  apostrophes and nested templates found ~6% of cases wrong in seconds; hand-written probes had not.
+- **AVOID:** moving a value to a new home (round 1 routed a held list to `lists`) without asking
+  which readers only look in the old one. Every single-value check read `attributes` and found
+  nothing: `denyWhenTrue`, `denyAcl` and `denyPlaintextListener` passed, the others reported a
+  violation for the wrong reason. **KEEP:** when a value can live in two places, give readers one
+  accessor that hands over what is there (round 5: `scalarsOf`, every item) instead of "absent".
+- **AVOID:** caches keyed per instance for data that is per call. Each instance of a 300-element
+  module call rebuilt the same import strings (seconds); one per-call table shared by the instances
+  is linear again. **KEEP:** a stress case per new table — N instances × M refs — in the harness.
+- **AVOID:** reading `undefined` as "unset". In a substitution it meant "this element is not
+  known" (a `local` named in the `for_each` list) or "the type's `optional(...)` default applies"
+  — both a value Terraform sets — and three shipped checks passed. **KEEP:** only an explicit
+  `null` is unset; anything else the engine cannot see stays the reference, unresolved.
+- **AVOID:** a by-value guard with no exception for text whose writer is known. A module string
+  that happened to equal the call's became unresolved, and `denyLiteral` reads unresolved as "a
+  reference", so a hardcoded password passed. **KEEP:** check by value only where the writer is
+  not known to be the module itself, and before turning a value unresolved, list the checks that
+  PASS on unresolved (`denyLiteral`, `denyAcl`, `denyIfAssociated` with no ref).
+- **AVOID:** making a whole list "unresolved" because one reader cannot take a list. Two literal
+  `setting` blocks lost the ECS container-insights verdict. **KEEP:** judge item by item, as the
+  list check already did: a failing literal is a violation, an unknown item could-not-evaluate.
+- **AVOID:** fixing one reader of a shape and writing "the shape is handled". Round 4 taught
+  `refAtBottom` that `(aws_iam_user.a.name)` is a ref; the `var`/`local` hop (`SOLE_REF`) still
+  needed `${local.u}` exactly, so `(local.u)` named nothing. **KEEP:** grep for every matcher of
+  the shape and give them one canonical form (`asRef`).
+- **AVOID:** re-implementing a lexer's end condition from its surface ("a line that is the
+  marker"). HCL's heredoc body has expression islands, Unicode identifiers and Go's whitespace
+  set; each difference hid a `?`. **KEEP:** follow the real scanner's states, character classes
+  and trim set — and test with the characters where the two languages' `trim` disagree
+  (U+0085, U+FEFF).
+- **AVOID:** writing a LESSON and not applying it in the same change. Round 5 wrote "give every
+  matcher of a shape one canonical form" and then fixed one matcher (`resolveValue`); four others
+  (`call-args`, the unresolved-ref check, the graph fallback, `resolveRaw`) still passed
+  `(local.u)`. **KEEP:** when the fix is "one form", apply it where the data enters
+  (`canonicalValues` after the parser), not where one reader reads it.
+- **AVOID:** modelling a generated block as a write into its parent. Each `dynamic` element
+  overwrote the last, which is only harmless for blocks Terraform allows once — and repeatable
+  ones (`access`, `ingress`, `setting`) are exactly where a policy looks for the bad one.
+  **KEEP:** a generated block is a block: join it with the literal ones and aggregate the same way.
+- **AVOID:** a placeholder that looks like data. Leaving `ip_configuration.value.pip` as written
+  let the ref reader take it for a resource, and the graph drew a definite edge to nothing.
+  **KEEP:** what cannot be known becomes the engine's own unknown marker, which every reader
+  already treats as unknown.
+- **AVOID:** testing a scanner against the source language only, when its input is a converter's
+  rendering of it. Round 5's heredoc end followed HCL's scanner exactly, but hcl2json writes an
+  expression that ends with a heredoc as `…EOT}` — no line break — so the interpolation never
+  closed and a conditional's operands went unread. **KEEP:** derive the cases from the parser's
+  real output (`hcl2json` on `.tf` files), not from hand-written strings of what it should emit.
+- **AVOID:** a mask that blanks a value's delimiters. `codeMask` turned a whole heredoc into
+  spaces, so a reader that trims blanks trimmed the heredoc away and saw an empty operand.
+  **KEEP:** blank the content, keep what marks where it starts and ends (quotes, `<<ID`, the
+  closing marker), so a value is never mistaken for whitespace.
+- **AVOID:** a resolver step that hands its own input back to the resolver. `tryEvalConcat` re-read
+  a whole `${…}` one level shallower each time: harmless while each read was cheap, 8–12× once
+  the reads became correct (whole-expression scans) — invisible on small fixtures. **KEEP:** when
+  a step can only reproduce what the caller is about to do, return early; time a large shared
+  value read by many resources, not only many small ones.
+- **AVOID:** rebuilding a parser's output from source text and forgetting what the parser does to
+  it. hcl2json gives a bare string in NFC and `-0` as `0`; round 6 read `("KMS")` from the source
+  and kept a Kelvin sign that Terraform turns into `K` — a pass where `main` honestly said
+  could-not-evaluate. **KEEP:** list the parser's normalizations (escapes, NFC, number forms) and
+  apply each wherever a value is read from source, with a test per normalization.
+- **AVOID:** an absolute time limit in a test CI runs under coverage. 155 ms plain became 1.4–6.6 s
+  instrumented beside other test files; the gate failed on a correct build. **KEEP:** time against
+  a baseline measured in the same run (interleaved, best of a few), and assert the ratio; give the
+  test an explicit timeout, since the ratio is the assertion.
+
+- **AVOID:** a new "could not read this" result that callers must recognise. Round 7 made an
+  ambiguous heredoc end leave the template unread, but an unread template looked like an ordinary
+  multi-part string to every reader — a conditional inside went unread and both of its users
+  passed. **KEEP:** express "unknown" through the flag the readers already treat conservatively
+  (`directive`: chosen at apply time), so no reader can miss it.
+- **AVOID:** normalizing one side of a comparison. Round 7 read literals in NFC, as Terraform does,
+  and the `for_each` keys they are compared with — bare map keys, which hcl2json leaves as written —
+  stopped matching: a preset rule passed where it had been a violation. **KEEP:** when a value
+  gains a normalization, find everything it is compared with and normalize that in the same change,
+  with a test that writes each side differently.
+- **AVOID:** comparing a value with source text. P2 read an index as its value but kept a
+  `for_each` key as hcl2json gave it — the source text of a template — so no index named the
+  instance, and a shipped preset passed what `main`, ignoring the index, had flagged. **KEEP:** both
+  sides of a comparison in the same domain (evaluated values), and a scope binding in the scope's
+  domain (HCL text, escaped again).
+- **AVOID:** making a value unknown by removing its binding. Dropping a whole iteration because its
+  keys were unknown also unbound `each.value`, and an unbound reference names nothing — a could-not-
+  evaluate became a pass. **KEEP:** mark exactly what is unknown (the key) and keep what is known
+  (the value); when something must be unknown, bind the engine's unknown marker, not nothing.
+- **AVOID:** following that lesson halfway. Round 9 kept `each.value` for keys it could not
+  evaluate but still left `each.key` unbound, so `user = each.key` linked nothing and a shipped
+  preset passed again (7c gate round 10). **KEEP:** for every binding a change removes, check what
+  each reader does with the unbound reference; bind what Terraform would read (here the key's own
+  text, evaluated where it is used) or the unknown marker.
+- **AVOID:** changing what a shared predicate means to fix one caller. Round 9 made
+  `interpolates()` count an unread template as live for `denyLiteral`'s sake; the env-var and
+  `local` secret readers take "live" to mean "a reference, the safe pattern", so a hardcoded secret
+  passed. **KEEP:** before changing a shared predicate, list its callers and what each concludes
+  from true and from false; when they disagree on the cautious reading, add a field that the
+  callers who need it read.
+- **AVOID:** calling a result unknown when the platform's rule makes it known. Terraform makes keys
+  that evaluate alike one instance; round 9 called the keys unknown and lost the users a set named.
+  **KEEP:** model what Terraform does (one instance per evaluated key) and make unknown only what is
+  lost (the value, when entries differ and hcl2json's sorted keys hide which one is kept).
+- **AVOID:** comparing values that crossed a typed boundary without its conversion. Once links read
+  an index, `"1.0"` passed to a `type = number` variable had to be Terraform's `1`. **KEEP:** when
+  two values become comparable, apply every conversion Terraform applies on the way (declared
+  types, NFC, escapes), with a test that writes each side differently. Round 11 found the reverse
+  direction missing: a `string` variable converts `80` to `"80"` too.
+- **AVOID:** changing how a value is held without checking every reader of the new form. Round 11
+  made a `string` variable hold `true` as `"true"`, as Terraform does, and the bool checks, which
+  read only a literal bool, passed a case `main` had flagged. They were already wrong for a quoted
+  `"true"`; the conversion made the bug reachable from a configuration that used to be caught.
+  **KEEP:** after changing a value's form, re-run the old repro sets and read every changed
+  verdict, not only the new tests; and read a value where it is used the way the platform reads it
+  there (a provider converts text to its attribute's type), so any form that arrives is read
+  alike.
+- **AVOID:** reading "this index names no instance" as "this reference links nothing". Terraform
+  refuses such an index at plan, so when pluvian sees one, its own key is what differs (`["01"]`
+  over `count` is instance `[1]`). **KEEP:** a reference pluvian cannot match to an instance it
+  made links to some instance, unknown which: could-not-evaluate.
+- **AVOID:** finding the readers of a changed value by memory. Round 11 checked the attribute
+  checks it remembered after making a `string` variable hold `0` as `"0"`; `count`, a conditional's
+  condition and the list checks read the old form too, and the next gate found them. **KEEP:**
+  search the code for every place that tests the old form (`typeof … === 'number'`, `=== 0`,
+  `=== true`, `as string`) and decide each one, before the gate does.
+- **AVOID:** reaching for the language's text conversion when the platform has its own. Round 12
+  compared list items with `String(v)`: JavaScript's text for a number (`1e+21`) or a list (joined
+  with commas) is not Terraform's, and `String()` throws on an object whose `toString` is not a
+  function — one such item in hcl2json output aborted the whole run. **KEEP:** one helper that
+  gives the platform's text (`textOf`), and an explicit "no text" result that the caller turns
+  into could-not-evaluate.
+- **AVOID:** sending input past a bound down an existing path without checking what that path
+  assumes. Round 13 followed a `count` above 10 000 once, as a `count` that does not resolve; that
+  path lets an indexed ref cover the whole resource because an unresolved `count` is usually
+  `c ? 1 : 0` (at most one), so P2's fix switched off above the cap. **KEEP:** mark capped input
+  for what it is (here, many instances pluvian cannot tell apart), and check every reader of the
+  path it joins.
+- **AVOID:** making one reader honest ("no text → unresolved") without asking what the other
+  readers make of that answer. Round 14 left a template with an unwritable number unresolved for
+  the text checks; `denyLiteral` reads unresolved as computed, so a hardcoded password passed.
+  **KEEP:** say what the value is — here a constant whose text is unknown (closed, empty
+  `candidates`) — not only what one reader cannot do with it.
+- **AVOID:** adding a new representation for a value without following every path the old one
+  took. Round 15 marked "a constant pluvian cannot write" with closed, empty `candidates`; a
+  module argument, a local, an enclosing template and the `number` conversion all read only
+  literals, dropped the marker, and `denyLiteral` passed a hardcoded password `main` flagged.
+  **KEEP:** before changing what a reader returns, list every reader of its output; when the new
+  form cannot travel those paths cheaply, keep the old one and record the imprecision.
+- **AVOID:** falling back to the whole expression when the part already chosen cannot be read.
+  Round 16 read a conditional whose condition it knew as the whole conditional when the chosen
+  branch held an escape, so the branch NOT taken decided, and an escaped constant passed
+  `denyLiteral`. **KEEP:** once a choice is known, judge only what was chosen; to read a nested
+  piece of source as the parser reads it alone, apply the parser's own steps to it (decode the
+  escapes, NFC) rather than special-casing what the nested copy lacks.
+- **AVOID:** letting a limit you stop at report the same answer as a value you read. Round 18's
+  candidates said `open` both for "names a `var`" and for "nested past the depth followed", and
+  `denyLiteral` reads `open` as "not a literal", so a deeply nested constant passed. Likewise,
+  decoding an escape that spells `${` without writing it back escaped turned text into a live
+  reference. **KEEP:** a value pluvian did not read says so (`unread`), and a value it decoded is
+  stored in the form every later reader expects (`asTemplateText`) — then check each reader.
+- **AVOID:** converting a value to a stored form without knowing every form it arrives in, and
+  making a value unknown "to be safe" without asking what unknown means downstream. Round 18
+  escaped every settled module argument, but a list a function builds holds items still as
+  written next to decoded ones, so a live CIDR became text and SSH open to the world passed; and
+  it refused every comparison on number text, but an unknown condition with a `var` operand
+  passes `denyLiteral`, so a conditional `main` flagged passed. **KEEP:** convert only what is
+  known to be in the form the conversion expects, and refuse exactly where the answer would be
+  wrong (here: where a declared type converted the value) — an unknown is not neutral.
+- **AVOID:** dropping a fact at a boundary, and then patching it by recording values. Rounds
+  18–19 keyed a declared type's conversion to the variable's name, and the name stayed behind
+  when the value crossed into a module; round 20 recorded the values instead, which refused the
+  same text in variables no type had touched. **KEEP:** carry the fact across the boundary by
+  the route the value takes (a module argument's text names the caller's variable; `each.value`
+  names the `for_each`), and where the route is not traced, refuse only values the fact could
+  have changed.
+- **AVOID:** refusing an answer the engine can compute. Every refused comparison made a
+  conditional undecided, and `denyLiteral` passes an undecided conditional with a reference
+  branch — so each "safe" refusal was a silent pass. **KEEP:** compute the source language's
+  answer (`==` converting neither side, exact decimals, a conditional's unified type) and refuse
+  only where it is truly unknowable; then list what each refusal turns into downstream.
+- **AVOID:** a refusal keyed on what text looks like or what an expression names. Round 22
+  refused any argument that named a variable and held text starting with a digit, so versions,
+  CIDRs, dates and card numbers passed through a template or `each.value.<field>` — the
+  everyday inputs — became silent passes under `denyLiteral`; and it rescanned the whole
+  `for_each` collection for each instance and argument (33 s for 8000 instances). **KEEP:** key a
+  refusal on the route a value took and on whether a conversion on that route could change this
+  value (`mayDiffer`); probe every new refusal with the ordinary values that resemble its target;
+  compute a per-collection fact once per call.
+- **AVOID:** standing in a proxy for the fact a refusal needs, and remembering work where no copy
+  shares it. Round 23 took "the variable declares a `type`" for "a conversion could have changed
+  this text", so a `string`, `any` or `set(string)` variable, an object's text field and a map's
+  keys refused card numbers and account IDs — silent passes under `denyLiteral` again. Its memos
+  were keyed on a scope that every `count`/`for_each` instance copies, so a long conditional was
+  typed again per instance (up to 500× slower than `main`), and its route memo ignored the depth,
+  so a route cut short by the limit was reused at full depth. **KEEP:** record the fact itself
+  (`Carried.kept`: the value holds text a number conversion kept as written, read from the
+  declared type whole); put a memo where the copies share it and key it on everything the result
+  depends on, depth included; compute only what a decision can use (a route only for a value a
+  route could make refused).
+- **AVOID:** moving only the scope-dependent work out of the per-instance path. Round 24's first
+  pass remembered typing per scope, yet every instance still re-read the text of a long value it
+  shares — the template scan, unwrapping, its tokens, a conditional's split and operands — so a
+  100 KB conditional local read by 5000 instances stayed 14× slower than `main`. Also: checking a
+  fix with the targeted tests only (the e30 fix changed four verdicts in `call-args.test.ts`, seen
+  only at the next full run), and timing against a yardstick the change makes cheaper (the
+  template-scan ratio test measured a cache hit). **KEEP:** what depends on the text alone is
+  remembered by the text (`readOnce`), and mixed work is split into a text-only shape plus the
+  scope's part (`operandShape` / `candidatesOf`); run the whole suite after every source change;
+  time against work that is redone every time (`interpolationBodies`), and compare long against
+  short text at the same instance count.
+- **AVOID:** testing a new flag on one spelling of each case. Round 24's `constant` flag on a
+  plain quoted operand survived a mutant that dropped it for written text, because plain text
+  (`"S3cret"`) is a scalar and only escaped text (`"S3\tcret"`) reaches `writtenText`; and a first
+  rule that let any splice's constant make its template one turned `"x-${var.pw}-${"y"}"` from a
+  pass into could-not-evaluate, seen only at the full run. **KEEP:** a case for each route the
+  code has, not each idea (plain and escaped text, a splice beside a reference); a template is a
+  constant only when every splice may be one.
+- **AVOID:** reading a value in a scope that did not write it, or dropping what a marker cannot
+  carry. Round 24's gates found the call's text read as the plain unknown in the module (a
+  hardcoded caller `local` passed `denyLiteral`), and the first design for a branch naming a
+  constant replaced such text with the unknown that may be a constant — which drops the resources
+  the text names (`var.use_random ? random_password.p.result : local.fallback`). A test of my own
+  also tested nothing: a nested conditional built with its `:` inside the parentheses read as no
+  conditional at all, and passed for the wrong reason until a mutant showed it. **KEEP:** read a
+  value where it was written and carry the answer with it (`ImportTable.constant`, read in the
+  caller by `settledIn`), keeping the text itself; when a mutant survives, first check that the
+  test's input means what its name says.
+- **AVOID:** deciding who wrote a value by comparing its text with text known to be someone else's.
+  Round 24 marked the call's text by value (`writtenByCall`) and applied it to every reader that
+  did not say whose text it read; a module that wrote exactly what its caller passed — a wrapper
+  repeating `var.override != null ? var.override : local.default_pw`, `dynamic` content, an
+  inline `ingress` — had its own text refused and took the caller's answer, and violations `main`
+  flagged passed. One decision applied in some paths only did the same: Q1–Q2 read branches in
+  scope for a keyed call and a resource, while an unkeyed call, `count` and `dynamic` content read
+  them as text alone. **KEEP:** carry who wrote each value with the value (`Writer` per block and
+  per `dynamic` part, `markOwnIteration` on every scope that binds `each.*`), record a reading
+  where it is made (`passedConstant`) rather than redo it elsewhere with less context, and use
+  text equality only where the writer truly is not tracked — then with the cautious reading
+  (either writer's). When a decision lands, list every path that reads the same thing (keyed,
+  unkeyed, `count`, `dynamic`, module argument) and test each.
+
+- **AVOID:** a cache shared by a call's instances that answers a question whose answer an instance
+  can change, and resolving a value before binding the name that reads it. Round 26's gates found
+  `ImportTable.constant` asked once a call, at its first instance — a later instance's record was
+  lost, and the verdict turned on how the `for_each` keys sorted — and the call's scope binding
+  `each.value` already resolved, then marked the module's own, so the root's text was read with
+  the module's names. A depth bound and a walk repeated for every attribute in `textsOf` gave a
+  silent pass six blocks down and a 54× slowdown. And the mutation pass found a key form no test
+  had reached: hcl2json writes a templated map key (and any conditional inside a longer template)
+  as a `%{if}` directive, which a `${`-only check passed on unread. **KEEP:** ask a lookup when it
+  is read (`{ has }`), bind names to the value as written and let each hop resolve with its own
+  writer, remember a walk per object rather than bound its depth, and write each key test in every
+  form hcl2json produces for it (quoted, in parentheses, spliced) — a check for `${` alone misses
+  `%{`.
+
+## 2026-12-07 — process — step 7c: a gate loop that cannot pass, and an API nobody read
+
+- **AVOID:** a gate round that passes only when adversarial reviewers find nothing anywhere in
+  Terraform, gaps `main` shares included. Over unbounded inputs that never happens: step 7c ran
+  27 rounds, grew `normalize.ts` from 3,122 to 6,048 lines, and round 26 broke round 25. **KEEP:**
+  judge a change against a fixed corpus with expected verdicts (no case may move toward unsafe),
+  block only on findings in code the change touched, and send gaps `main` shares to the ROADMAP.
+- **AVOID:** an inverted rule (`denyLiteral`: a literal is the violation) that passes whatever it
+  cannot read. Every path that forgets to say "may be a constant" is then a silent pass, and the
+  gates find one path at a time. **KEEP:** for an inverted rule, pass only what is shown not to
+  be written in the file; everything else is could-not-evaluate. Before trusting an existing
+  field as that proof, check how it is made — `main`'s `resolvedRef` comes from an unanchored
+  regex and is also set on `"S3cret-${aws_kms_key.k.id}"`.
+- **AVOID:** writing a reader for a format before reading the whole API of the parser already
+  shipped. `@cdktf/hcl2json` exports `getExpressionAst` (the official parser's tree for one
+  expression); pluvian imported only `parse` and wrote `template.ts` (682 lines) by hand.
+  **KEEP:** list a dependency's exports (`lib/index.d.ts`) before designing around it.
+- **AVOID:** calling a measurement "real code" without checking what is in it: 58 of the
+  "60-project snapshot" folders are pluvian's own integration fixtures. **KEEP:** say what a
+  corpus contains next to every number it produces; only the dogfood repos measure real code.

@@ -1024,6 +1024,8 @@ own-the-WASM future mitigation.
   `each.*`/`count.index` unknown; a directive on caller variables,
   `%{if var.tls}…`, is passed on as text, so this false pass also travels
   through module arguments.)
+  A fix was built in step 7c and archived unmerged (tag
+  `archive/step-7c-round-27`, `docs/RETHINK-BRIEF.md`).
 - **A ref to one `for_each` instance associates every instance** — OPEN,
   **silent false pass** (pre-existing). `RESOURCE_REF` (`graph.ts`) and the
   association index drop the instance index: with `aws_s3_bucket.data`
@@ -1031,6 +1033,8 @@ own-the-WASM future mitigation.
   `bucket = aws_s3_bucket.data["a"].id` makes BOTH instances pass. Fix: keep
   a literal index as part of the association key; an index that does not
   resolve associates no specific instance (could-not-evaluate).
+  A fix was built in step 7c and archived unmerged (tag
+  `archive/step-7c-round-27`, `docs/RETHINK-BRIEF.md`).
 - **Resource refs passed into a module are re-scoped to the child** — OPEN,
   false violation and possible false pass (pre-existing). Root
   `aws_s3_bucket.this` + `module "enc" { bucket = aws_s3_bucket.this.id }`
@@ -1043,6 +1047,8 @@ own-the-WASM future mitigation.
   argument through a scalar caller `local` is unknown, so could-not-evaluate;
   one held in a list — written in the argument or in a `local` — still hits
   this.)
+  A fix was built in step 7c and archived unmerged (tag
+  `archive/step-7c-round-27`, `docs/RETHINK-BRIEF.md`).
 - **Availability: unbounded resolver output and spread pushes** — OPEN
   (pre-existing, found by the 2.5.0 step-7b security gate; a crash, never a
   pass). (a) `tryEvalFunctionCall` / `resolveArrayLiteral` build a whole
@@ -1110,6 +1116,999 @@ own-the-WASM future mitigation.
   deeper-niche — essential_contacts, access_context_manager perimeters,
   cloud_armor_tier — diminishing returns).
 - ACM / Route 53 — deprioritized (thin / no dangerous AI-gen surface).
+
+### Gaps recorded by the step 7c gates (archived branch)
+
+These entries were written on the branch `fix/false-pass-p1-p2-n4`, kept
+unmerged as the tag `archive/step-7c-round-27` (`docs/RETHINK-BRIEF.md`).
+How to read them on `main`:
+
+- An entry that says pre-existing, or `main` too, describes `main`.
+- "Fixed only on the archive tag" means the fix exists only there: on `main`
+  the gap is still open.
+- An entry only about the branch's own code (`ImportTable`, `Candidates`,
+  `heldOperand`, `conditionalCandidates`) does not apply to `main`; it is
+  kept for the redesign.
+- Triage into the list above is part of the restart.
+
+- **Azure NSG rule `access` / `direction` read only as literal text** — **not fixed on `main`; fixed only on the archive tag**, was a **silent false pass** (pre-existing, found by the
+  7c security gate). `azureRuleToIngress` skipped any rule whose `access` /
+  `direction` was not literally `"Allow"` / `"Inbound"`, so the common
+  `for_each` shape (`access = each.value.access`) allowing SSH from anywhere
+  passed `denyIngress`. **As built on the archive tag:** both resolve like any value (so does
+  `destination_port_range`); a known non-inbound or non-allow rule opens
+  nothing; an unknown one marks its ingress rules `admitsUnknown`, so a
+  matching port and source is could-not-evaluate (another port or a private
+  source still passes). Fixture: `azure-nsg-resolved-access`.
+- **GCP firewall `source_ranges` that needs resolving is no source at all**
+  — OPEN, a **silent false pass** (pre-existing, found by the 7c security
+  gate round 3). `normalize.ts` reads `source_ranges` only as a literal
+  array: `source_ranges = var.ranges` (with or without a default),
+  `local.ranges`, `concat(["10.0.0.0/8"], var.extra)` or
+  `each.value.ranges` yields no sources, so `denyIngress(Port.SSH)` — the
+  shipped `cis-gcp` §4.6 rule — passes a firewall open to `0.0.0.0/0`. Fix:
+  resolve a non-array value as `resolveCidrList([raw])` does for AWS, so an
+  unresolved one is could-not-evaluate. Next after 2.5.0's step 7c.
+- **A resource ref inside a function call names nothing** — OPEN, a
+  **silent false pass** (pre-existing, found by both 7c gates round 3). A
+  `via` such as `user = lower(aws_iam_user.a.name)`, `try(…, null)` or
+  `coalesce(…, "x")` is no link and no unknown (both users pass
+  `denyIfAssociated`), and `security_groups = concat([aws_security_group.a.id],
+  var.extra)` is no edge, so `denyIfSharedWith` passes (a common
+  terraform-aws-modules shape). Fix: read the refs inside (as
+  `referenceTokens` does for a conditional's operands) as open candidates —
+  for associations of that `childType|via`, and as possible edges for typed
+  graph attrs only (a `jsonencode` policy naming a bucket must not reach
+  every bucket query; DECISIONS 2026-12-06). The 7c security gate round 4
+  found the same class in a traversal after a parenthesised conditional
+  (`user = (var.c ? aws_iam_user.a : aws_iam_user.b).name`,
+  `subnet_id = (var.c ? aws_subnet.public : aws_subnet.private).id`) and
+  proposed one fail-closed rule for all of them: a single-interpolation value
+  that is neither resolved nor a recognised conditional, but names a
+  resource, is open. Round 7 (quality) found one shape that is a **definite**
+  link, not nothing: `user = (var.c ? ["${aws_iam_user.a.name}"] :
+  ["${aws_iam_user.b.name}"])[0]` links `a` (a violation) and passes `b`
+  (`refAtBottom` takes the first quoted-template ref) — the rule must
+  override `refAtBottom` too.
+- **`count` that does not resolve, plus a literal index, links every
+  instance** — OPEN, a **silent false pass** (pre-existing, found by both 7c
+  gates round 3). `aws_s3_bucket.data { count = var.n }` with an SSE on
+  `aws_s3_bucket.data[0].id` passes `mustHaveAssociated` as a whole. Only
+  the presence gate `c ? 1 : 0` is at most one instance. Fix: any other
+  unresolved `count` stands for unknown many (like `for_each`), and a child
+  with the same `count` expression and `[count.index]` links instance-wise
+  (as `iteratesKeysOf` does for `for_each`) — without that second half the
+  common chained-`count` idiom turns could-not-evaluate. A `count` past the
+  bound (10 000) is known to be many: since 7c round 14 it is marked
+  `instancesUnknown`, so a ref to one index of it is could-not-evaluate.
+  Either way `count.index` is unbound, so `password = "S3cret-${count.index}"`
+  passes `denyLiteral` — on `main` for an unresolved `count`, and since round
+  13 for one past the bound, which `main` expanded (quality gate round 15,
+  LOW). Fix: bind `count.index` to a value that is a literal for
+  `denyLiteral` and has no text for the text checks — the value the
+  number-text item below needs too (round 15's `CONSTANT` marker was lost
+  through module arguments, locals and enclosing templates). Number text
+  pluvian cannot read exactly is such a `count` too: `"+5"` (five
+  instances) and `"-0"` (none) are followed once, so `count = "-0"` on an
+  SSE configuration makes its bucket pass `mustHaveAssociated` though
+  Terraform creates none (7c security gate round 17, LOW; `main` too).
+- **A passed-in object's field names nothing** — OPEN, a false pass
+  (pre-existing, found by the 7c security gate round 3). `module "m" { cfg =
+  { user = aws_iam_user.a.name } }` with `user = var.cfg.user` in the module:
+  the traversal is not resolved, and the value is neither a link nor an
+  unresolvable var chain (`UNRESOLVED_REF` matches only a sole `var.x`).
+  Fix: resolve `var.x.<field>` like `each.value.<field>`, or count any
+  unresolved `var.`/`local.` traversal as unknown. Same class (7c security
+  gate round 4): an indexed `var`/`local` — `count = 2` with
+  `user = local.users[count.index]`, or `local.users[var.i]` — passes every
+  user: `UNRESOLVED_REF` matches only a sole ref, and the fallback links
+  `local.users`. In an attribute the same traversal (`var.m.a`,
+  `var.m["a"]`, `local.l.a`) is could-not-evaluate, which is honest but
+  loses the value (precision; 7c gates round 11).
+- **A literal secret in one operand of a conditional passes `denyLiteral`**
+  — OPEN, a **silent false pass** (pre-existing — `6042be9` passes it too;
+  found by the 7c test gate round 4). **One shape is new on this branch**
+  (7c security gate round 16): a conditional inside a template, which
+  hcl2json writes as a directive — `password = "Pw-${var.env == "prod" ?
+  local.suffix : "dev"}"` becomes `Pw-%{if …}${local.suffix}%{else}dev%{endif}`
+  — passes, where `main` took the text as a literal and flagged it; every
+  branch is a constant, so it is hardcoded whichever runs. Fix: mark a
+  directive whose every branch resolves to text as hardcoded (normalize
+  knows the scope; `isHardcoded` does not). **A second shape is new on
+  this branch** (7c gates round 17): with its condition known, a
+  conditional reads as the branch it picks, so a chosen template computed
+  from constants that pluvian does not evaluate — a function call
+  (`"Prod-${upper(local.s)}"`), several interpolations
+  (`"p-${local.a}-${local.b}"`), a directive splicing a value
+  (`"%{if local.c}${local.s}%{endif}"`, a `%{for}`) — passes. `main`
+  flagged the conditional form only because it took the branch's source
+  text as its value (P1). Written alone, the first two pass on `main` too
+  (quality gate round 17, m04/m05); the directive written alone is the
+  first shape above. A template whose every splice is a constant (`${"a"}`,
+  `${c ? "a" : "b"}`) is hardcoded since round 18. Fix: read a template
+  whose every live expression resolves to constants as hardcoded, alone or
+  chosen.
+  `password = var.use_secret ?
+  aws_secretsmanager_secret_version.pw.secret_string : "hunter2"` commits
+  `hunter2` to the repository, but `isHardcoded` (`evaluate.ts`) flags a
+  conditional or directive only when no operand or branch is live. Fix: flag
+  one any of whose operands or branches is non-empty quoted text (`null` and
+  `""` are no secret) — a violation, since the text is in the repository
+  whichever branch runs. Same family: `denyPlaintextEnvSecrets`
+  (`envVarIsLiteral`) does not flag a bare conditional over text at all
+  (`value = var.prod ? "S3cret" : "dev"` on a secret-named variable), where
+  `denyLiteral` now does (quality gate round 4) — use `isHardcoded`'s rule.
+  The 7c security gate round 11 found the same for a Lambda `variables` map
+  (`DB_PASSWORD = var.c ? "hunter2" : "hunter3"`, and a directive with a
+  text branch, `"%{if var.c}${var.pw}%{else}hunter3%{endif}"`), and a
+  secret-named key pluvian cannot read (`(var.k) = "hunter2"` with
+  `k = "DB_PASSWORD"`) is never checked: a key it cannot evaluate should
+  make a literal value could-not-evaluate. And neither the env-var reader
+  nor `denyPlaintextLocalSecret` reads a template whose interpolation
+  resolves to a constant: `DB_PASSWORD = "Pr0d-${local.pin}"` passes both
+  (pre-existing; 7c security gate round 15), where `denyLiteral` flags it.
+- **A list a function call returns keeps live text as literal items** —
+  OPEN, a **silent false pass** (pre-existing; found by the 7c quality gate
+  round 4). `tryEvalFunctionCall` (`toset`/`concat`) returns the raw element
+  strings, and `collect` wraps them as literal items without resolving them
+  again (`resolveCidrList` does): `public_access_cidrs = toset(local.cidrs)`
+  with `local.cidrs = [var.admin_cidr]` passes `listContains("0.0.0.0/0")`,
+  and `vpc_security_group_ids = toset(local.sgs)` passes `denyIfSharedWith`
+  (the direct forms are could-not-evaluate and a violation). Fix: resolve
+  each item with `resolveValue`, as `resolveCidrList` does.
+- **Azure NSG `dynamic "security_rule"` opens no ingress** — OPEN, a
+  **silent false pass** (pre-existing; found by the 7c quality gate round
+  4). `normalize.ts` reads only inline `security_rule` blocks, so a dynamic
+  rule allowing SSH from `*` passes `denyIngress` — the other common Azure
+  shape besides the `for_each` one the archive tag fixed. Fix: expand it as AWS
+  `dynamic "ingress"` is (`dynamicBlocks`), an unknown value marking the rule
+  `admitsUnknown`. The 7c test gate round 26 found the same for an
+  `aws_network_acl` `dynamic "ingress"` and a `google_compute_firewall`
+  `dynamic "allow"` (n01, `main` too): never read, both pass `denyIngress`.
+- **An `ingress` or `egress` written as an attribute is never read** —
+  OPEN, a **silent false pass** (pre-existing, `main` too; 7c quality gate
+  round 26 F3, security gate round 26). `inlineBlocks` reads only a list of
+  blocks, so `ingress = local.rules`, `ingress = var.rules` or `ingress =
+  concat(local.rules, var.extra)` on an `aws_security_group`, with port 22
+  open to `0.0.0.0/0`, passes `denyIngress`; `egress` likewise. Fix: resolve
+  a reference to its objects and read them with the collection's writer;
+  one that does not resolve is an unresolved rule (could-not-evaluate).
+- **A Lambda `environment { variables = <reference> }` is no env-var map**
+  — OPEN, a **silent false pass** (pre-existing, `main` too; 7c security
+  gate round 26). `variables = local.vars` with `vars = { DB_PASSWORD =
+  "S3cret" }`, or `variables = var.env` with no default, reads as "no
+  env-var map", and `denyPlaintextEnvSecrets` passes. A whole-map reference
+  is could-not-evaluate only at the top level. Fix: read a reference that
+  resolves to a map as that map; one that does not is could-not-evaluate.
+- **An unbound `each.*` links nothing** — OPEN, a **silent false pass**
+  (pre-existing; found by the 7c security gate round 4). A resource whose
+  `for_each` does not resolve (`for_each = var.users`, no default) has no
+  `each.*`; `user = each.value` or `each.value.name` then links no user and
+  counts as no unknown, so every user passes `denyIfAssociated` (also a
+  module that iterates a resource map passed in). Fix: an `each.*` with no
+  binding is unresolvable (`UNRESOLVED_REF`), unless the child iterates the
+  parent (`iteratesKeysOf`). 7c round 9 widened it for a while: keys that
+  did not evaluate, or evaluated alike, also lost `each.key`. Round 10
+  restored the binding, so only an unknown collection has no `each.*`.
+- **A conditional's literal operand is no literal-name link** — OPEN, a
+  **silent false pass** (pre-existing; found by the 7c security gate round
+  4). `user = var.c ? aws_iam_user.a.name : "carol"` lets
+  `aws_iam_user.carol` pass, while `user = "carol"` is a violation. Fix: a
+  plain-text operand is a candidate literal-name link.
+- **`denyIfSharedWith` ignores an opaque security ref on the other
+  resource** — OPEN, a **silent false pass** (pre-existing; found by the 7c
+  security gate round 4). A load balancer with `security_groups = var.sgs`
+  (unknown) may share the database's group, but the database passes. Fix:
+  an opaque security edge on an `otherType` node of the same instance makes
+  the query conditional.
+- **`denyIfReachable` does not follow DB subnet groups** — OPEN, a **silent
+  false pass** (pre-existing; found by the 7c security gate round 4). A path
+  `db_subnet_group_name` → `aws_db_subnet_group.subnet_ids` → a public
+  subnet passes, even with a literal list. Fix: classify both as routing
+  edges.
+- **A template map key in a module call is not resolved in the caller** —
+  OPEN, precision only (could-not-evaluate, never a pass; 7c quality gate
+  round 5). `rules = { "${var.admin_port}" = "0.0.0.0/0" }` reaches the
+  module as the call's text, so a child resource's `each.key` is
+  could-not-evaluate (it was the module's own `var.admin_port` — a false
+  pass on `main`). Fix: resolve keys in the caller as values are, keeping
+  the raw key when two would collide (merging them drops an element).
+- **A `dynamic` element named by a `var`/`local`** (`for_each =
+  [local.net]`) — OPEN, precision only (could-not-evaluate; 7c quality gate
+  round 5). The element is not read, so every field is unresolved. Fix:
+  resolve the element in the scope that wrote it (the module's own text
+  only — the call's text must not be followed, round 5). Not precision only
+  (7c security gate round 26, x06, `main` too): over `users = [local.u1]`
+  with `u1 = { pw = "S3cret" }`, `password = user.value.pw` reads as a
+  reference and passes `denyLiteral`.
+- **A `dynamic` block's elements: the last one won** — **not fixed on `main`; fixed only on the archive tag (7c quality gate rounds 5–6, s2/d1/d6)**. Not only for blocks allowed once: a repeatable
+  `dynamic "access"` passed cis-gcp `bigquery-no-public-access`. Each element
+  is now a block, joined with the literal blocks of that name.
+- **A key set in exactly ONE of several repeated blocks** — OPEN
+  (pre-existing on `main`; 7c quality gate round 6). It stays a scalar
+  attribute, so the other blocks — which leave it out — are not seen: two
+  `ebs_block_device` blocks, one with `encrypted = true`, pass
+  `mustBeTrue`. A key in two or more blocks counts the others (`absent`).
+  Fix: route it to `lists` with `absent` too — check every reader of a
+  repeated-block key first (graph, associations, special extractors).
+- **The call's template map keys in `ImportTable.text`** — OPEN, precision
+  (7c quality gate round 6). Extractors that read with provenance `unknown`
+  (ingress, tags, NACL, ECS env, `dynamic` content) treat the module's own
+  identical sole ref (`${var.admin_port}`) as the call's: could-not-evaluate.
+  Fix: thread `own` through those extractors for the resource's own text.
+- **An optional `dynamic` block is judged as if it were there** — OPEN, a
+  **silent false pass** (pre-existing on `main`; found by the 7c security
+  gate round 6). `dynamic "server_side_encryption" { for_each =
+  var.enable_sse ? [1] : [] … enabled = true }` passes
+  `mustBeTrue(server_side_encryption.enabled)` on DynamoDB, as does
+  `root_block_device` with `for_each = var.devs`: the block may not exist. A
+  lone instance that may not exist is collected as if it did (round 6's
+  unknown item reaches only a key set in two or more blocks). Its value is
+  "this, or no block" — a choice, where a list's items are all there: adding
+  an unknown item would make a maybe block with a bad value a violation
+  (`judgeEach`: a violation wins), not could-not-evaluate. Fix: carry "may
+  not exist" on the value, and judge both outcomes — a violation only when
+  the absent outcome is one too. Recommended next, with the GCP
+  `source_ranges` item.
+- **A literal in parentheses holding a backslash escape or a heredoc** —
+  OPEN (pre-existing on `main`; 7c security gate round 6).
+  `password = ("hunter\"2")` and `password = (<<EOT … EOT)` stay unresolved,
+  so `denyLiteral` passes them; round 6 rewrites a parenthesised plain-text
+  string, number or boolean (`canonicalValues`). Fix: decode HCL's backslash
+  escapes (`quotedTemplate` in `template.ts` does, since 7c round 17, for a
+  conditional's chosen branch), and take a heredoc's body as its value (for `<<-`, with HCL's
+  indentation flush) — or let `denyLiteral` alone read "written in the
+  file" without the value.
+- **A comparison is read as its first operand** — OPEN, LOW (pre-existing
+  on `main`; 7c security gate round 6). `user = aws_iam_user.b.name != "x"`
+  links to `b` (`refAtBottom` takes the first ref): a false link — a
+  violation for `denyIfAssociated`, a pass for `mustHaveAssociated` — on a
+  `via` that Terraform would reject as a bool. Fix: a value whose top-level
+  code holds a comparison or logical operator names no resource.
+- **Strings in a `jsonencode(…)` policy, `merge(…)` map keys and bare tag
+  keys are read without NFC** — OPEN, LOW (pre-existing on `main`; noticed
+  in the 7c quality gate rounds 7 and 8, security gate round 8). `parseHclString` (`normalize.ts`) decodes a
+  quoted string from expression source as written; Terraform reads it in
+  NFC, so `"\u212Ams:Decrypt"` (a Kelvin sign) is `Kms:Decrypt` to AWS
+  (action names are case-insensitive) but not to pluvian. The same parser
+  reads a `merge` argument's quoted keys: `merge({ "\u212Aostenstelle" =
+  "x" }, …)` fails `mustHaveTags('Kostenstelle')` (a false violation). And
+  hcl2json gives a bare map key as written — it normalizes values and
+  quoted keys only — so `tags = { \u212Aostenstelle = "x" }` fails it too.
+  Round 8 fixed the one place where this met a normalized literal:
+  `for_each` keys are NFC (`mapElements`). Fix: normalize `parseHclString`'s
+  result and the keys of a tag map to NFC, as `parseHclScalar`, `literalOf`,
+  `tryEvalConcat` and `mapElements` do, with an IAM test and tag tests.
+- **A spec's string constants are compared as written** — OPEN, LOW
+  (pre-existing; 7c quality gate round 8). Terraform gives every string in
+  NFC, but a spec constant typed in NFD (`denyValue(…, 'Cafe\u0301')`) never
+  equals it, so the rule passes. Since round 6 a parenthesised literal is
+  read like a bare one, so `protocol = ("Cafe\u0301")` now passes too
+  (`main`: could-not-evaluate — consistent with the bare form, same root
+  cause). Round 8's NFC concatenation widened it (7c quality gate round 9):
+  `protocol = "${var.p}\u0301"` with `var.p = "Cafe"` was a violation of
+  `denyValue(…, 'Cafe\u0301')` on `main`; it passes now. Fix: the
+  `RuleBuilder` normalizes every string constant to NFC at spec-load time.
+  Resource labels stay as written (hcl2json and Terraform both keep them
+  so, and a reference to one is spelled as written).
+- **A literal-name link compares an NFC literal with a label as written** —
+  **not fixed on `main`; fixed only on the archive tag (7c gate round 9)**, was LOW (pre-existing on `main`; 7c
+  security gate round 8; rounds 7–8 widened it — a ternary or a
+  concatenation that matched a decomposed label on `main` no longer did).
+  `buildAssociations` (`evaluate.ts`) links `user = "Cafe\u0301"`, which
+  hcl2json gives in NFC, to `resource "aws_iam_user" "Cafe\u0301"` by the
+  label, which it keeps decomposed — no match, so `denyIfAssociated` passes
+  (the ASCII control is a violation). **As built on the archive tag:** the lookup compares
+  the label's NFC form (`labelText`); the label itself stays as written.
+- **`denyLiteral` passes a hardcoded value in a template pluvian cannot read
+  to its end** — **not fixed on `main`; fixed only on the archive tag (7c gate round 9)**, was LOW (`main`
+  gives the same pass; 7c security gate round 8). `password = var.c ? "a" : <<EOT` with the body lines `hunter2`
+  and `EOT}` reaches pluvian as an ambiguous `…EOT}` string; both readings
+  are hardcoded, but since round 8 it is a directive with a live `${`,
+  which `isHardcoded` reads as computed. The test gate (round 9) found the
+  mirror: a scan that stopped inside a `%{` before any `${` read the value
+  as all text — a false violation although `${var.pw}` follows. **As
+  shipped:** an `unread` bit beside `directive` (every other reader keeps
+  using `directive`); `denyLiteral` reports such a value as
+  could-not-evaluate, and `interpolates()` counts it as live. Round 10
+  (quality MEDIUM) corrected the rest: counted as live, it was a reference
+  to the env-var and `local` secret readers, so `hunter2` in every branch
+  passed `denyPlaintextEnvSecrets` and `denyPlaintextLocalSecret`. They now
+  read an `unread` flag (`EnvVar`, `NormalizedBinding`) and report
+  could-not-evaluate. (The ECS reader marks a `container_definitions` it
+  cannot read to its end unresolved as a whole, so the flag is a guard
+  there.)
+- **`merge(…)` drops a quoted key and still calls the key set complete** —
+  OPEN, a **false violation on a common shape** (pre-existing on `main`;
+  7c quality gate round 8; recommended soon). When an object argument holds
+  a ref or a template (`merge(local.common, { "Name" = "x-${var.env}" })`,
+  `merge({ "Owner" = var.o }, …)`), `resolveMergeArg` falls back to
+  `OBJECT_KEY`, which matches unquoted identifiers only, yet returns
+  `complete: true` — so `mustHaveTags('Name')` is a violation on a resource
+  that sets it. Fix: read quoted keys too (decoded, NFC), and return
+  `complete: false` for a key it cannot read (`"${var.k}" = …`).
+- **A `dynamic` block over a map does not collapse keys equal in NFC** —
+  OPEN, INFO (pre-existing on `main`; 7c security gate round 9).
+  `dynamicBlocks` / `dynamicInstances` iterate `Object.values(map)`, so
+  `{ "Caf\u00e9" = …, Cafe\u0301 = … }` gives two blocks where Terraform
+  has one. It can only add a block, so the usual effect is a false
+  violation. Fix: iterate the map through `mapElements`.
+- **A conditional key in parentheses is not evaluated** — OPEN, INFO
+  (could-not-evaluate on `main` and on the archive tag; 7c security gate round 10).
+  `for_each = { (var.c ? "HTTPS" : "HTTP") = 1 }` reaches pluvian as
+  `${(var.c ? "HTTPS" : "HTTP")}`, and `tryEvalTernary` does not look
+  inside the parentheses, so the keys stay unknown. A value too: a
+  heredoc as the true branch must be in parentheses (`password =
+  (var.env == "prod" ? <<EOT … EOT : var.p)`; as the false branch it ends
+  the expression and needs none), so its condition is never read and the
+  heredoc of text passes `denyLiteral` (`main` too; 7c security gate round
+  17). Fix: read a parenthesised conditional as the conditional.
+- **Repeated map keys with different values are could-not-evaluate** —
+  precision only, by design (7c gate round 10). `{ "${var.k}" = "HTTPS",
+  a = "HTTP" }` with `var.k = "a"` is one instance, as in Terraform, and
+  Terraform keeps the later entry, but hcl2json writes a map's keys sorted,
+  so which entry is later is lost. Its value is unknown. `main` flagged both
+  orders because it checked every value, which is a false violation when
+  the kept value is the compliant one. Fix, if it matters: read the source
+  order from the file text.
+- **A module argument's map keys are not evaluated in the caller** —
+  precision only (could-not-evaluate; 7c quality gate round 10). `users = {
+  "${var.p}" = "{}" }` passes the key as the call's text; the module
+  refuses to evaluate it in its own scope, so `user = each.key` is
+  could-not-evaluate where Terraform reads the caller's `var.p`. Fix:
+  evaluate a call argument's keys in the caller (`call-args.ts`), as its
+  values are. It was not precision only for every key (7c gates round 26):
+  a key naming the call's own `each.*` was left as written and named
+  nothing, so `{ "${each.key}-S3cret" = 1 }` passed as a module's `each.key`
+  (quality F2), and a key the caller recorded as one that may be a constant
+  was the plain unknown at a call made inside the module (test MEDIUM-1).
+  Since round 26 such a key is settled with the call's element (`ownKey`),
+  and one that may be a constant is that unknown as `each.key` (`keyText`).
+  A key naming the caller's `var`/`local` is still passed as written.
+- **`reexec.test.ts` can time out under heavy parallel load** — **not fixed on `main`; fixed only on the archive tag (7c gate round 13)**, test-only (seen in the 7c test gates rounds
+  10 and 13, with four suites at once). Its tests start the CLI from source
+  through jiti; the file now has a 30 s timeout.
+- **A bool or number attribute written as text** — **not fixed on `main`; fixed only on the archive tag (7c gate round 11)**, was a **silent false pass** (pre-existing; security MEDIUM).
+  `publicly_accessible = "true"` passed `denyWhenTrue`, as did the GCP
+  presets on a quoted `ipv4_enabled`/`can_ip_forward`, while
+  `retention_in_days = "90"` was a false violation of `mustBeAtLeast(90)`.
+  Round 11's `string` conversion made it reachable from a case `main`
+  caught (`type = string, default = true`). **As built on the archive tag:** the bool and
+  number checks, port ranges and a network ACL rule's `egress` read text as
+  the provider converts it (`hcl/scalar.ts`); number-like text pluvian
+  cannot read exactly is could-not-evaluate. Round 12 (quality and
+  security MEDIUM): `count` (resource and module), a conditional's
+  condition, and `listContains`/`listMustInclude` (items compared as text)
+  read the same way. Round 13: every text comparison goes through
+  `textOf` (Terraform's text; a list, an object or a number Terraform
+  prints otherwise is could-not-evaluate). Not covered: `denyValue`,
+  `mustEqual` and `mustBeOneOf` compare text, so `"080"` is not `80` and
+  `"1"` is not `true` there; `denyIfReachableAttr` (below).
+- **Auto-loaded `.tfvars` are not read** — OPEN, a **silent false pass**
+  (pre-existing on `main`; widened on the archive tag; 7c security gate round 13,
+  MEDIUM; recommended next). pluvian takes a variable's `default` as its
+  value, but Terraform first applies `terraform.tfvars`,
+  `terraform.tfvars.json` and `*.auto.tfvars(.json)` in the root. `variable
+  "n" { default = 0 }` with `count = var.n` and `n = 1` in
+  `terraform.tfvars` skips a resource Terraform creates (on `main` too);
+  since round 12 the text default `"0"` of a `string` variable does the same
+  (`main` flagged it), and a conditional over a `string` default does too.
+  `docs/specs/02-spec-dsl.md` says such cases "correctly remain could not
+  evaluate", which holds only for a variable with no default. Fix: read the
+  auto-loaded files in Terraform's order and use their values (through the
+  declared type); a variable an explicit `-var-file` or `TF_VAR_` may set
+  stays a documented gap.
+- **`flatten` reads one level** — OPEN, a precision gap (pre-existing; 7c
+  security gate round 13). Terraform's `flatten` is recursive; pluvian's
+  reads one level. On `main`, `public_access_cidrs = flatten([["10.0.0.0/8"],
+  [var.extra]])` with `var.extra` a list holding `"0.0.0.0/0"` passes
+  `listContains`; since round 13 a nested list left as an item is
+  could-not-evaluate for the list checks, and an inline security group's
+  `cidr_blocks = flatten(…)` is could-not-evaluate too (quality gate round
+  14). A GCP firewall's `source_ranges` from a deeper `flatten` still
+  passes, but because a `source_ranges` that is not a literal list is read
+  as no sources (the GCP item), not because of the depth. Fix: flatten
+  recursively, with the resolver's budget.
+- **`listMustInclude` counts items of a `dynamic` block that may not
+  exist** — OPEN, a **silent false pass**, LOW (rare; pre-existing; 7c
+  security gate round 13, confirmed by the quality gate round 14). A
+  `dynamic "allow"` with `for_each = var.on ? [1] : []` beside a literal
+  `allow` block: its `ports` count as present, so `listMustInclude(
+  "allow.ports", "443")` passes. The scalar path adds an unknown item for
+  such a block; the nested-list merge does not. Fix: mark the merged list
+  as holding an unknown item.
+- **A GCP firewall's `ports` from a variable is no ports** — OPEN, LOW (a
+  false violation; pre-existing; 7c quality gate round 13). `allow { ports =
+  var.https }` reads as no ports, which means all ports, so it fails
+  `denyIngress(Port.SSH)`. Fix: resolve the list (`resolveListExpr`), and
+  could-not-evaluate when it does not resolve — with the `source_ranges`
+  item.
+- **"All traffic" network rules pass `denyIngress`** — OPEN, a **silent
+  false pass** in shipped presets (pre-existing on `main`; 7c gates round
+  12, quality and security HIGH; recommended next). `ingress { from_port =
+  0, to_port = 0, protocol = "-1", cidr_blocks = ["0.0.0.0/0"] }` opens
+  every port, but pluvian reads no `protocol` and finds port 22 outside
+  0–0: core-security and cis-aws pass it. The same for
+  `aws_security_group_rule` (`protocol = "-1"` or `"all"`) and
+  `aws_network_acl_rule` (`protocol = "-1"`);
+  `aws_vpc_security_group_ingress_rule` with `ip_protocol = "-1"` is
+  could-not-evaluate. Fix: a protocol of `-1`/`all` (or its number form)
+  opens ports 0–65535, in `normalize.ts` where each rule's ports are read.
+- **`aws_security_group_rule` with a list variable for `cidr_blocks` has no
+  sources** — OPEN, a **silent false pass** (pre-existing; 7c quality gate
+  round 12, HIGH). `cidr_blocks = var.cidrs` with a default of
+  `["0.0.0.0/0"]` passes, and with no default it passes instead of
+  could-not-evaluate: `normalize.ts` reads the attribute only when it is a
+  literal array. The inline `ingress {}` path resolves it (ROADMAP above);
+  GCP `source_ranges` has the same bug (OPEN above). Fix: read it as the
+  inline path does.
+- **`data "aws_iam_policy_document"` reads unknowns as safe** — OPEN, a
+  **silent false pass** (pre-existing; 7c security gate round 12, HIGH;
+  recommended next). `policyFromStatements` reads the block with no scope:
+  an omitted `effect` is `''` although the provider defaults it to
+  `"Allow"`, so `statement { actions = ["*"], resources = ["*"] }` passes
+  `denyIamWildcard`; `actions = [var.a]`, `actions = var.a`, a `local`, and
+  `effect = var.e` are kept as text (a pass instead of could-not-evaluate,
+  or of a violation when the value is `"*"`), as is `principals {
+  identifiers = [var.p] }` for `denyPublicPrincipal`;
+  `source_policy_documents` is ignored; and `actions = ["*:*"]` is not read
+  as a wildcard. Fix: default `effect` to `"Allow"`, resolve each list
+  through the scope (unresolved → could-not-evaluate), and read
+  `source_policy_documents`.
+- **A conditional `count` is not evaluated** — OPEN, a false violation
+  (pre-existing on `main`; seen in the 7c quality gate round 12). `count =
+  var.create ? 1 : 0` with `create = false` is followed once, so a module's
+  disabled resource is checked as if it existed. Fix: evaluate the
+  conditional in `countNumber` (`tryEvalTernary`).
+- **`denyIfReachableAttr` never matches a number value** — OPEN, LOW
+  (pre-existing; 7c quality gate round 12). The builder takes `(string |
+  number)[]`, but `graph.ts` compares `String(attr)` with the values as
+  given, so `7` never equals `"7"`; and attribute text is not converted
+  (`enable_key_rotation = "0"` does not match `'false'`). It also has no
+  could-not-evaluate path (`matchesAttr`): a target attribute that is
+  unresolved (`key_manager = var.km`) or has no text is read as no match,
+  so the rule passes — a **silent false pass** (quality gate round 14). And
+  the `data-protection` preset's `no-aws-managed-kms` rule checks
+  `key_manager`, which as far as we know AWS computes rather than an
+  `aws_kms_key` argument, so the rule may never fire — to confirm. Fix:
+  compare both as text (`textOf`), reading bool text as the bool, and make
+  an unresolved or textless target attribute could-not-evaluate.
+- **`denyEgress` does not read `aws_security_group_rule` with `type =
+  "egress"`** — OPEN, INFO (pre-existing; 7c quality gate round 12; no
+  preset uses `denyEgress`). Fix: route such a rule to egress.
+- **A lowercase listener `protocol` is not plaintext** — OPEN, to confirm
+  (pre-existing; 7c security gate round 11). `protocol = "http"` passes
+  `denyPlaintextListener`, which matches `HTTP`/`TCP` as written. Fix, if
+  the AWS provider accepts it (its validation may be case-insensitive):
+  compare upper-cased.
+- **An ALB listener with no `protocol` passes `denyPlaintextListener`** —
+  OPEN, a possible **silent false pass**, MEDIUM, to confirm (pre-existing;
+  7c gates round 14). The AWS provider documents `HTTP` as the default
+  `protocol` of an Application Load Balancer listener, so an
+  `aws_lb_listener` with `port = 80` and no `protocol` (or `protocol =
+  null`) is plaintext, and passes. A Gateway Load Balancer's listener takes
+  no protocol, so absent cannot simply be a violation. No preset uses the
+  check; the `ai-generated` example spec does. Fix: read the listener's load
+  balancer through the graph (`load_balancer_arn` → `aws_lb`, whose
+  `load_balancer_type` defaults to `application`): absent on an ALB is
+  `HTTP`; on a load balancer pluvian cannot read, could-not-evaluate.
+- **A redirect that stays on HTTP exempts a plaintext listener** — OPEN,
+  LOW (pre-existing; 7c security gate round 14). `denyPlaintextListener`
+  passes a listener whose default actions all redirect, but a redirect's
+  `protocol` defaults to `#{protocol}` (the incoming one), so `protocol =
+  "HTTP"` redirecting to another host over HTTP passes. Fix: exempt only a
+  redirect whose `protocol` is `"HTTPS"`.
+- **A full splat in parentheses, then an index** — OPEN, INFO (pre-existing;
+  7c gates round 15). `bucket = (aws_s3_bucket.b[*].id)[0]` names no
+  resource pluvian reads (the ref is not right after `${`), so every
+  instance is a violation — a false one on `b[0]`. `b[*].id[0]` passes as
+  the whole resource, but Terraform refuses it (a full splat applies the
+  index to each string id). Fix: read the parenthesized form as `b[0]`.
+- **`lifecycle { ignore_changes = all }` is could-not-evaluate** — OPEN,
+  INFO (pre-existing; 7c quality gate round 14). It hides drift on every
+  attribute, so `denyIgnoreChanges` could flag it. Fix: read `all` as
+  naming every attribute.
+- **cis-gcp passes a Cloud SQL instance with no `ip_configuration`** —
+  OPEN, a possible **silent false pass** in a shipped preset, to confirm
+  (pre-existing; 7c security gate round 11; recommended soon). The preset's
+  rule "Cloud SQL instances must not have a public IPv4 address" (`rule-6`)
+  is `denyWhenTrue(Ipv4Enabled)`, under which an absent attribute passes;
+  Cloud SQL gives an instance a public IPv4 address unless
+  `ipv4_enabled = false`, as far as we know. The `ai-generated` example
+  spec uses `mustBeFalse` (absent is a violation).
+  Confirm the provider's default, then use `mustBeFalse` in the preset.
+- **An override file does not change a variable's type** — OPEN, LOW
+  (7c security gate round 11). `buildScope` reads each `variable` block's
+  `type` as found; Terraform merges `*_override.tf` files, so an override
+  that changes the type changes the conversion. Fix: merge override blocks
+  before reading types (and defaults).
+- **A module `for_each` does not evaluate its keys** — OPEN, precision
+  (7c quality gate round 11). A resource's keys go through `evaluatedKeys`
+  (round 9), a module call's do not: two keys that evaluate alike are two
+  module instances, so findings repeat, and a template key shows as written
+  in the trace. Fix: expand module instances through `evaluatedKeys`.
+- **A key pluvian cannot evaluate may equal a known key** — OPEN, a
+  **silent false pass**, unlikely (pre-existing; 7c test gate round 11).
+  Each element of a `for_each` keeps its value as certain even when its key
+  is unknown. An SSE configuration over `{ "${var.p}" = "x", b = "y" }` with
+  `bucket = aws_s3_bucket.this[each.value].id` passes both `this["x"]` and
+  `this["y"]`, but if `var.p` is `"b"` Terraform makes one configuration,
+  and one bucket has none. (The other direction is a false violation: with
+  `"HTTPS"` and `"HTTP"` values, the unknown key is flagged, while the same
+  map with the key known is could-not-evaluate.) Fix: when a key is
+  unknown, treat every element's value as one of the candidates, not as a
+  certain instance.
+- **One unknown element makes every instance of a set key-less** — OPEN,
+  precision (7c quality gate round 11). `for_each = toset(["a", var.x])`
+  has the instance `"a"` whatever `var.x` is, but pluvian marks all
+  instances `instancesUnknown`, so `aws_iam_user.u[each.key]` is
+  could-not-evaluate for `u["a"]` too. Fix: keep the known elements' keys.
+- **A number key beyond what a double holds** — precision only, by design (7c
+  security gate round 11). hcl2json gives a number as a JSON double, so
+  `12345678901234567890` or `0.0000001` reaches pluvian already rounded or
+  printed in exponent form. pluvian reads a number's text only up to 15
+  significant digits — a 16-digit integer is not read either, though a double
+  holds it — so a value compared as text from one is could-not-evaluate
+  (`main` flagged some by chance). Where such a number is written into text,
+  the text keeps JavaScript's spelling, as on `main` (LOW): a template
+  (`"p-${var.big}"` with `1e21` is `"p-1e+21"`, so `denyValue` on Terraform's
+  `"p-1000000000000000000000"` passes), a `for_each` key (`evaluatedKey`,
+  `expandForEach`), and a module argument (`call-args.ts` `asText`,
+  `keyText`). Leaving it unknown instead hid a constant from `denyLiteral`
+  wherever it flowed on — a module argument, a local, an enclosing template
+  (7c gates rounds 14–16); a fix needs a value that is a literal for
+  `denyLiteral` and textless for the text checks, and survives those paths. A
+  `string` variable holding such a number keeps the number, and a `number`
+  variable holding number text pluvian cannot read exactly
+  (`"4111111111111111"`, `"+1"`, `"1e21"`) keeps the text, both as on `main`.
+  A conditional comparing such a variable took the branch Terraform does not
+  take (`main` too; quality gate rounds 16–17): for the `string` variable,
+  `var.pin == "4111111111111111"` compared a number with text, and Terraform's
+  `==` converts neither side. Rounds 18–20 refused such comparisons — by the
+  variable's declared type, then by the value — but a refusal is not neutral:
+  `denyLiteral` passes a conditional it cannot decide when its other branch is
+  a reference, and the by-value record also refused the same text in variables
+  no type converted (7c gates round 21). Since round 22 the comparison is
+  Terraform's (`equalsAsTerraform`, `normalize.ts`): the declared type that
+  converted a value goes with it by name — a local naming it, a module
+  variable bound to it (`carryConversion`), `each.value` of a typed collection
+  or of `toset`/`tolist` over one, and since round 23 a conditional whose
+  branches unify to it (`conditionalType`: nested conditionals, functions by
+  their return type, operators, list elements, `each.value`) — so the
+  number's text equals no number and no text but Terraform's own spelling of
+  it, and number text equals a number exactly (`sameDecimal`). Number text a
+  `number` type kept as written is the text Terraform writes for it where it
+  becomes text — a `string` variable, a conditional beside text, a template
+  splice (`decimalText`: `"+5"` is `"5"`; round 23 for the template); text
+  written as a string stays as written. Round 22 refused any argument that
+  named a variable and held digits, a silent pass for versions, CIDRs and
+  card numbers under `denyLiteral` (7c gates round 22, F1); round 23 counted
+  any declared type on the way as a conversion, which did the same through a
+  `string`, `any` or `set(string)` variable, an object's text field and a
+  map's keys (round 24, security F2 / quality F1). Since round 24
+  pluvian refuses only: a number it cannot write beside canonical text equal
+  to it; a value converted twice that it cannot write; a number, bool or
+  number text a conditional chose beside a branch whose type pluvian cannot
+  tell, for a module variable with no type of its own (a `string` or `number`
+  one converts it either way) — in the call, held by a local, or the call's
+  own `for_each` element (`argumentRoute`); number text, or a number it cannot
+  write, that a conversion on the way kept as written (`Carried.kept`,
+  `mayDiffer`) where its type does not go with it (text built from it; a
+  `number` field of a typed `for_each` read whole compares as its number,
+  `"+5" == 5`, since round 24's `collectionRef`); number text pluvian cannot
+  write when that branch is chosen
+  beside text (`1e1000`, `-0`); and a number literal no double holds exactly.
+  Kept number text pluvian cannot write, spliced into a template, stays as
+  written (`"x-${var.n}"` is `"x-1e21"`, Terraform writes its digits): a
+  constant still, but a module comparing it with Terraform's exact text
+  takes the other branch (round 24; the comparison is far-fetched, the
+  constant is not). Kept text is not traced through a module variable with no
+  type bound to a value built from it (`x = [var.n]`): only a typed variable,
+  or one bound to a typed value, records it.
+  Precision lost before pluvian
+  reads the value is not seen either: hcl2json parses `default =
+  5.0000000000000001` to `5` (a `string` variable then holds `"5"`; `main` got
+  that case right only by chance, security gate round 19, c12), and a literal
+  it cannot hold exactly (`== 80.0000000000000001`) is refused since round 19.
+  A text check reads the text as written: a `number` variable holding `"+22"`
+  passes `denyValue(…, ["22"])` (`main` too; test gate round 17). So does
+  the element of a typed `map(number)` holding `"+22"` that a module call
+  splices in as `each.value` beside text or into a template — the call reads
+  the element as written (`main` too; test gate round 23, E01, L28, T04) —
+  and a kept number reached through a local holding a conditional
+  (`"p${local.c}"` with `local.c = var.f ? var.n : …` is `"p+5"`; quality
+  gate round 23, y04).
+  `toset(["HTTP", "${"HTTP"}"])` is could-not-evaluate too (the template
+  element is not evaluated).
+- **After a parser stack overflow the WASM runtime is unusable** — OPEN,
+  LOW (pre-existing; 7c security gate round 11). A `type` nested ~30 000
+  deep makes hcl2json throw `Maximum call stack size exceeded`; the CLI
+  reports `ParseFailed` and exits 2. A later parse in the same process can
+  then abort with a Go runtime error (`fatal error: malloc deadlock`), which
+  matters to an in-process embedder (the VS Code extension parses on every
+  save). Fix: reload the module after a stack overflow, or parse in a
+  worker. Round 25 (security gate, LOW-2): 2000 nested parentheses are
+  enough, and the later parse's crash leaves the check's promise unsettled
+  (a hang, not an error). Which install crashes moves between the branch
+  and `main` (both hcl2json 0.21.0): it depends on the stack, not on
+  pluvian's code.
+- **`mustBeSet` counts a conditional that chooses `null` as set; other
+  checks read it as unknown** — OPEN,
+  MEDIUM (pre-existing on `main`; 7c quality gate round 18).
+  `kms_key_id = var.encrypt ? aws_kms_key.k.arn : null` with
+  `var.encrypt = false` leaves a CloudTrail's key unset in Terraform, but
+  `evalMustBeSet` counts any attribute present — an unresolved one
+  included — as set, so `mustBeSet(KmsKeyId)` passes. `denyLiteral` reads
+  the chosen `null` as unset since round 18; `mustBeSet` does not. Fix: read
+  a value that resolves to `null` as unset (as `collect` skips a literal
+  `null`), with the `.tfvars` caveat a variable holding `null` already has:
+  the default that picks `null` may be overridden. `mustBeTrue` /
+  `mustBeFalse` read a chosen `null` — bare or `"${null}"` — as unknown
+  (could-not-evaluate), where Terraform leaves the attribute unset and the
+  provider's default applies: `storage_encrypted` is then false, a violation
+  `main` flagged for `"${null}"` (quality gate round 20, n14 and
+  `n-mbt-chosen-*`; a bare `null` is could-not-evaluate on `main` too). The
+  same fix reads it as unset.
+- **hcl2json is quadratic on a string full of `$${` / `%%{`** — OPEN, INFO
+  (upstream; 7c security gate round 18). A string of 100 000 such escapes
+  takes about 200 s inside hcl2json's parse, on `main` too. Availability
+  only: a CI step or the VS Code extension stalls on such a file. Fix: a
+  size cap or a timeout per file before the parse, or a report upstream.
+- **A large chosen branch in a module called many times is slower** —
+  OPEN, INFO (7c security gate round 18). A chosen branch of 50 000
+  escapes in a module called 200 times takes 1.5 s against 0.25 s on
+  `main`, and the gate measured 9–14 s against 2.4 s on a larger case. The
+  cause is not yet profiled. (Round 19 fixed a separate cost: a nested
+  quoted operand was read twice a level, up to 2^8 times — a 300-resource
+  file took 24.5 s, now 1.2 s, against 0.06 s on `main`.)
+- **An operand nested deeper than pluvian follows is could-not-evaluate** —
+  precision only, by design (7c round 18, found verifying it).
+  `operandCandidates` follows eight levels — a conditional, a `"${…}"`, a
+  list item each take one, and a conditional whose condition is unknown
+  one more — and what lies deeper is unread (`Candidates.unread`), so
+  `denyLiteral` reports could-not-evaluate: a constant written
+  `"${"${ … "x" … }"}"` eight deep, where `main` flagged it, and a chain of
+  nine `else`-`if` conditionals over variables, where `main` passed it
+  (quality gate round 19, e03). Before, it read as `open`, like a `var`, and
+  the constant passed. Likewise a quoted operand `quotedTemplate` will not
+  read — text ending in the `$` of the `${…}` after it, which hcl2json
+  writes ambiguously (`"$${"a"}"`) — is unread since round 19, where
+  `main` flagged the constant.
+- **A list argument holding text with `$` or `%` is not settled** — OPEN,
+  precision (7c gates round 19). A list a function builds may hold an item
+  still as written (`concat(local.r, [])` keeps `${var.a}`, next to items
+  already decoded), so `call-args.ts` `storedLiteral` cannot tell text from
+  a template, and passes the call text on unevaluated (could-not-evaluate,
+  as on `main`); round 18 escaped every item, and a live CIDR became text
+  (SSH open to the world passed). A list of escaped text
+  (`concat(["a$${x}"], [])`) passed into a module is therefore unknown
+  there, as on `main`. So is a list of text with a `$` or `%` and no
+  `${` or `%{` (`toset(["Sup3r$ecret"])`, `tolist(["50%off"])`), which
+  reads the same either way: `denyLiteral` passes its hardcoded password in
+  the module (`main` too; security gate round 20, R2, e01–e02). Fix: have the
+  list functions return their items decoded, or unknown, never mixed; then
+  settle an item with no `${` or `%{`, once a module splicing one that
+  ends in `$` or `%` before a `{` refuses it, as it does a scalar.
+- **Any backslash escape in a `toset([…])` element makes the whole
+  `for_each` unknown** — OPEN, a **silent false pass**, worse than `main`
+  (from an earlier 7c round; security gate round 19, f01–f07, a35).
+  `parseHclScalar` reads only a quoted element without a backslash, so
+  `for_each = toset(["hunter2", "hunt\ter2"])` is an unknown collection, and
+  `denyLiteral` on `each.value` passes every instance — `main` took the
+  source text and flagged them. Fix: decode the element's escapes
+  (`quotedTemplate`), but only with the next item fixed, or the decoded
+  `${` is bound raw as `each.value`.
+- **Decoded text bound raw as `each.value`** — OPEN, MEDIUM (pre-existing,
+  `main` too; security gate round 19, a30–a34). `parseHclScalar` decodes
+  `$${` in a `toset`/`concat` literal, and the element is bound raw, where
+  `"hunter2$${var.p}"` reads as a live `${var.p}`: `denyLiteral` passes.
+  Fix: bind decoded text with `asTemplateText`, once every source of an
+  element says whether it is decoded.
+- **hcl2json folds a constant into text without escaping it** — OPEN,
+  MEDIUM (upstream, `main` too; security gate round 19, a20–a24).
+  `"hunter2${"$"}{var.p}"` written alone comes out of hcl2json as
+  `hunter2${var.p}`, a live reference to pluvian, so `denyLiteral` passes
+  where Terraform holds the literal text. The opposite direction is in
+  "Template directives and escapes". And `"\u0024${var.pw}"` written alone
+  comes out as `$${var.pw}`, an escape, so pluvian reads the literal text
+  `${var.pw}` where Terraform splices the password after a `$`: `denyLiteral`
+  flags it, where `main` passed (7c gates round 20, a02). Fix: none in
+  pluvian short of reading the source; report upstream.
+- **Smaller pre-existing gaps the round-19 security gate recorded** — OPEN,
+  LOW (`main` too): a `null` module argument to a `nullable = false`
+  variable takes the variable's default in Terraform, which pluvian does not
+  model (n09, n11); escaped text as a nested module's `for_each` key stays
+  unknown (`keyText` refuses `${`, g-esc-nested-fe-key); a constant pluvian
+  reads only as candidates (a comment in a stripped sequence) does not
+  travel into a module argument (d08). A module whose `for_each` is
+  `toset(local.cidrs)` over references names its instance
+  `m[${var.admin_cidr}]`, where Terraform's key is `0.0.0.0/0` — the
+  verdict is right (security gate round 20, a07–a08).
+- **A spec attribute that is `undefined` passes `denyLiteral` silently** —
+  OPEN, MEDIUM (pre-existing on `main`; outside 7c, found by the 7c quality
+  gate round 20). jiti strips the spec's types without checking them, so a
+  misspelled enum member (`AwsAttribute.Pasword`) loads as `undefined`, and
+  `denyLiteral(undefined)` passes every resource; `mustBeTrue(undefined)`
+  flags instead. `validate()` (spec 06, the runtime backstop) checks that a
+  rule is complete, not that each condition's attribute is a member of the
+  vocabulary. Fix: reject a condition whose attribute is not a string in
+  `validate()`, as an invalid spec.
+- **A value of an object, tuple or `any` type is compared as written** — OPEN,
+  MEDIUM (pre-existing on `main`; 7c gates round 21, a01–a17). pluvian applies
+  a declared type's conversion for `string`, `number`, `bool` and a list, set
+  or map of one. An object's or tuple's fields, an `optional(…)` default and
+  the unification `any` applies (`map(any)` of `22` and `"x"` is a map of
+  text) are not modelled, so with `for_each = var.svcs` over `map(object({
+  port = number }))` holding `port = "22"`, `each.value.port == 22` compares
+  text with a number: the branch Terraform does not take, a silent pass on one
+  resource. The converse too: `object({ a = string })` holding `5`, iterated,
+  gives `each.value == "5"` false where Terraform holds "5" (7c round 24,
+  found verifying the mutants). A module's `for_each` over an object read
+  every element with no type, and each verdict came out the other way
+  round (`object({ a = number, b = string })` holding `{ a = "22", b = 22
+  }`); since round 24's gates (S2) each element has its attribute's type,
+  as Terraform converts it (a resource's own condition on `each.value` is
+  not decided: could-not-evaluate). Number text pluvian cannot read as Terraform
+  writes it (`"+1"`,
+  a 17-digit number), passed on as a field of such a `for_each` to a module
+  variable with no type, is refused there since round 22; text a double
+  reads exactly (`"22"`) is not. Since round 24 the declared type is read
+  whole (`type-tree.ts`) to TYPE a part (`var.cfg.port`, `var.t[0]`,
+  `each.value.port`: a conditional beside it unifies by the declared type,
+  and number text an object's number field holds is refused, not compared),
+  but the value is still held as written, and a part of a variable is never
+  resolved (a conditional that chooses `var.cfg.port` stays unknown, as on
+  `main`). Fix: model object and tuple field types, `optional` defaults and
+  `any` unification in `asDeclared`, and resolve a variable's parts.
+- **hcl2json loses a template's type at the top level** — OPEN, MEDIUM
+  (upstream, `main` too; 7c gates round 21, n01–n02, j01–j06). `p = "${~
+  var.port ~} "` is text in Terraform — a template with a literal part, even
+  one a strip marker removes — but hcl2json hands pluvian `${var.port}`, the
+  number, so `local.p == 22` takes the branch Terraform does not. Inside a
+  conditional the source text survives, and pluvian types it (round 21). Fix:
+  none in pluvian short of reading the source; report upstream.
+- **`denyPlaintextLocalSecret` and `denyPlaintextEnvSecrets` pass a
+  conditional that picks a literal** — OPEN, MEDIUM (pre-existing on `main`;
+  7c gates round 21, l-K1–l-K6, z01). `local.db_password = var.acct != "" ?
+  "SuperSecret123" : var.db_password` holds the literal when the comparison
+  picks it, and `denyLiteral` reads the chosen branch, but these two checks
+  pass. Fix: read a local's or an environment value's chosen branch as
+  `denyLiteral` does.
+- **`denyLiteral` passes a conditional it cannot decide when the other branch
+  is a reference** — **not fixed on `main`; fixed only on the archive tag (7c gate round 24, the user's decision)**, was MEDIUM (7c gates round 21, l03, l90). **As built on the archive tag:** a
+  conditional pluvian cannot decide, one of whose operands is written in the
+  file — text, a number, a heredoc of text, a template of constants, a list
+  holding one, nested or spliced into a template whose every other splice
+  may be a constant too — is could-not-evaluate ("a conditional pluvian
+  cannot decide, one of whose branches is hardcoded"; `Candidates.constant`).
+  Since the gates of round 24 (the user's decisions), so is a branch that
+  names a value written in the file — a variable's default, a local, the
+  `for_each` element, `count.index` — read for each instance
+  (`var.pw != "" ? var.pw : local.fallback`; `heldOperand`), also as a
+  module argument, where the caller reads it (`ImportTable.constant`); and
+  a module argument or `dynamic` content naming `each.*`, `count.index` or
+  the iterator that does not settle is the unknown that may be a constant
+  when an operand is one (`MAYBE_CONSTANT_VALUE`), never the plain unknown,
+  which reads as a reference. Round 25 (all three gates): those branches
+  were read for what they hold only for a keyed call and a resource; an
+  unkeyed call (a `for_each` pluvian cannot resolve), a module's `count`
+  and `dynamic` content read them as text alone, so `password =
+  each.value.password != null ? each.value.password :
+  local.default_password` over `var.dbs` passed. They are read where
+  they are written now, and a template whose one splice may be a constant
+  may be one (`"pre-${local.m}"`). Both branches constants (`var.c ?
+  local.a : local.b`) is a violation at the root; passed into a module it
+  is could-not-evaluate (the module receives the unknown, not the branches).
+  `null` beside a reference still passes (the RDS module idiom). This changes
+  verdicts on configurations `main` passes: of the 850 cases from the gates
+  of rounds 22–23, 77 moved from a pass to could-not-evaluate (and one, a
+  literal condition, to a violation — below). Still a pass, OPEN: the same
+  choice written as a `%{if}` directive
+  (`"%{if var.c}S3cret%{else}${var.pw}%{endif}"`, which hcl2json also makes
+  of `"x-${var.c ? "S3cret" : var.pw}"`) — its candidates are always open,
+  never read for a constant; nearly every directive writes some text, so
+  reading one for a constant needs its branches, not its text. hcl2json
+  writes every templated map key so too: `{ "${var.c ? var.x : "S3cret"}" =
+  1 }` passed into a module and used as a call's `for_each` passes as
+  `each.key` (7c gates round 26, `main` too). A directive with no live `${`
+  (text whichever branch runs) may be a constant since round 26, as a key
+  too — `"${var.c ? each.key : "S3cret"}"` was the plain unknown at the next
+  call. What follows
+  is the case as it was found. `password = var.acct != "" ? "SuperSecret123" :
+  var.db_password` with `var.acct` unset, or with a comparison pluvian refuses
+  (a 16-digit number beside its text), is a hardcoded password whenever the
+  condition holds; `denyLiteral` reads the reference branch as "not a literal"
+  and passes, so every refused comparison is a pass here. Fix: report such a
+  conditional as could-not-evaluate (a literal is possible) — it changes
+  verdicts on configurations `main` passes. Since 7c (rounds 21–24) this is
+  where most of the archive tag's remaining "worse than `main`" cases land: `main`
+  never typed a conditional's branches, so it compared a number chosen beside
+  a branch of any type as a number; the archive tag refuses that where the other branch
+  is a type pluvian cannot tell — a resource, data source or module output
+  attribute, `try`, `coalesce`, `lookup`, `one`, `element`, `jsondecode`, a
+  splat, a dynamic index, `templatefile`, a conditional nested deeper than
+  pluvian types (16 levels: perf case p4, 3000 instances) — and a module
+  comparing it then passes `denyLiteral` (security gate round 23, a01–a20,
+  c37; quality T t02–t09, t40, p4; test L11, L27). Typing those (the next item) shrinks the
+  list; only this policy change closes it. (Since round 24 these are
+  could-not-evaluate, above.)
+- **Type more of what a branch computes** — DEFERRED past 2.5.0 (the user's
+  decision, 7c round 24); precision only since the policy above — a
+  conditional beside one is could-not-evaluate, never a pass (7c quality
+  gate round 23, F2). The type of `lookup(m, k, d)` (the map's element type,
+  or the default's for an empty one), `try`/`coalesce` (their arguments'
+  unified type), `element`/`one` (the collection's element type), a resource
+  or data source attribute (the provider schema's), a module output, a splat
+  and a dynamic index are not computed, so a conditional beside one is
+  refused (the item above). Nor is a `for_each` element written as a
+  reference typed by what it names (`for_each = { k = var.m }`, `m` a
+  `number` holding `"+5"`: `each.value == 5` is refused; round 24). Each is a model of Terraform's own typing to
+  keep in step with it; the attribute types need provider schemas.
+- **A conditional on a literal condition is not evaluated** — **not fixed on `main`; fixed only on the archive tag (7c gate round 24)**, was a **silent false pass** (pre-existing on
+  `main`; found in 7c round 23).
+  `password = true ? "hunter2" : var.pw`, `false ? var.pw : "hunter2"` and
+  `(true) ? …` passed `denyLiteral`: `tryEvalTernary` decided a condition that
+  is a comparison or a bool reference, never the literal `true` or `false`,
+  and an undecided conditional beside a reference passed (the item above).
+  **As built on the archive tag:** a literal `true` or `false` condition picks its branch, and
+  a condition in parentheses is read inside them (`(var.prod) ? …`,
+  `(var.env == "a") ? …` are decided too).
+- **`denyLiteral` passes a function of constants** — OPEN, HIGH, **next:
+  step 7d** (the user's decision, 7c gate round 24, F5: after the 7c branch
+  merges, before the dogfood run; pre-existing on `main`). The shipped
+  preset rule `no-hardcoded-secret-string` passes `secret_string =
+  jsonencode({ username = "admin", password = "S3cret" })` — the standard
+  way to write a Secrets Manager secret. So do `sensitive("S3cret")`,
+  `nonsensitive(…)`, `trimspace`, `format`, `join`, `tostring`,
+  `coalesce(var.pw, "S3cret")`, `try(var.pw, "S3cret")`, `lookup(m, k,
+  "S3cret")`, `element`, `one`, `["S3cret", var.pw][var.i]`, and the same
+  as a conditional's branch (`var.c ? sensitive("S3cret") : var.pw`). A
+  function is never read for its arguments. Fix: a function whose argument
+  is written in the file may be that constant — with an exclusion design
+  for the functions whose value is not one: `uuid()`, `timestamp()`,
+  `file(…)`, `templatefile(…)`, the hash and encoding functions of a
+  reference.
+- **`denyLiteral` passes a part of a value written in the file** — OPEN,
+  MEDIUM (pre-existing on `main`; 7c gate round 24, F6, the user's decision
+  to record). `password = local.db.password` with `locals { db = { password
+  = "S3cret" } }`, `var.cfg.pw`, `local.lst[0]`, `var.t[0]`, a typed-object
+  module argument and an `optional(string, "S3cretOpt")` default all pass —
+  a part of a variable or local is never resolved, and `denyLiteral` reads
+  an unresolved value as a reference (elsewhere it is could-not-evaluate).
+  The same as a conditional's branch (`var.c ? local.db.password :
+  var.pw`), and a reference spliced into a branch's text (`var.c ?
+  "pw-${local.x}" : var.pw`), pass too: only a branch that is one whole
+  reference is read for what it holds. Fix: resolve a variable's parts (one
+  fix with "A value of an object, tuple or `any` type is compared as
+  written" above).
+- **A `dynamic` block's custom `iterator`, or a part of its element, is not
+  read** — OPEN, MEDIUM (pre-existing on `main`; 7c gate round 24, F7, the
+  user's decision to record). hcl2json writes `iterator = u` as `"${u}"`,
+  and pluvian compares that text as written, so `u.value.pw` is never
+  substituted: `for_each = [{ pw = "S3cretIt" }]`, `iterator = u`,
+  `password = u.value.pw` passes `denyLiteral` (a violation without the
+  `iterator`), and `denyIngress` is could-not-evaluate. With the default
+  iterator, a part of the element read by index (`user.value["pw"]`), a
+  template of it (`"${user.value.pw}!"`, `"S3cret-${user.key}"`) and a
+  branch naming it (`var.c ? user.value : var.pw`) read as references too,
+  and pass. Since round 25 such content that does not settle is read where
+  it is written (the user's decisions Q1–Q2): a branch naming a `local` or a
+  variable's default that may be a constant makes it the unknown that may
+  be one (could-not-evaluate). A branch naming a part of a known element is
+  still not read for it: `for_each = [{ pw = "S3cret" }]` with `password =
+  var.c ? user.value.pw : var.pw` passes (test gate round 25, d1 c; `main`
+  too). Fix: bind the iterator's own name, and substitute an element's
+  part by index and inside a template.
+- **A `%{if}` directive is never read for a constant** — OPEN (see the
+  `denyLiteral` item above; the user's decision to record, 7c gate round
+  24, F8). One more spelling: a heredoc whose body is `${var.c ? "S3cret" :
+  var.pw}` — hcl2json makes it a directive too, and it passes.
+- **Text that names `count.index` or an element key, passed to a module, is
+  unknown** — OPEN, MEDIUM (pre-existing on `main`; 7c gate round 24). A
+  module argument `"S3cret-${count.index}"` or `"pw-${each.key}"` that does
+  not settle reaches the module as the plain unknown (a reference), and
+  `denyLiteral` passes; a template is not read for whether its every splice
+  may be a constant there. Fix: read such a template as `unknownOf` reads a
+  conditional.
+- **A `"true"` in a `bool` field of an object-typed collection is compared
+  as written** — OPEN, LOW (pre-existing on `main`; 7c gate round 24, the
+  user's decision to record). `map(object({ prod = bool }))` holding `prod
+  = "true"`: Terraform converts it to `true`, pluvian keeps the text, so
+  `each.value.prod ? …` is undecided (could-not-evaluate) — and a direct
+  read of such a field (`each.value.port == 22` over `port = number`
+  holding `"22"`) compares the text, as in "A value of an object, tuple or
+  `any` type is compared as written" above. Fix: one fix with that item.
+- **Conditions pluvian could decide but does not** — OPEN, LOW, precision
+  only: could-not-evaluate where Terraform decides (7c gate round 24, the
+  user's decision to record). `!true ? …`, `"true" ? …`, `(var.a) == "b"
+  ? …` (parentheses around one side), `each.value.prod ? …` and
+  `each.key == "a" ? …` (a condition on the element) are undecided, and a
+  conditional with a constant branch is then could-not-evaluate. So is one
+  whose branch names a value past the 8 references pluvian follows. So is
+  `count.index == 0 ? local.pw : var.pw` (7c test gate round 26, g01, g02):
+  the comparison reads only a `var` or `local` on its left, so both
+  instances are could-not-evaluate where Terraform flags `[0]` and passes
+  `[1]` (`main` passed both). Fix: decide `!`, a literal text condition, a
+  parenthesized operand and a condition on `each.*` or `count.index`.
+- **A conditional decided by a variable's default passes** — design note
+  (7c gate round 24, F9). `variable "use_secret" { default = true }` with
+  `var.use_secret ? var.pw : "S3cret"` takes the reference branch, as a run
+  with no `.tfvars` would; a `.tfvars` that sets it to `false` is never
+  read (`.tfvars` handling is not built — `CLAUDE.md` §7).
+- **A configuration that names pluvian's reserved variables is read as
+  their unknowns** — OPEN, LOW (7c security gate round 25, LOW-1).
+  `variable "__pluvian_unknown_may_be_constant__" { default = "x" }` read
+  directly, or a module argument of that name set to `"S3cret"`, is
+  could-not-evaluate (`main`: a violation); a module argument named
+  `__pluvian_unknown_module_argument__ = "S3cret"` passes (`main` too). A
+  template splicing either name (`"S3cret-${var.__pluvian_unknown_may_be_constant__}"`,
+  an undeclared variable Terraform refuses) is could-not-evaluate. Escaped
+  map keys used as `each.key` in a module (`"$${…}"`, `"S3cret$${x}"`)
+  pass (`main` too, `keyText`). Terraform refuses an undeclared variable, and
+  no real configuration names these. Fix: refuse a declaration or an argument
+  of a reserved name as a configuration error, and settle an escaped key's
+  text.
+- **Text a scope reads both as its own and as its call's is recorded as the
+  call's** — OPEN, LOW, precision only (7c test gate round 26, LOW-1).
+  What may be a constant is recorded by text (`Memo.constant`), so where a
+  module's own argument is the same text as one its call passed, and that
+  one may be a constant, the module's own is too: could-not-evaluate where
+  Terraform passes (b01 `c_x`, b03 `nest_own`, b04c `leafx`). Fix: record
+  which call passed the text, not only the text.
+- **`heldOperand` serializes an element list for each instance** — INFO,
+  performance only, linear (7c quality gate round 26, F5). Reading a branch
+  that names `each.value` calls `toValue`, which `JSON.stringify`s the
+  element's list each time: a 20 000-item list over 3000 instances takes
+  0.92 s (`main` 0.55), over 5000 1.60 s (0.93). Fix, if it matters:
+  remember the text per list.
+- **A module argument whose text differs per instance is about 2× slower
+  than on `main`** — OPEN, LOW, performance only, linear (7c quality gate
+  round 25, F4). A `for_each` of N elements over an argument that splices
+  `each.key` beside a 40-level conditional: 5000 elements take 0.60 s
+  (`main` 0.27 s), 20 000 take 2.0 s (0.86 s). Each distinct text is read
+  for its candidates where the caller settles it (`compound` → `settledIn`),
+  which the decisions of rounds 24–25 need. Round 25 removed a second read
+  of the same text (`passedConstant` replaced a read in `parse.ts`). Fix, if
+  it matters: compute the candidates only when the module asks for them.
+- **`unwritableChosen` reads the enclosing call's element** — INFO (7c
+  quality gate round 25, F7; from round 24, not reproduced). `normalize.ts`
+  (`carryConversion`) reads `each.value`'s alias end from the caller's scope, which holds the
+  enclosing call's element, not this call's, and remembers the answer by
+  name. The only possible effect is a wrong refusal (could-not-evaluate),
+  and the setup needs a nested iterated call over a value pluvian refuses
+  to write. Fix: read it in the call's own scope.
+- **`merge(…)` reads a key from inside a string value** — OPEN, a **silent
+  false pass** (pre-existing on `main`; 7c quality gate round 8). The same
+  `OBJECT_KEY` fallback scans the whole argument text, so `merge({ A =
+  var.x, B = "x C = y" }, …)` passes `mustHaveTags('C')`. Fix: match keys on
+  the code mask (strings and heredocs blanked) at the object's top level
+  only — one fix with "`merge(…)` drops a quoted key" above.
+- **A multi-megabyte expression read by many resources is up to ~12× slower
+  per reader than 2.4.4** — OPEN, LOW, performance only (7c security gate
+  rounds 7–8). The
+  conditional reader (`conditionalCandidates`, new on the archive tag) scans the whole
+  expression for its top-level `?` once per reader: 16 × 300 KB `local`s read
+  100 times each take 23 s (9 s on 2.4.4); one 4 MB `local` read 50 times,
+  16 s (4 s). Per reader (round 8): ~1.6× at 1 MB, ~5× at 4 MB, ~12×
+  from 6 MB up (1.6 s vs 0.13 s at 8.4 MB) — past the mask cache's 4M-char
+  bound every read recomputes the mask, and garbage collection takes about
+  half the time. Linear in reads and in size, no superlinear input found;
+  realistic sizes are unaffected (300 module
+  instances × 300 refs: ~105 ms), and hcl2json's own parse time already
+  dominates at these sizes. Fix: memoize each string's conditional
+  structure (its operands — pure, keyed by the string) and map it to
+  candidates per scope; likewise `readTemplate`.
+- **Possible edges are independent** — OPEN, precision only (never a pass;
+  found by the 7c quality gate round 4). `explore` may chain two possible
+  edges of ONE value that exclude each other (`b ←(possible) sse →(possible)
+  a`), so a bucket that was a pass can be could-not-evaluate. Fix: do not
+  continue from a node over another possible edge of the value just taken.
+- **AWS NACL rule with an unresolved `rule_action` / `egress` counts as an
+  allow-ingress** — OPEN (pre-existing, noticed in 7c; a false violation,
+  never a pass). `naclEntryToIngress` / `naclRuleToIngress` skip a rule only
+  on a literal `deny` / `egress = true`; an unresolved one is treated as an
+  inbound allow, so a public port-22 entry whose action is `var.action` is a
+  violation. Fix: mark it `admitsUnknown` as Azure does (could-not-evaluate).
 
 ---
 
