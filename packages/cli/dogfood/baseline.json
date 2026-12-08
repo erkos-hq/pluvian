@@ -1,12 +1,12 @@
 {
-  "engine": "decac59",
+  "engine": "b0d9daf",
   "repos": [
     {
       "repo": "terraform-aws-modules/terraform-aws-vpc",
       "sha": "de96717ffa9ef9315ea14687055c0d53f85db5c6",
       "roots": 14,
       "terraformFiles": 77,
-      "ms": 2242,
+      "ms": 2314,
       "passed": 19955,
       "secretAttributes": 0,
       "violations": 3,
@@ -44,10 +44,10 @@
       "sha": "65413ddedcd584e8e7601bc72792a827ec773c23",
       "roots": 13,
       "terraformFiles": 105,
-      "ms": 1193,
-      "passed": 8665,
+      "ms": 1227,
+      "passed": 8719,
       "secretAttributes": 0,
-      "violations": 85,
+      "violations": 58,
       "couldNotEvaluate": 184,
       "byRule": {
         "An IAM Access Analyzer must be declared in the project": {
@@ -69,9 +69,6 @@
           "v": 27,
           "c": 28
         },
-        "S3 buckets must block public ACLs": {
-          "v": 27
-        },
         "S3 buckets must not have a public ACL": {
           "c": 26
         },
@@ -91,7 +88,7 @@
       "sha": "175da043429cbbe41c512f976105719f6d0e538c",
       "roots": 13,
       "terraformFiles": 104,
-      "ms": 768,
+      "ms": 774,
       "passed": 10116,
       "secretAttributes": 0,
       "violations": 33,
@@ -125,7 +122,7 @@
       "sha": "652c0648a304e04bb53b5411874f519ace3585b6",
       "roots": 10,
       "terraformFiles": 52,
-      "ms": 284,
+      "ms": 292,
       "passed": 2966,
       "secretAttributes": 0,
       "violations": 17,
@@ -168,7 +165,7 @@
       "sha": "58d8e895915f5573767081142d063b7caf7a2b47",
       "roots": 2,
       "terraformFiles": 441,
-      "ms": 30,
+      "ms": 34,
       "passed": 312,
       "secretAttributes": 0,
       "violations": 8,
@@ -196,7 +193,7 @@
       "sha": "b14e67d712ffe778cee3e6861b39e6a9c0502fe7",
       "roots": 16,
       "terraformFiles": 99,
-      "ms": 673,
+      "ms": 699,
       "passed": 5292,
       "secretAttributes": 0,
       "violations": 42,
@@ -227,7 +224,7 @@
       "sha": "25c846a384bc66d16cc801d2f851431deb38de5d",
       "roots": 7,
       "terraformFiles": 87,
-      "ms": 764,
+      "ms": 755,
       "passed": 5865,
       "secretAttributes": 0,
       "violations": 40,
@@ -271,10 +268,10 @@
       "sha": "a3aef1392880f02f6b52bbd553c4d12f565541db",
       "roots": 18,
       "terraformFiles": 103,
-      "ms": 1499,
-      "passed": 18154,
+      "ms": 1578,
+      "passed": 18155,
       "secretAttributes": 1,
-      "violations": 85,
+      "violations": 84,
       "couldNotEvaluate": 1072,
       "byRule": {
         "An IAM Access Analyzer must be declared in the project": {
@@ -283,11 +280,11 @@
         "DynamoDB tables must enable point-in-time recovery": {
           "w": 1
         },
-        "DynamoDB tables must encrypt data at rest": {
+        "DynamoDB tables must use a KMS key for encryption at rest": {
           "v": 1
         },
         "ECR repositories must have a lifecycle policy": {
-          "w": 3
+          "w": 2
         },
         "ECR repositories must scan images on push": {
           "v": 3
@@ -320,7 +317,7 @@
       "sha": "6c6e48c10d450d01cf6715346e926df0b858efc2",
       "roots": 4,
       "terraformFiles": 28,
-      "ms": 114,
+      "ms": 118,
       "passed": 599,
       "secretAttributes": 0,
       "violations": 10,
@@ -354,11 +351,11 @@
       "sha": "f3d3da1c801816563080065c5f37f212c8dee444",
       "roots": 2,
       "terraformFiles": 12,
-      "ms": 27,
-      "passed": 249,
+      "ms": 26,
+      "passed": 262,
       "secretAttributes": 10,
-      "violations": 26,
-      "couldNotEvaluate": 6,
+      "violations": 11,
+      "couldNotEvaluate": 8,
       "byRule": {
         "An IAM Access Analyzer must be declared in the project": {
           "w": 1
@@ -367,7 +364,10 @@
           "c": 5
         },
         "Secret-looking variables must be marked sensitive": {
-          "v": 25
+          "v": 10
+        },
+        "Secrets Manager secret_string should be a reference, not a literal (lands in state/VCS)": {
+          "c": 2
         },
         "pluvian.module-following": {
           "c": 1
@@ -379,7 +379,7 @@
       "sha": "41a277b73b9d375a2856886ab8469fd3f8b6d0ef",
       "roots": 9,
       "terraformFiles": 56,
-      "ms": 173,
+      "ms": 188,
       "passed": 2102,
       "secretAttributes": 26,
       "violations": 33,
@@ -419,7 +419,7 @@
       "sha": "0ea40fa3592093c588fffec1cada3ada9b99bce9",
       "roots": 3,
       "terraformFiles": 14,
-      "ms": 40,
+      "ms": 43,
       "passed": 453,
       "secretAttributes": 3,
       "violations": 9,
@@ -459,7 +459,7 @@
       "sha": "3cd8ecd3efc9f84420af61c526a1e3c74ab968d3",
       "roots": 3,
       "terraformFiles": 17,
-      "ms": 48,
+      "ms": 49,
       "passed": 533,
       "secretAttributes": 3,
       "violations": 4,
@@ -509,10 +509,10 @@
       "sha": "58ffc7c71a36871dc955ded13816fd29ac798791",
       "roots": 10,
       "terraformFiles": 56,
-      "ms": 681,
-      "passed": 3380,
+      "ms": 690,
+      "passed": 3381,
       "secretAttributes": 0,
-      "violations": 20,
+      "violations": 19,
       "couldNotEvaluate": 11,
       "byRule": {
         "AKS clusters must disable local accounts": {
@@ -521,9 +521,6 @@
         },
         "AKS clusters must use a private endpoint": {
           "v": 6
-        },
-        "Container registries must disable admin user": {
-          "v": 1
         },
         "Role assignments must not grant Contributor": {
           "v": 10
@@ -541,26 +538,23 @@
       "sha": "4f6c09d9d7538d09ebc621fe22a7a57b262f2b5b",
       "roots": 12,
       "terraformFiles": 51,
-      "ms": 335,
-      "passed": 1489,
+      "ms": 340,
+      "passed": 1499,
       "secretAttributes": 12,
-      "violations": 13,
-      "couldNotEvaluate": 37,
+      "violations": 1,
+      "couldNotEvaluate": 39,
       "byRule": {
         "Key Vaults must enable purge protection": {
           "v": 1
         },
         "MSSQL servers must enforce TLS 1.2 minimum": {
-          "v": 2
+          "c": 2
         },
         "Role assignments must not grant Contributor": {
           "c": 13
         },
         "Role assignments must not grant Owner": {
           "c": 13
-        },
-        "Secret-looking variables must be marked sensitive": {
-          "v": 10
         },
         "pluvian.module-following": {
           "c": 11
@@ -573,14 +567,11 @@
       "roots": 3,
       "terraformFiles": 23,
       "ms": 51,
-      "passed": 247,
+      "passed": 250,
       "secretAttributes": 0,
-      "violations": 3,
+      "violations": 0,
       "couldNotEvaluate": 4,
       "byRule": {
-        "Secret-looking variables must be marked sensitive": {
-          "v": 3
-        },
         "pluvian.module-following": {
           "c": 4
         }
@@ -591,7 +582,7 @@
       "sha": "67c7a1064ce5b1192b358238f2149fb538fc5e06",
       "roots": 7,
       "terraformFiles": 35,
-      "ms": 186,
+      "ms": 187,
       "passed": 648,
       "secretAttributes": 0,
       "violations": 0,
@@ -647,10 +638,10 @@
       "sha": "5b11fc68e2c1708928cd2abc05c12ba65a6c4026",
       "roots": 46,
       "terraformFiles": 536,
-      "ms": 155,
-      "passed": 1534,
+      "ms": 151,
+      "passed": 1536,
       "secretAttributes": 0,
-      "violations": 6,
+      "violations": 4,
       "couldNotEvaluate": 78,
       "byRule": {
         "A project IAM audit config must be declared (Cloud Audit Logs)": {
@@ -661,12 +652,6 @@
         },
         "Firewall rules must not open SSH to the internet": {
           "c": 2
-        },
-        "GKE clusters must disable legacy ABAC": {
-          "v": 1
-        },
-        "GKE clusters must enable Shielded GKE Nodes": {
-          "w": 1
         },
         "GKE clusters must enable Workload Identity": {
           "c": 1
@@ -684,7 +669,7 @@
       "sha": "5e5788a6e2a85e9a7d82866e39c1e2527d909f74",
       "roots": 21,
       "terraformFiles": 111,
-      "ms": 88,
+      "ms": 96,
       "passed": 839,
       "secretAttributes": 4,
       "violations": 18,
@@ -724,7 +709,7 @@
       "sha": "91352bed3014ddbfb323d979b6413a90e7253acf",
       "roots": 35,
       "terraformFiles": 255,
-      "ms": 199,
+      "ms": 207,
       "passed": 1805,
       "secretAttributes": 0,
       "violations": 9,
@@ -780,7 +765,7 @@
       "sha": "9b9eacfa2b4f849b5ef183cf5124b1e72aa72363",
       "roots": 46,
       "terraformFiles": 185,
-      "ms": 83,
+      "ms": 85,
       "passed": 976,
       "secretAttributes": 0,
       "violations": 2,
@@ -812,10 +797,10 @@
       "roots": 17,
       "terraformFiles": 93,
       "ms": 44,
-      "passed": 228,
+      "passed": 227,
       "secretAttributes": 2,
       "violations": 2,
-      "couldNotEvaluate": 67,
+      "couldNotEvaluate": 68,
       "byRule": {
         "An IAM Access Analyzer must be declared in the project": {
           "w": 1
@@ -829,6 +814,9 @@
         "Required tags: team, cost_center, environment": {
           "v": 1
         },
+        "Secrets Manager secret_string should be a reference, not a literal (lands in state/VCS)": {
+          "c": 1
+        },
         "pluvian.module-following": {
           "c": 63
         }
@@ -839,10 +827,10 @@
       "sha": "4930e0a36cdfbaebb897d247055da159d93b0a07",
       "roots": 25,
       "terraformFiles": 282,
-      "ms": 293,
-      "passed": 3441,
+      "ms": 307,
+      "passed": 3460,
       "secretAttributes": 0,
-      "violations": 24,
+      "violations": 5,
       "couldNotEvaluate": 254,
       "byRule": {
         "A project IAM audit config must be declared (Cloud Audit Logs)": {
@@ -865,9 +853,6 @@
         },
         "IAM must not grant the Owner primitive role": {
           "c": 45
-        },
-        "State backend must be encrypted": {
-          "v": 19
         },
         "Storage buckets must enforce public access prevention": {
           "v": 2

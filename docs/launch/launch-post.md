@@ -1,8 +1,9 @@
 # Launch posts: /pluvian
 
-Five channel-tailored posts, ready to publish now that npm (`@erkos/pluvian@2.4.4`),
-VS Code Marketplace, Open VSX (Cursor / Windsurf / VSCodium), and `erkos.dev/pluvian`
-are all live.
+Five channel-tailored posts. npm, the VS Code Marketplace, Open VSX (Cursor /
+Windsurf / VSCodium) and `erkos.dev/pluvian` are all live; publish the posts once
+`@erkos/pluvian@2.5.0` is on npm, since the numbers they quote (rules, resource
+types, the dogfood run) are 2.5.0's.
 
 ## Publishing notes
 
@@ -52,7 +53,7 @@ rule()
 
 Static analysis has real limits: a CIDR passed through an unreferenced variable, a remote module, or a dynamic `for_each` cannot be resolved from source text alone. When Pluvian hits an unresolvable expression, it reports `could not evaluate` (shown as a hint in the editor and counted separately in the CLI) so static gaps stay visible. For checks that depend on resolved state or provider data, OPA or Sentinel still belong downstream.
 
-To keep CI usable, every release is tested against 35+ public module repos (`terraform-aws-modules`, `terraform-google-modules`, `Azure/`, `cloudposse`) with 0 false positives. It ships with 144 rules across 8 presets (`coreSecurity`, CIS for AWS/Azure/GCP, PCI DSS, SOC 2, NIST 800-53, and `dataProtection`), recognizes around 3,200 resource types, and is published to npm with SLSA provenance.
+To keep CI usable, before each release the `coreSecurity` and CIS presets run on 26 public Terraform repos pinned to a commit (`terraform-aws-modules`, `terraform-google-modules`, `Azure/`, `cloudposse`, `aws-ia`). On 2.5.0 that gives 455 violations, and every one was classified: 256 real, 194 on resources the configuration never creates (`count` or `for_each` is zero there, e.g. a module an example turns off; skipping most of those is the next fix), 3 debatable, and 2 false positives. That measures noise, not what the rules miss. It ships with 145 rules across 8 presets (`coreSecurity`, CIS for AWS/Azure/GCP, PCI DSS, SOC 2, NIST 800-53, and `dataProtection`), recognizes 1,106 resource types, and is published to npm with SLSA provenance.
 
 Site: https://erkos.dev/pluvian
 Repo: https://github.com/erkos-hq/pluvian
@@ -107,7 +108,7 @@ rule()
 
 - Unresolvable values (`var`-supplied CIDRs, opaque `for_each`, remote modules) are reported as `could not evaluate` with a separate counter and editor hint, leaving static blind spots explicit alongside `block`, `warn`, and `require_approval`.
 
-It ships with 144 rules across 8 presets (`coreSecurity`, CIS AWS/Azure/GCP, PCI DSS, SOC 2, NIST 800-53, and `dataProtection`), recognizes around 3,200 resource types across AWS, Azure, and GCP, and includes example specs for startup, enterprise, and regulated setups in `examples/`. Every release is tested against 35+ public module repos (`terraform-aws-modules`, `terraform-google-modules`, `Azure/`, `cloudposse`) with 0 false positives.
+It ships with 145 rules across 8 presets (`coreSecurity`, CIS AWS/Azure/GCP, PCI DSS, SOC 2, NIST 800-53, and `dataProtection`), recognizes 1,106 resource types across AWS, Azure, and GCP, and includes example specs for startup, enterprise, and regulated setups in `examples/`. Before each release, the `coreSecurity` and CIS presets run on 26 public Terraform repos pinned to a commit (`terraform-aws-modules`, `terraform-google-modules`, `Azure/`, `cloudposse`, `aws-ia`). On 2.5.0 that gives 455 violations, every one classified: 256 real, 194 on resources the configuration never creates (`count` or `for_each` is zero there, e.g. a module an example turns off), 3 debatable, 2 false positives. That measures noise, not what the rules miss.
 
 Site: https://erkos.dev/pluvian
 Repo and 30-second demo: https://github.com/erkos-hq/pluvian
@@ -130,7 +131,7 @@ As regras ficam em um arquivo TypeScript restrito (`.pluvian/spec.ts`) escrito p
 
 Quando o motor encontra um valor que não consegue resolver estaticamente (uma variável sem default, um módulo remoto ou um `for_each` dinâmico), ele reporta `could not evaluate` de forma explícita. Em governança, um falso positivo quebra a confiança na pipeline, e um "passou" silencioso esconde uma lacuna real.
 
-O Pluvian já sai com 144 regras em 8 presets (coreSecurity, CIS AWS/Azure/GCP, PCI DSS, SOC 2, NIST 800-53 e proteção de dados), reconhece cerca de 3.200 tipos de recursos nas três clouds e foi testado continuamente contra mais de 35 repositórios reais de módulos públicos com zero falsos positivos.
+O Pluvian já sai com 145 regras em 8 presets (coreSecurity, CIS AWS/Azure/GCP, PCI DSS, SOC 2, NIST 800-53 e proteção de dados) e reconhece 1.106 tipos de recursos nas três clouds. Antes de cada release, os presets coreSecurity e CIS rodam em 26 repositórios públicos de Terraform, fixados em um commit. Na versão 2.5.0 foram 455 violações, todas classificadas: 256 reais, 194 em recursos que a configuração nunca cria (com `count` ou `for_each` zerado, como um módulo desligado num exemplo), 3 discutíveis e 2 falsos positivos. Isso mede ruído, não o que as regras deixam passar.
 
 Ele é o primeiro projeto do erkos, uma linha de ferramentas open source voltada para governança de código escrito por IA. Para testar em um repositório de Terraform, basta rodar `npx @erkos/pluvian@2 init` e depois `npx @erkos/pluvian@2 check`.
 
@@ -155,7 +156,7 @@ Policy rules live in `.pluvian/spec.ts`, a constrained TypeScript DSL written to
 
 When the engine runs into something static analysis cannot resolve, such as a variable with no default, a remote module, or a dynamic `for_each`, it reports `could not evaluate`. False positives break trust in a CI check, and a silent pass hides real blind spots.
 
-Pluvian ships with 144 rules across 8 presets (coreSecurity, CIS for AWS/Azure/GCP, PCI DSS, SOC 2, NIST 800-53, and data protection) and recognizes around 3,200 resource types across AWS, Azure, and GCP. Every release has been tested against 35+ public Terraform module repositories with zero false positives.
+Pluvian ships with 145 rules across 8 presets (coreSecurity, CIS for AWS/Azure/GCP, PCI DSS, SOC 2, NIST 800-53, and data protection) and recognizes 1,106 resource types across AWS, Azure, and GCP. Before each release, the coreSecurity and CIS presets run on 26 public Terraform repositories pinned to a commit. On 2.5.0 that gives 455 violations, every one classified: 256 real, 194 on resources the configuration never creates (`count` or `for_each` is zero there, e.g. a module an example turns off), 3 debatable, and 2 false positives. That measures noise, not what the rules miss.
 
 It is the first tool under erkos, an open-source effort around governance for AI-written code. You can try it on any Terraform repo with `npx @erkos/pluvian@2 init` and `npx @erkos/pluvian@2 check`.
 
@@ -228,10 +229,10 @@ Em vez de chutar um erro ou aprovar em silêncio, o Pluvian separa os resultados
 
 ## Estado atual
 
-- 144 regras em 8 presets (`coreSecurity`, CIS AWS/Azure/GCP, PCI DSS, SOC 2, NIST 800-53 e `dataProtection`)
-- ~3.200 tipos de recursos reconhecidos em AWS, Azure e GCP
-- 822 testes unitários + 45 de integração, publicado no npm com SLSA provenance
-- Testado a cada release contra mais de 35 repositórios públicos de módulos reais (`terraform-aws-modules`, `terraform-google-modules`, `Azure/`, `cloudposse`) com zero falsos positivos
+- 145 regras em 8 presets (`coreSecurity`, CIS AWS/Azure/GCP, PCI DSS, SOC 2, NIST 800-53 e `dataProtection`)
+- 1.106 tipos de recursos reconhecidos em AWS, Azure e GCP
+- Publicado no npm com SLSA provenance
+- Antes de cada release, os presets `coreSecurity` e CIS rodam em 26 repositórios públicos de Terraform fixados em um commit (`terraform-aws-modules`, `terraform-google-modules`, `Azure/`, `cloudposse`, `aws-ia`). Na 2.5.0, 455 violações, todas classificadas — 256 reais, 194 em recursos que a configuração nunca cria (com `count` ou `for_each` zerado, como um módulo desligado num exemplo), 3 discutíveis e 2 falsos positivos (isso mede ruído, não o que as regras deixam passar)
 
 O Pluvian é a primeira ferramenta do [erkos](https://erkos.dev), voltado para governança de infraestrutura escrita por IA.
 

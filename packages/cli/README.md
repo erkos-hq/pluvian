@@ -51,7 +51,8 @@ the earliest, cheapest gate.
 
 > **Prose as Code** · <!-- stats:start -->**145 rules** across 8 presets · **42 rule conditions** · **1,100+ resource types** recognized (3 clouds)<!-- stats:end --> · published to npm
 > with [SLSA provenance](https://docs.npmjs.com/generating-provenance-statements)
-> · **0 false positives across 35+ real-world module repos** (3 clouds).
+> · every violation on **26 public Terraform repos** (3 clouds) classified: see
+> [the measured numbers](#credibility).
 
 ---
 
@@ -143,7 +144,10 @@ never blocked in the first place.
 
 ## The 30-second demo
 
-Point pluvian at any Terraform project that has a `.pluvian/spec.ts`:
+Run it from inside any Terraform project that has a `pluvian.json` +
+`.pluvian/spec.ts`. Here it runs in the
+[`demo/`](https://github.com/erkos-hq/pluvian/tree/main/demo) folder of the
+repository, whose one rule keeps EFS mount targets out of public subnets:
 
 ```bash
 npx @erkos/pluvian@2 check
@@ -151,12 +155,11 @@ npx @erkos/pluvian@2 check
 
 ```
 ── BLOCKING ──
-✗ aws_security_group.web  (terraform/main.tf:2)
-    SSH and RDP must not be open to the internet
-    port 22 open to 0.0.0.0/0
-    ↳ CIS AWS Foundations Benchmark v1.4, control 5.2
+✗ aws_efs_mount_target.public_mt  (terraform/main.tf:56)
+    EFS mount targets must not be in a public subnet
+    reachable to aws_internet_gateway via: aws_efs_mount_target.public_mt (subnet_id) → aws_subnet.public ←(subnet_id) aws_route_table_association.public_rta (route_table_id) → aws_route_table.public_rt ←(route_table_id) aws_route.public_igw (gateway_id) → aws_internet_gateway.igw
 
-✗ 1 violation(s), 14 passed, 0 could not be evaluated
+✗ 1 violation(s), 1 passed, 0 could not be evaluated
 ```
 
 No install step, no Gatekeeper dialog on macOS, no SmartScreen on Windows, no
@@ -308,11 +311,31 @@ GitLab CI step, or upload SARIF via `github/codeql-action/upload-sarif@v3`.
 
 ## Credibility
 
-- **0 false positives** across **35+ real-world module repos** (terraform-aws-modules,
-  terraform-google-modules, Azure/, cloudposse/) on three clouds — dogfooded every
-  release since v1.9.6.
-- **Honest degradation**: `couldNotEvaluate` for unresolvable values, never a guess
-  and never a silent pass.
+- **Measured on real Terraform.** Before each release, `coreSecurity` and the
+  cloud's CIS preset run on **26 public repositories** pinned to a commit
+  (terraform-aws-modules, terraform-google-modules, Azure/, cloudposse/, aws-ia/;
+  344 roots, 2,875 `.tf` files). On 2.5.0 they report **455 violations**, and every
+  one was classified:
+  - **256 real**;
+  - **194 on resources the root never creates** (`count` or `for_each` is zero
+    there, e.g. an example that turns a module off): right about the code, but
+    nothing is deployed; 2.6.0 plans to skip most of them;
+  - **3 debatable** (2 on one bucket, reached from two roots, that an
+    organization policy set in another root protects; 1 on a DynamoDB table
+    encrypted with an AWS-owned key, where the rule asks for KMS);
+  - **2 false positives** (variables named like a secret that hold a secret's ID).
+
+  A further **2,866** checks could not be evaluated and are reported as such.
+  This counts noise, not coverage: a violation the rules miss does not show up
+  here (a 2.6.0 prototype found 26 on these repos). The harness and the counts
+  per repository and rule are in
+  [`packages/cli/dogfood/`](https://github.com/erkos-hq/pluvian/tree/main/packages/cli/dogfood)
+  (`npm run dogfood` there reruns it); the per-finding detail is about other
+  people's code, so it is not published.
+
+- **Honest degradation**: `couldNotEvaluate` for unresolvable values instead of a
+  guess. The known gaps, silent passes included, are listed in the
+  [`ROADMAP`](https://github.com/erkos-hq/pluvian/blob/main/docs/ROADMAP.md).
 - **Defense in depth**: structural, resource-aware governance that complements
   (doesn't replace) gitleaks/secret-scanning.
 
@@ -339,8 +362,12 @@ User docs (tutorial, how-tos, auto-generated rule catalog) live in
 
 ## Status
 
-Working, published, provenance-attested. The static-analysis engine is at
-diminishing returns on coverage/precision. The levers ahead are adoption
-(VS Code extension, broader dogfood data) — see [`ROADMAP`](https://github.com/erkos-hq/pluvian/blob/main/docs/ROADMAP.md).
+Working, published, provenance-attested; the VS Code extension is on the VS
+Code Marketplace and Open VSX. The next engine work comes from the measured
+numbers in [Credibility](#credibility): 2.6.0 plans to evaluate the conditions
+in `count` and `for_each`, so most findings on resources a root never
+creates go away, and the violations a protective resource's zero `count`
+hides show up — see
+[`ROADMAP`](https://github.com/erkos-hq/pluvian/blob/main/docs/ROADMAP.md).
 
 MIT licensed. Issues and feedback: [github.com/erkos-hq/pluvian](https://github.com/erkos-hq/pluvian).

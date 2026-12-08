@@ -41,8 +41,8 @@ walks the reference chain
 to decide reachability; both chains resolve fully (the `subnet_id` values are
 literals), so neither degrades to `could not evaluate`.
 
-It's also the no-false-positive proof: the rule flags the mount target that
-actually reaches the internet and clears the one that doesn't, rather than
+It also shows the rule is precise: it flags the mount target that actually
+reaches the internet and clears the one that doesn't, rather than
 blanket-flagging every mount target.
 
 ## Run it
