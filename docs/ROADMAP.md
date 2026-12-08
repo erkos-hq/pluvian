@@ -1026,7 +1026,9 @@ own-the-WASM future mitigation.
   through module arguments.)
   A fix was built in step 7c and archived unmerged (tag
   `archive/step-7c-round-27`, `docs/RETHINK-BRIEF.md`). **Moved to 2.6.0**
-  (the user's decision, 2026-12-07).
+  (the user's decision, 2026-12-07). A stopgap (a live directive is
+  could-not-evaluate) was a 2.5.0 candidate; it failed the step 8c gate
+  round and is **2.5.1** (see "The `%{` stopgap and the narrow 7d").
 - **A ref to one `for_each` instance associates every instance** — OPEN,
   **silent false pass** (pre-existing). `RESOURCE_REF` (`graph.ts`) and the
   association index drop the instance index: with `aws_s3_bucket.data`
@@ -1077,10 +1079,106 @@ own-the-WASM future mitigation.
   unresolved), `for … of` pushes (or `concat`), no copy when there is
   nothing to drop (or one copy per caller scope with `each.*` re-bound),
   and a memo key that drops the hops when a result was not cut short.
+- **Availability: the parser's runtime can die after a stack overflow** —
+  OPEN (pre-existing, in `@cdktf/hcl2json`; found while timing the 2.5.0
+  candidates, step 8b). A file the parser cannot read without overflowing
+  the JS stack (`gate25/P2/p1_nested_parens_2000`: 2,000 nested parentheses)
+  fails with `Maximum call stack size exceeded` thrown through the WASM
+  frames — a `ParseFailed`, as it should be. But the overflow can stop the
+  Go runtime mid-allocation, and the NEXT parse in the same process then
+  aborts it (`fatal error: malloc deadlock`): that call's promise never
+  settles, and a Node process with nothing else to do exits 0 without a
+  word. Whether it happens depends on the JS stack depth at the call and on
+  memory pressure: in fresh processes calling the parser directly (no
+  pluvian code), it hit 8 of 161 call depths under parallel load, and none
+  of the three re-run alone; on the 2.5.0 candidates it hits every time when that input is
+  followed by the next large input, on `main` never — the same parser
+  calls, a different stack. **The CLI is not exposed**: it stops at the
+  first `ParseFailed` (`check.ts`, `followModules`), so it never parses
+  again in that process. **The VS Code extension is**: it runs checks
+  in-process for the editor's lifetime, so after such a file a later check
+  may never finish, and diagnostics silently stop updating. The large-input
+  timing harness is too (it skips that input). Fix: after a parse that
+  throws, stop using that parser instance — re-instantiate the WASM module,
+  or parse in a worker that is replaced on failure — and give the
+  extension's check a time limit that reports a failure instead of waiting
+  forever.
 - **`eslint-plugin-security` in the lint gate** — OPEN (tooling). The
   code-quality agent's description names it, but `packages/cli/eslint.config.js`
   runs only typescript-eslint's recommended rules. Add the plugin, or fix the
   agent's description.
+- **The `%{` stopgap and the narrow 7d** — OPEN, **2.5.1** (both failed the
+  2.5.0 gate round, step 8c; DECISIONS 2026-12-07, "the 2.5.0 gate round").
+  Built on the unmerged branch `feat/2.5.0-candidates`: `c8d400a` (stopgap)
+  and `b3b9050` (7d), both on top of the flip (`12e2b95`). The round's
+  findings are corpus cases (`gate8c/…`, with `want` and `note`); a new
+  attempt must pass them, then take its own gate round.
+  - **The stopgap** (a live directive is could-not-evaluate). (a) A false
+    violation: a constant branch of a conditional the parser rewrote as a
+    directive counts as written, even where it only decorates a reference —
+    `password = "${random_password.p.result}${var.strong ? "!" : ""}"` is a
+    violation (`gate8c/verify/v1_…`, `gate8c/c17/v01-…`). (b) Too coarse
+    where `main` gives a violation: a `%{` in one statement of a `jsonencode`
+    IAM policy made the whole policy could-not-evaluate, so another
+    statement's `Action = "*"` no longer failed `denyIamWildcard`
+    (`gate8c/c4/q01-…`, `gate8c/verify/v4_…`); and `locals { a =
+    "S3cret%{if var.x}!%{endif}" }` with `password = "${local.a}-x"` became
+    could-not-evaluate (`gate8c/verify/v5_…`). Fix: judge a directive where
+    it is, per value, and keep the constant text around it as written.
+  - **The narrow 7d** (a literal under a secret-like key in
+    `jsonencode({…})` is a violation). False violations beside a password
+    that is not written: the key pattern matches part of a name
+    (`token_url = "https://auth.example.com/oauth/token"`), a number counts
+    (`password_length = 16`), and the text of a heredoc value is read as keys
+    (`config = <<EOT` / `token = "abc"` / `EOT`) (`gate8c/c2/k01-…`, `k03-…`,
+    `k11-…`, `gate8c/verify/v2_…`, `v3_…`). Fix: match whole key names, skip
+    numbers and booleans, read the keys of the parsed object instead of
+    lines of text.
+- **`.tf.json` files are never read** — OPEN, **silent false pass**
+  (pre-existing; found by the 2.5.0 gate round, step 8c). `parse.ts` lists
+  only `*.tf`, so a resource written in `main.tf.json` is never checked, and
+  a variable whose only declaration is in `vars.tf.json` (with `default =
+  "S3cret"`) looks like a root variable with no value: `password = var.pw`
+  passes `denyLiteral` (`gate8c/c13/j01-…`; `main` too). A local or resource
+  declared there is could-not-evaluate (`j02`, `j03`). Fix: read `.tf.json`
+  files too (Terraform's JSON syntax), or at least report that they were
+  skipped; and read a variable with no declaration in the module as
+  could-not-evaluate, not as a root variable with no value.
+- **More `denyLiteral` silent passes the 2.5.0 gate round found** — OPEN
+  (pre-existing: `main` passes them too, so the flip did not add them; step
+  8c, corpus `gate8c/…`). A `null` argument to a `nullable = false` variable
+  with a written default (`gate8c/c10/n01–n03`; see "Smaller pre-existing
+  gaps the round-19 security gate recorded"); an `optional(string,
+  "S3cret")` default (`n05–n07`; see "`denyLiteral` passes a part of a value
+  written in the file"); `each . value` written with spaces, which
+  `mentionsEach` (`call-args.ts`) does not see, so a nested module's
+  argument is judged in the caller's scope, where `each.value` is the
+  caller's own element (`n08`, `n09`); an object key
+  (`keys({ "S3cret" = null })[0]`, `one(keys(local.m))`, `h01`, `h12`); and a
+  hash of a constant, `sha256("")` (`g05`; see "`denyLiteral` passes a
+  function of constants"). A design question, not a defect yet: an
+  attribute of a resource or data source that returns what was written into
+  it — `terraform_data.p.output` with `input = "S3cret"`,
+  `data.template_file.p.rendered`, `aws_ssm_parameter.p.value` — passes as
+  a reference (`h02–h04`).
+- **The flip's classifier walks every unresolved attribute** — OPEN, INFO
+  (2.5.0, step 8c). `isUnwritten` runs on every unresolved attribute value,
+  not only on those a `denyLiteral` rule reads. Within the gate's time limit
+  (1.5× `main`) but close: a `jsonencode` of 700 × 300 nulls in a bucket
+  policy is 1.42× `main`; deeply nested `jsonencode` values are 1.7–2.3×,
+  but at most 50 ms more (the depth guard and the parser's own nesting limit
+  cap them); the large inputs are 1.00× in total, the slowest
+  `q02-foreach-litmap-3000-20args` at 1.46× and `r3-module-settle` at 1.37×
+  (best of ten). Fix if it grows: classify lazily, for the attributes a
+  `denyLiteral` rule reads.
+- **Code-quality notes from the 2.5.0 gates** — OPEN, LOW. `operands`
+  (`unwritten.ts`) is about 70 lines long;
+  `RESERVED_UNKNOWN_VARIABLE` is defined in `unwritten.ts` and re-exported
+  from `normalize.ts` (import it from one place); `parse.unwritten.test.ts`
+  uses `dirs.pop()!`; `unwritten.test.ts` casts parser input with `as never`
+  where it already has the type (the repo does this often in tests);
+  `isDeclared` sits inside the block of scope-key constants in
+  `unwritten.ts`.
 
 **Open — low priority:**
 
@@ -1959,7 +2057,9 @@ How to read them on `main`:
 - **`denyLiteral` passes a function of constants** — OPEN, HIGH, **2.6.0**
   (the user's decision, 2026-12-07; was step 7d, decided in 7c gate round 24,
   F5; pre-existing on `main`). Its narrow case — a literal under a
-  secret-like key in `jsonencode({…})` — is a 2.5.0 candidate (step 8b). The shipped
+  secret-like key in `jsonencode({…})` — was a 2.5.0 candidate; it failed
+  the step 8c gate round and is **2.5.1** (see "The `%{` stopgap and the
+  narrow 7d"). The shipped
   preset rule `no-hardcoded-secret-string` passes `secret_string =
   jsonencode({ username = "admin", password = "S3cret" })` — the standard
   way to write a Secrets Manager secret. So do `sensitive("S3cret")`,
