@@ -195,7 +195,7 @@ the dependencies of both packages. Weekly lock file maintenance (Mondays before
 4 am UTC) refreshes the lockfiles within the declared ranges, so a fix in a
 transitive dependency (such as ESLint's own `minimatch`) arrives without a
 direct bump. The Actions are not digest-pinned yet: they float on major tags
-(DECISIONS 2026-12-04).
+(DECISIONS, 2026-12-04 — ci).
 
 > **GitHub-native alternative (not used).** GitHub's code-scanning +
 > secret-scanning features wrap semgrep + gitleaks — the *same* tools this
