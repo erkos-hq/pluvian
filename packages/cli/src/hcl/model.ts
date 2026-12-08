@@ -65,7 +65,14 @@ export type TagsInfo =
   // These keys are known-present, but the set may be incomplete — e.g.
   // `merge(<literal>, var.tags)`, where var.tags could add more. Presence is
   // provable; absence is not, so a missing required tag => could-not-evaluate.
-  | { readonly kind: 'partial'; readonly keys: string[] }
+  // `unknownPrefixes`, when present: every key not listed starts with one of
+  // them (`{ "kubernetes.io/cluster/${var.name}" = … }`), so a tag that
+  // starts with none of them is provably absent.
+  | {
+      readonly kind: 'partial'
+      readonly keys: string[]
+      readonly unknownPrefixes?: readonly string[]
+    }
   | { readonly kind: 'unresolved' }
 
 /** One IAM policy statement (from a parsed literal-JSON or jsonencode document). */

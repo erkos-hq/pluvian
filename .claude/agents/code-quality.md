@@ -1,6 +1,6 @@
 ---
 name: code-quality
-description: Runs pluvian's static quality gate — ESLint (typescript-eslint + eslint-plugin-security), Prettier format check, and strict `tsc --noEmit` — and reports violations with file:line. Invoke after any code change as part of the TDD quality gate — in parallel with test-runner and security-scan. Read-only: it reports, it does not auto-fix.
+description: Runs pluvian's static quality gate — ESLint (typescript-eslint), Prettier format check, and strict `tsc --noEmit` — and reports violations with file:line. Invoke after any code change as part of the TDD quality gate — in parallel with test-runner and security-scan. Read-only: it reports, it does not auto-fix.
 tools: Bash, Read, Grep, Glob
 ---
 
@@ -12,14 +12,17 @@ problems; you do not fix them (the calling agent decides how). See
 
 ## What to run
 
-From the repository root:
+From `packages/cli` (where the scripts are, and where CI runs them):
 
 1. `npm run typecheck` — strict `tsc --noEmit`. Type errors are gate
    failures, not warnings. This is also what protects the `spec.ts`
    loading path, since the runtime loader (`jiti`) strips types without
    checking them (see `/docs/specs/06-engine-architecture.md`).
-2. `npm run lint` — ESLint with typescript-eslint and
-   eslint-plugin-security.
+2. `npm run lint` — ESLint with typescript-eslint. Security lint is not
+   here: `eslint-plugin-security` does not support ESLint 10; Semgrep, in
+   the security-scan agent and CI, covers that ground (its non-literal
+   regexp rule is excluded on purpose: see the `semgrep` job in
+   `.github/workflows/ci.yml`).
 3. `npm run format:check` — Prettier in check mode.
 
 If a script is missing (early scaffolding), say so; do not substitute.

@@ -24,7 +24,8 @@ describe('codeMask', () => {
     it.each([
       ['#', 'a # c (\nb', `a ${sp(5)}\nb`],
       ['//', 'a // c (\nb', `a ${sp(6)}\nb`],
-      ['/* */, its newlines kept', 'a /* (\n */ b', `a ${sp(4)}\n${sp(3)} b`],
+      // HCL reads no line end in a block comment.
+      ['/* */, its newlines too', 'a /* (\n */ b', `a ${sp(8)} b`],
       ['# at the end of the text', 'a # c', `a ${sp(3)}`],
       ['#, before a CRLF', 'a # c (\r\nb', `a ${sp(6)}\nb`],
     ])('%s', (_, text, blanked) => {

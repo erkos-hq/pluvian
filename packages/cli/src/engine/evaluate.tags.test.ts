@@ -75,4 +75,38 @@ describe('evaluate (mustHaveTags)', () => {
     expect(report.couldNotEvaluate).toHaveLength(1)
     expect(report.couldNotEvaluate[0]?.reason).toMatch(/cost_center/)
   })
+
+  // Every key pluvian could not read starts with known text (a template key,
+  // `"kubernetes.io/cluster/${var.name}"`): a required tag that starts with
+  // none of it cannot be one of those keys.
+  describe('a PARTIAL set whose unread keys start with known text', () => {
+    const partial = (keys: string[], unknownPrefixes: string[]) =>
+      res({ kind: 'partial', keys, unknownPrefixes })
+
+    it('is a violation for a tag none of them can be', () => {
+      const report = evaluate(
+        [requireTags],
+        [partial(['team', 'environment'], ['kubernetes.io/cluster'])],
+      )
+      expect(report.violations.map((v) => v.detail)).toEqual([
+        'missing tags: cost_center',
+      ])
+    })
+
+    it('could-not-evaluate when one of them can be the tag', () => {
+      const report = evaluate(
+        [requireTags],
+        [partial(['team', 'environment'], ['kubernetes.io/cluster', 'cost'])],
+      )
+      expect(report.violations).toHaveLength(0)
+      expect(report.couldNotEvaluate[0]?.reason).toMatch(/cost_center/)
+    })
+
+    it('is a violation for the tags none can be, naming the others', () => {
+      const report = evaluate([requireTags], [partial(['team'], ['cost'])])
+      expect(report.violations.map((v) => v.detail)).toEqual([
+        'missing tags: environment (could not evaluate: cost_center)',
+      ])
+    })
+  })
 })

@@ -435,6 +435,232 @@ describe('normalize — resolveMergeMap (generalized merge)', () => {
     })
   })
 
+  // An object argument's keys are read at its top level, on the code mask
+  // (`code-mask.ts`): text in a string, a heredoc or a nested object is not
+  // one of its keys, and a key pluvian cannot read leaves the key set
+  // incomplete, not short.
+  describe("an object argument's keys", () => {
+    const keysOf = (value: string) => {
+      const r = resolveMergeMap(value, new Map())
+      return r && { keys: Object.keys(r.map), complete: r.complete }
+    }
+
+    it.each([
+      ['a string', '${merge({ A = var.x, B = "x C = y" })}'],
+      ['a template', '${merge({ A = var.x, B = "${var.y} C = y" })}'],
+      ['a heredoc', '${merge({\n  A = var.x\n  B = <<EOT\nC = y\nEOT\n})}'],
+      [
+        'an indented heredoc',
+        '${merge({\n  A = var.x\n  B = <<-EOT\n    C = y\n    EOT\n})}',
+      ],
+      ['a nested object', '${merge({ A = var.x, B = { C = "y" } })}'],
+      [
+        'a nested object across lines',
+        '${merge({\n  A = var.x\n  B = {\n    C = "y"\n  }\n})}',
+      ],
+      [
+        "a call's argument",
+        '${merge({ A = var.x, B = lookup(var.m, "k", { C = 1 }) })}',
+      ],
+    ])('does not take a key from %s', (_, value) => {
+      expect(keysOf(value)).toEqual({ keys: ['A', 'B'], complete: true })
+    })
+
+    // A newline in a block comment or a string is not a line end for HCL,
+    // so the text after it does not start an entry.
+    it.each([
+      [
+        'a block comment',
+        '${merge({ A = var.x, B = var.c ? /*\n*/ "C" : "y" })}',
+      ],
+      ["a string's interpolation", '${merge({ A = var.x, B = "${\nvar.c}" })}'],
+      [
+        "a string's interpolation, then a string",
+        '${merge({ A = var.x, B = "${\nvar.c}" == "" ? "C" : "y" })}',
+      ],
+    ])('does not start an entry after a newline in %s', (_, value) => {
+      expect(keysOf(value)).toEqual({ keys: ['A', 'B'], complete: true })
+    })
+
+    it('reads a quoted key as HCL does: decoded, then NFC', () => {
+      expect(
+        keysOf('${merge({ "Cost Center" = var.cc, Owner = var.o })}'),
+      ).toEqual({ keys: ['Cost Center', 'Owner'], complete: true })
+      expect(
+        keysOf(
+          '${merge({ "Cafe\\u0301" = var.x, "a\\"b" = var.y, "$${c}" = var.z, "Ole\u0301" = var.w })}',
+        ),
+      ).toEqual({
+        keys: ['Caf\u00e9', 'a"b', '${c}', 'Ol\u00e9'],
+        complete: true,
+      })
+    })
+
+    // Terraform makes an identifier key a string, which cty NFC-normalizes
+    // (hcl2json, which does not evaluate, keeps it as written).
+    it('reads an identifier key as Terraform does: NFC', () => {
+      expect(
+        keysOf('${merge({ Cafe\u0301 = var.x, cost-center = 1 })}'),
+      ).toEqual({
+        keys: ['Caf\u00e9', 'cost-center'],
+        complete: true,
+      })
+    })
+
+    // Each argument's keys and prefixes are added once, not copied with
+    // what came before (an object spread per argument took 30–35 s for
+    // 20,000 arguments). Timed in this process's CPU time (each test file
+    // runs in its own process: `pool: 'forks'` in vitest.config.ts), which
+    // does not count the time other workers hold the core. They can still
+    // slow a run, so both sides are about the same size: four merges of
+    // 2,500 arguments against one of 10,000, alternated, the fastest of
+    // three each. Linear gives about 1; a copy per argument about 4.
+    it(
+      'does not copy the merged keys or prefixes per argument',
+      () => {
+        const value = (n: number): string =>
+          '${merge(' +
+          Array.from(
+            { length: n },
+            (_, i) => '{ k' + i + ' = var.x, "p' + i + '/${var.y}" = 1 }',
+          ).join(', ') +
+          ')}'
+        const cpu = (text: string, times: number): number => {
+          const started = process.cpuUsage()
+          for (let k = 0; k < times; k++) resolveMergeMap(text, new Map())
+          const used = process.cpuUsage(started)
+          return used.user + used.system
+        }
+        const four = value(2500)
+        const one = value(10000)
+        cpu(four, 4) // warms the code up, at both sizes
+        cpu(one, 1)
+        let small = Infinity
+        let large = Infinity
+        for (let run = 0; run < 3; run++) {
+          small = Math.min(small, cpu(four, 4))
+          large = Math.min(large, cpu(one, 1))
+        }
+        expect(large / small).toBeLessThan(2.5)
+        const r = resolveMergeMap(one, new Map())
+        expect(Object.keys(r?.map ?? {})).toHaveLength(10000)
+        expect(r?.unknownPrefixes).toHaveLength(10000)
+      },
+      60_000, // an object spread per argument takes about 35–40 s to fail it
+    )
+
+    it('keeps a key named __proto__ as a key', () => {
+      expect(
+        keysOf('${merge({ __proto__ = var.x, A = 1 }, { "__proto__" = 2 })}'),
+      ).toEqual({ keys: ['__proto__', 'A'], complete: true })
+    })
+
+    it('reads a key before a colon', () => {
+      expect(keysOf('${merge({ Owner: var.o, "Team": var.t })}')).toEqual({
+        keys: ['Owner', 'Team'],
+        complete: true,
+      })
+    })
+
+    it('reads a key on each line, CRLF included', () => {
+      expect(
+        keysOf('${merge({\r\n  A = var.x\r\n\r\n  B = "y",\r\n})}'),
+      ).toEqual({ keys: ['A', 'B'], complete: true })
+    })
+
+    it('keeps the values of an object every value of which is literal', () => {
+      expect(
+        resolveMergeMap(
+          '${merge({ "Cost Center" = "c", Owner = "o" })}',
+          new Map(),
+        ),
+      ).toEqual({ map: { 'Cost Center': 'c', Owner: 'o' }, complete: true })
+    })
+
+    it.each([
+      ['in parentheses', '${merge({ A = var.x, (var.k) = "y" })}'],
+      ['in a template', '${merge({ A = var.x, "${var.k}" = "y" })}'],
+      [
+        'in a template, every value literal',
+        '${merge({ A = "x", "${var.k}" = "y" })}',
+      ],
+      ['that is a reference', '${merge({ A = var.x, var.k = "y" })}'],
+      ['that is a number', '${merge({ A = var.x, 1 = "y" })}'],
+      [
+        'in a directive',
+        '${merge({ A = var.x, "%{if true}k%{endif}" = "y" })}',
+      ],
+      // HCL refuses these files; read alone, the key is still not known.
+      ['with an unknown escape', '${merge({ A = var.x, "a\\qb" = "y" })}'],
+      ['with a surrogate', '${merge({ A = var.x, "\\uD83D" = "y" })}'],
+      ['with a short escape', '${merge({ A = var.x, "\\u00e" = "y" })}'],
+    ])('leaves the key set incomplete for a key %s', (_, value) => {
+      expect(keysOf(value)).toEqual({ keys: ['A'], complete: false })
+    })
+
+    // A template key is not known, but its text before the first `${` is:
+    // every key it can be starts with that text, less its last character
+    // and cut at its first non-ASCII one (Terraform NFC-normalizes the
+    // whole key, so a combining mark could join that character).
+    it.each([
+      [
+        'a template',
+        '${merge({ A = var.x, "kubernetes.io/cluster/${var.name}" = "owned" })}',
+        ['kubernetes.io/cluster'],
+      ],
+      [
+        'two objects',
+        '${merge({ "k8s/${var.a}" = 1 }, { B = var.b, "x/y${var.b}" = 2 })}',
+        ['k8s', 'x/'],
+      ],
+      [
+        'a non-ASCII character',
+        '${merge({ "ab\\u00e9c${var.x}" = 1 })}',
+        ['a'],
+      ],
+      ['an escape', '${merge({ "a\\"bc${var.x}" = 1 })}', ['a"b']],
+      ['an escaped template', '${merge({ "a$${b}c${var.x}" = 1 })}', ['a${b}']],
+    ])('bounds a key in %s by its known text', (_, value, prefixes) => {
+      expect(resolveMergeMap(value, new Map())).toMatchObject({
+        complete: false,
+        unknownPrefixes: prefixes,
+      })
+    })
+
+    it.each([
+      ['a template that starts with one', '${merge({ "${var.x}-team" = 1 })}'],
+      ['one known character', '${merge({ "a${var.x}" = 1 })}'],
+      ['a directive', '${merge({ "%{if var.c}a%{endif}" = 1 })}'],
+      [
+        'a key in parentheses beside a bounded one',
+        '${merge({ "k8s/${var.a}" = 1, (var.k) = 2 })}',
+      ],
+      [
+        'an unknown argument beside a bounded one',
+        '${merge({ "k8s/${var.a}" = 1 }, var.tags)}',
+      ],
+    ])('does not bound the keys of %s', (_, value) => {
+      const r = resolveMergeMap(value, new Map())
+      expect(r?.complete).toBe(false)
+      expect(r).not.toHaveProperty('unknownPrefixes')
+    })
+
+    it.each([
+      ['a for expression', '${merge({ for k, v in var.m : k => v })}'],
+      [
+        'a for expression whose key looks like one',
+        '${merge({ for Owner, v in var.m : Owner => v })}',
+      ],
+      [
+        'an object with text after it',
+        '${merge({ dev = { Owner = "a" } }[var.env])}',
+      ],
+      ['an object compared', '${merge({ Owner = "a" } == {} ? {} : {})}'],
+    ])('reads no key from %s', (_, value) => {
+      expect(keysOf(value)).toEqual({ keys: [], complete: false })
+    })
+  })
+
   it('merges two object literals (later wins on conflict)', () => {
     expect(
       resolveMergeMap('${merge({ A = "1" }, { A = "2", B = "3" })}', new Map()),
