@@ -3,6 +3,11 @@
   "extends": ["config:recommended", ":semanticCommitsDisabled"],
   "prConcurrentLimit": 10,
   "dependencyDashboardApproval": false,
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 4am on monday"],
+    "commitMessagePrefix": "deps:"
+  },
   "packageRules": [
     {
       "matchManagers": ["npm"],

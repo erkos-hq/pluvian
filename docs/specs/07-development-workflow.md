@@ -189,8 +189,13 @@ source of truth, still committed) but tolerates that per-platform optional
 resolution; the prod deps (`@cdktf/hcl2json`, `jiti`) are unaffected either
 way. **Actions should be digest-pinned** — a governance tool should not float
 its own CI on mutable tags, mirroring the `pluvian.json` no-`@latest` principle.
-`renovate.json` is configured (`:pinDigests`, npm + `github-actions` managers,
-grouped, weekly) to pin and bump both the Action SHAs and the CLI dependencies.
+`renovate.json` is configured (`config:recommended`; npm + `github-actions`
+managers, grouped; majors wait for dashboard approval) to bump the Actions and
+the dependencies of both packages. Weekly lock file maintenance (Mondays before
+4 am UTC) refreshes the lockfiles within the declared ranges, so a fix in a
+transitive dependency (such as ESLint's own `minimatch`) arrives without a
+direct bump. The Actions are not digest-pinned yet: they float on major tags
+(DECISIONS 2026-12-04).
 
 > **GitHub-native alternative (not used).** GitHub's code-scanning +
 > secret-scanning features wrap semgrep + gitleaks — the *same* tools this
