@@ -100,7 +100,7 @@ export const spec = [...coreSecurity, ...cisGcp]
 - **Severity:** ✗ block
 - **Resources:** `google_container_cluster`
 - **Conditions:**
-  - Require = false: enable_legacy_abac (absent is the violation)
+  - Deny = true: enable_legacy_abac
 - **Message:** GKE clusters must disable legacy ABAC
 - **Rationale:** CIS GCP §7.3 — use RBAC only
 - **Framework mapping (derived):** CIS GCP §7.3 — use RBAC only
@@ -120,7 +120,7 @@ export const spec = [...coreSecurity, ...cisGcp]
 - **Severity:** ‼ warn
 - **Resources:** `google_container_cluster`
 - **Conditions:**
-  - Require = true: shielded_nodes.enabled
+  - Require = true: enable_shielded_nodes
 - **Message:** GKE clusters must enable Shielded GKE Nodes
 - **Rationale:** CIS GCP — Shielded Nodes provide integrity verification (secure boot + measured boot) at the node level, complementing per-instance shielded VMs
 - **Framework mapping (derived):** CIS GCP — Shielded Nodes provide integrity verification (secure boot + measured boot) at the node level

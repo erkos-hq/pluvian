@@ -46,6 +46,12 @@ import {
   type Scope,
 } from './normalize'
 import { argumentVerdict, isUnwritten } from './unwritten'
+import {
+  argumentFromOutside,
+  ELEMENT_FROM_OUTSIDE,
+  readsOutside,
+  TEXTS,
+} from './outside'
 
 /**
  * An argument whose value cannot be known statically. A reference to a
@@ -420,6 +426,37 @@ export function callArgument(
 }
 
 /**
+ * Which of a call's arguments may be set from outside the `.tf` files
+ * (`outside.ts`), and whether its `for_each` elements may: the same for every
+ * element, so worked out once per call (`callFromOutside`).
+ */
+export interface FromOutside {
+  readonly args: ReadonlySet<string>
+  readonly element: boolean
+}
+
+/** Nothing from outside: a call `bindCallArguments` is given no marks for. */
+const WRITTEN: FromOutside = { args: new Set(), element: false }
+
+/**
+ * A call's `FromOutside`, judged on the caller's text in the caller's scope:
+ * an argument reads a root variable (here, or through the caller's own
+ * arguments), or it names `each.*` and THIS call's `for_each` (as written)
+ * does — never the element the caller itself was called with (E1).
+ */
+export function callFromOutside(
+  args: Iterable<readonly [string, unknown]>,
+  forEach: unknown,
+  callerScope: Scope,
+): FromOutside {
+  const element = readsOutside(forEach, callerScope)
+  const out = new Set<string>()
+  for (const [name, value] of args)
+    if (readsOutside(value, callerScope, element)) out.add(name)
+  return { args: out, element }
+}
+
+/**
  * Bind a call's arguments (`var.<name>`) and its element (`each.*`, the
  * pluvian convention of doc 08 tranche 5; none when unkeyed) into the called
  * module's scope, which already holds the module's own defaults and locals.
@@ -430,13 +467,15 @@ export function callArgument(
  * scope with this element bound. The module reads the verdict, not the bound
  * value: that is the unknown for a caller variable with no value, and the
  * caller's text for a compound it does not settle — both are judged wrongly
- * in the module's scope.
+ * in the module's scope. And, from `fromOutside`, the marks of what may be
+ * set from outside the `.tf` files (`outside.ts`), for the same reason.
  */
 export function bindCallArguments(
   moduleScope: Scope,
   args: Iterable<readonly [string, unknown]>,
   el: ForEachElement,
   callerScope: Scope,
+  fromOutside: FromOutside = WRITTEN,
 ): void {
   const c = call(el, callerScope)
   for (const [name, value] of args) {
@@ -445,6 +484,8 @@ export function bindCallArguments(
     // names it is judged without copying the caller's scope.
     const scope = mentionsEach(value) ? c.callScope() : callerScope
     moduleScope.set(argumentVerdict(name), isUnwritten(value, scope))
+    if (fromOutside.args.has(name))
+      moduleScope.set(argumentFromOutside(name), true)
   }
   // An `unkeyed` element has no each.*: binding a synthetic key would hand the
   // child a literal no rule objects to — a silent pass instead of
@@ -452,6 +493,11 @@ export function bindCallArguments(
   if (!c.element.unkeyed) {
     moduleScope.set('each.value', c.element.value)
     moduleScope.set('each.key', c.element.key)
+    if (fromOutside.element) moduleScope.set(ELEMENT_FROM_OUTSIDE, true)
   }
+  // A root and every module under it share what each text names
+  // (`SharedTexts`, `outside.ts`).
+  const texts = callerScope.get(TEXTS)
+  if (texts !== undefined) moduleScope.set(TEXTS, texts)
   moduleScope.delete(UNKNOWN_KEY)
 }

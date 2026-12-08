@@ -180,7 +180,7 @@ export const spec = [...coreSecurity, ...cisAzure]
 - **Severity:** ✗ block
 - **Resources:** `azurerm_container_registry`
 - **Conditions:**
-  - Require = false: admin_enabled (absent is the violation)
+  - Deny = true: admin_enabled
 - **Message:** Container registries must disable admin user
 - **Rationale:** CIS Azure — no admin on ACR
 - **Framework mapping (derived):** CIS Azure — no admin on ACR

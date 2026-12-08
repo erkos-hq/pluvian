@@ -681,7 +681,8 @@ builds the engine:
 > the optional GCP CIS-L1 remainder, reusing existing conditions (no engine
 > change): Cloud Audit Logs config presence (`requireResource` — the v1.7
 > project-level condition; `warn`), GKE Shielded Nodes
-> (`shielded_nodes.enabled`, `mustBeTrue`, `warn`), and BigQuery dataset
+> (`enable_shielded_nodes` — `shielded_nodes.enabled` until 2.5.0, which is
+> not an attribute; `mustBeTrue`, `warn`), and BigQuery dataset
 > public access (`denyValue` on `special_group` / `access.special_group`,
 > `block`). The BigQuery inline form catches the FIRST `access {}` block
 > only — a multi-block dataset where a later block is public is a known

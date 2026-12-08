@@ -1,0 +1,652 @@
+import { describe, it, expect, afterEach } from 'vitest'
+import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
+import { parseTf, scanIgnores } from '../hcl/parse'
+import {
+  buildAssociations,
+  evaluate,
+  type CheckReport,
+} from '../engine/evaluate'
+import type { Rule, RuleBuilder } from '../spec/rule'
+import { coreSecurity } from './core-security'
+import { cisAws } from './cis-aws'
+import { cisAzure } from './cis-azure'
+import { cisGcp } from './cis-gcp'
+
+/**
+ * The false positives the 2.5.0 dogfood review found (step 8e; ROADMAP "The
+ * false positives the 2.5.0 dogfood review found"). Each shipped rule is
+ * found by its message and run on `.tf` text, so the vocabulary path the
+ * preset names is read as the parser gives it: a violating case and a
+ * passing case for each fix.
+ */
+
+const dirs: string[] = []
+afterEach(() => {
+  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+})
+
+const find = (preset: readonly RuleBuilder[], message: string): Rule => {
+  for (const [i, b] of preset.entries()) {
+    const r = b.validate(i)
+    if (r.ok && r.value.message === message) return r.value
+  }
+  throw new Error(`no rule with message "${message}"`)
+}
+
+/** `find`, at the first use: a missing rule fails its own tests, not the file. */
+const lazy = (preset: readonly RuleBuilder[], message: string) => {
+  let r: Rule | undefined
+  return (): Rule => (r ??= find(preset, message))
+}
+
+/** Parse `files` (paths under a fresh project) from `root` and evaluate `rules`. */
+async function check(
+  rules: Rule[],
+  files: Record<string, string>,
+  root = 'env',
+): Promise<CheckReport> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-fp-'))
+  dirs.push(dir)
+  for (const [rel, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true })
+    fs.writeFileSync(path.join(dir, rel), content)
+  }
+  const r = await parseTf(path.join(dir, root), dir)
+  if (!r.ok) throw new Error(JSON.stringify(r.error))
+  const v = r.value
+  return evaluate(
+    rules,
+    v.resources,
+    v.outputs,
+    v.bindings,
+    v.settings,
+    v.moduleCalls,
+  )
+}
+
+const verdict = (
+  r: CheckReport,
+): 'violation' | 'could-not-evaluate' | 'pass' =>
+  r.violations.length > 0
+    ? 'violation'
+    : r.couldNotEvaluate.length > 0
+      ? 'could-not-evaluate'
+      : 'pass'
+
+// ── 1. cisAws: public ACLs are blocked on the access block, not the bucket ──
+describe('cisAws — S3 public access block (fix 1)', () => {
+  const acls = lazy(cisAws, 'S3 public access blocks must block public ACLs')
+  const hasBlock = lazy(cisAws, 'S3 buckets must have a public access block')
+  const bucket = `resource "aws_s3_bucket" "b" { bucket = "b" }\n`
+  const block = (acl: string) => `
+resource "aws_s3_bucket_public_access_block" "b" {
+  bucket                  = aws_s3_bucket.b.id
+  block_public_acls       = ${acl}
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+`
+
+  it('passes a bucket whose access block blocks public ACLs', async () => {
+    const r = await check([acls(), hasBlock()], {
+      'env/main.tf': bucket + block('true'),
+    })
+    expect(verdict(r)).toBe('pass')
+  })
+
+  it('flags an access block that allows public ACLs', async () => {
+    const r = await check([acls(), hasBlock()], {
+      'env/main.tf': bucket + block('false'),
+    })
+    expect(r.violations.map((v) => v.resource)).toEqual([
+      'aws_s3_bucket_public_access_block.b',
+    ])
+  })
+
+  it('flags a bucket with no access block', async () => {
+    const r = await check([acls(), hasBlock()], { 'env/main.tf': bucket })
+    expect(r.violations.map((v) => v.resource)).toEqual(['aws_s3_bucket.b'])
+  })
+
+  // A rule with no `.id()` is numbered by its place (`rule-<N>`), and a
+  // `# pluvian:ignore rule-<N>` waiver names that number: a rule added in the
+  // middle would renumber the rules after it.
+  it('leaves every other rule its id: the S3 rules have their own, the new one is last', () => {
+    expect(acls().id).toBe('s3-block-public-acls')
+    expect(hasBlock().id).toBe('s3-public-access-block')
+    const ids = cisAws.map((b, i) => {
+      const r = b.validate(i)
+      if (!r.ok) throw new Error(JSON.stringify(r.error))
+      return r.value.id
+    })
+    expect(ids.filter((id) => id.startsWith('rule-'))).toEqual([
+      'rule-1',
+      'rule-2',
+      'rule-3',
+      'rule-4',
+      'rule-7',
+      'rule-8',
+    ])
+    expect(ids.at(-1)).toBe('s3-public-access-block')
+  })
+})
+
+// ── 2. coreSecurity: a backend the service always encrypts passes ──────────
+describe('coreSecurity — state backend encryption (fix 2)', () => {
+  const enc = lazy(coreSecurity, 'State backend must be encrypted')
+  const backend = (type: string, body = '') => ({
+    'env/main.tf': `terraform {\n  backend "${type}" {\n${body}  }\n}\n`,
+  })
+
+  it.each(['gcs', 'azurerm', 'remote'])(
+    'passes a %s backend (encrypted at rest by the service)',
+    async (type) => {
+      expect(verdict(await check([enc()], backend(type)))).toBe('pass')
+    },
+  )
+
+  it('flags an s3 backend without encrypt = true', async () => {
+    const r = await check([enc()], backend('s3', '    bucket = "state"\n'))
+    expect(verdict(r)).toBe('violation')
+  })
+
+  it('passes an s3 backend with encrypt = true', async () => {
+    const r = await check([enc()], backend('s3', '    encrypt = true\n'))
+    expect(verdict(r)).toBe('pass')
+  })
+
+  it('flags a local backend', async () => {
+    expect(verdict(await check([enc()], backend('local')))).toBe('violation')
+  })
+})
+
+// ── 3 + ephemeral. coreSecurity: secret-looking variable names ─────────────
+describe('coreSecurity — secret-looking variables (fix 3, ephemeral)', () => {
+  const sens = lazy(
+    coreSecurity,
+    'Secret-looking variables must be marked sensitive',
+  )
+  const variable = (name: string, body = '') => ({
+    'env/main.tf': `variable "${name}" {\n  type = string\n${body}}\n`,
+  })
+
+  it.each(['random_password_override_special', 'secret_string_wo_version'])(
+    'passes %s (a setting, not a secret value)',
+    async (name) => {
+      expect(verdict(await check([sens()], variable(name)))).toBe('pass')
+    },
+  )
+
+  it('passes a variable marked ephemeral (never in state or plan files)', async () => {
+    const r = await check(
+      [sens()],
+      variable('db_password', '  ephemeral = true\n'),
+    )
+    expect(verdict(r)).toBe('pass')
+  })
+
+  it('still flags db_password', async () => {
+    expect(verdict(await check([sens()], variable('db_password')))).toBe(
+      'violation',
+    )
+  })
+
+  it('says which word matched and how to waive this rule only', async () => {
+    const r = await check([sens()], variable('secret_one'))
+    expect(r.violations).toHaveLength(1)
+    const v = r.violations[0]!
+    expect(v.detail).toContain('"secret"')
+    const hint = `# pluvian:ignore ${v.ruleId}: <reason>`
+    expect(v.detail).toContain(hint)
+    // The hint, written above the variable, waives this rule and no other.
+    const [d] = scanIgnores(`${hint}\nvariable "secret_one" {}\n`, v.file)
+    expect(d).toMatchObject({ ruleId: v.ruleId, line: 2 })
+  })
+})
+
+// ── 4. an attribute left out whose default is the safe value, in every
+//       provider version ──────────────────────────────────────────────────
+describe('absent attributes with a safe default (fix 4)', () => {
+  const acrAdmin = lazy(
+    cisAzure,
+    'Container registries must disable admin user',
+  )
+  const legacyAbac = lazy(cisGcp, 'GKE clusters must disable legacy ABAC')
+  const acr = (attr = '') => ({
+    'env/main.tf': `resource "azurerm_container_registry" "r" {\n  name = "r"\n  sku = "Premium"\n${attr}}\n`,
+  })
+  const gke = (attr = '') => ({
+    'env/main.tf': `resource "google_container_cluster" "c" {\n  name = "c"\n${attr}}\n`,
+  })
+
+  it('passes a container registry that leaves admin_enabled out (default false)', async () => {
+    expect(verdict(await check([acrAdmin()], acr()))).toBe('pass')
+  })
+
+  it('flags admin_enabled = true', async () => {
+    const r = await check([acrAdmin()], acr('  admin_enabled = true\n'))
+    expect(verdict(r)).toBe('violation')
+  })
+
+  it('passes a GKE cluster that leaves enable_legacy_abac out (default false)', async () => {
+    expect(verdict(await check([legacyAbac()], gke()))).toBe('pass')
+  })
+
+  it('flags enable_legacy_abac = true', async () => {
+    const r = await check([legacyAbac()], gke('  enable_legacy_abac = true\n'))
+    expect(verdict(r)).toBe('violation')
+  })
+})
+
+// ── 5. cisGcp: Shielded GKE Nodes reads the provider's attribute ───────────
+describe('cisGcp — Shielded GKE Nodes (fix 5)', () => {
+  const shielded = lazy(cisGcp, 'GKE clusters must enable Shielded GKE Nodes')
+  const gke = (attr: string) => ({
+    'env/main.tf': `resource "google_container_cluster" "c" {\n  name = "c"\n${attr}}\n`,
+  })
+
+  it('passes enable_shielded_nodes = true', async () => {
+    const r = await check([shielded()], gke('  enable_shielded_nodes = true\n'))
+    expect(verdict(r)).toBe('pass')
+  })
+
+  it('flags enable_shielded_nodes = false', async () => {
+    const r = await check(
+      [shielded()],
+      gke('  enable_shielded_nodes = false\n'),
+    )
+    expect(verdict(r)).toBe('violation')
+  })
+})
+
+// ── 6. a link through a conditional ────────────────────────────────────────
+describe('associations through a conditional (fix 6)', () => {
+  const lifecycle = lazy(
+    cisAws,
+    'ECR repositories must have a lifecycle policy',
+  )
+  const inline = lazy(
+    coreSecurity,
+    'IAM users must not have inline policies — use managed policies',
+  )
+  const ecrModule = `
+variable "create_repo" { default = false }
+variable "repo" { default = null }
+locals {
+  repo = var.create_repo ? aws_ecr_repository.this[0].name : var.repo
+}
+resource "aws_ecr_repository" "this" {
+  count = var.create_repo ? 1 : 0
+  name  = "r"
+}
+resource "aws_ecr_lifecycle_policy" "this" {
+  repository = local.repo
+  policy     = "{}"
+}
+`
+  const ecrCall = (args: string) => ({
+    'env/main.tf': `module "m" {\n  source = "../modules/ecr"\n${args}}\n`,
+    'modules/ecr/main.tf': ecrModule,
+  })
+
+  it('follows the branch a plain true/false condition takes', async () => {
+    const r = await check([lifecycle()], ecrCall('  create_repo = true\n'))
+    expect(verdict(r)).toBe('pass')
+  })
+
+  it('is could-not-evaluate when nothing decides the condition', async () => {
+    const r = await check([lifecycle()], {
+      'env/main.tf': `variable "create" { type = bool }
+module "m" {
+  source      = "../modules/ecr"
+  create_repo = var.create
+}
+`,
+      'modules/ecr/main.tf': ecrModule,
+    })
+    expect(verdict(r)).toBe('could-not-evaluate')
+  })
+
+  const usersModule = (condition: string) => `
+variable "first" {}
+variable "port" {}
+resource "aws_iam_user" "a" { name = "a" }
+resource "aws_iam_user" "b" { name = "b" }
+resource "aws_iam_user_policy" "p" {
+  name   = "p"
+  policy = "{}"
+  user   = ${condition} ? aws_iam_user.a.name : aws_iam_user.b.name
+}
+`
+  const usersCall = (condition: string, args: string, rootExtra = '') => ({
+    'env/main.tf': `${rootExtra}
+module "u" {
+  source = "../modules/users"
+${args}}
+`,
+    'modules/users/main.tf': usersModule(condition),
+  })
+
+  it('flags only the user a plain true/false condition chooses', async () => {
+    const r = await check(
+      [inline()],
+      usersCall('var.first', '  first = true\n  port = 22\n'),
+    )
+    expect(r.violations.map((v) => v.resource)).toEqual(['aws_iam_user.a'])
+    expect(r.couldNotEvaluate).toEqual([])
+  })
+
+  it('is could-not-evaluate for both users when nothing decides it', async () => {
+    const r = await check(
+      [inline()],
+      usersCall(
+        'var.first',
+        '  first = var.first\n  port = 22\n',
+        'variable "first" { type = bool }',
+      ),
+    )
+    expect(r.violations).toEqual([])
+    expect(r.couldNotEvaluate.map((c) => c.resource).sort()).toEqual([
+      'aws_iam_user.a',
+      'aws_iam_user.b',
+    ])
+  })
+
+  it("does not decide by a root variable's default (a .tfvars file can override it)", async () => {
+    const r = await check([inline()], {
+      'env/main.tf': `variable "first" { default = true }
+resource "aws_iam_user" "a" { name = "a" }
+resource "aws_iam_user" "b" { name = "b" }
+resource "aws_iam_user_policy" "p" {
+  name   = "p"
+  policy = "{}"
+  user   = var.first ? aws_iam_user.a.name : aws_iam_user.b.name
+}
+`,
+    })
+    expect(r.violations).toEqual([])
+    expect(r.couldNotEvaluate).toHaveLength(2)
+  })
+
+  // A root variable's default reaches the module as the value bound to its
+  // argument: the module cannot tell it from one written in the call.
+  it("does not decide by a root variable's default passed into a module", async () => {
+    const r = await check(
+      [inline()],
+      usersCall(
+        'var.first',
+        '  first = var.first\n  port = 22\n',
+        'variable "first" { default = true }',
+      ),
+    )
+    expect(r.violations).toEqual([])
+    expect(r.couldNotEvaluate).toHaveLength(2)
+  })
+
+  it("does not decide by a root variable's default passed through a local", async () => {
+    const r = await check(
+      [inline()],
+      usersCall(
+        'var.first',
+        '  first = local.first\n  port = 22\n',
+        'variable "first" { default = true }\nlocals { first = var.first }',
+      ),
+    )
+    expect(r.violations).toEqual([])
+    expect(r.couldNotEvaluate).toHaveLength(2)
+  })
+
+  it("does not decide by a root variable's default passed down two modules", async () => {
+    const r = await check([inline()], {
+      'env/main.tf': `variable "first" { default = true }
+module "mid" {
+  source = "../modules/mid"
+  first  = var.first
+}
+`,
+      'modules/mid/main.tf': `variable "first" {}
+module "u" {
+  source = "../users"
+  first  = var.first
+  port   = 22
+}
+`,
+      'modules/users/main.tf': usersModule('var.first'),
+    })
+    expect(r.violations).toEqual([])
+    expect(r.couldNotEvaluate).toHaveLength(2)
+  })
+
+  it("does not decide by a module for_each over a root variable's default", async () => {
+    const r = await check(
+      [inline()],
+      usersCall(
+        'var.first',
+        '  for_each = var.users\n  first = each.value\n  port = 22\n',
+        'variable "users" { default = { x = true } }',
+      ),
+    )
+    expect(r.violations).toEqual([])
+    expect(r.couldNotEvaluate).toHaveLength(2)
+  })
+
+  it('decides by a module for_each over values written in the files', async () => {
+    const r = await check(
+      [inline()],
+      usersCall(
+        'var.first',
+        '  for_each = { x = true }\n  first = each.value\n  port = 22\n',
+      ),
+    )
+    expect(r.violations.map((v) => v.resource)).toEqual(['aws_iam_user.a'])
+    expect(r.couldNotEvaluate).toEqual([])
+  })
+
+  it("decides by a call's own written for_each inside a module iterated over a root default", async () => {
+    const r = await check([inline()], {
+      'env/main.tf': `variable "envs" { default = { p = 1 } }
+module "mid" {
+  source   = "../modules/mid"
+  for_each = var.envs
+}
+`,
+      'modules/mid/main.tf': `module "u" {
+  source   = "../users"
+  for_each = { x = true }
+  first    = each.value
+  port     = 22
+}
+`,
+      'modules/users/main.tf': usersModule('var.first'),
+    })
+    expect(r.violations.map((v) => v.resource)).toEqual(['aws_iam_user.a'])
+    expect(r.couldNotEvaluate).toEqual([])
+  })
+
+  // A name in the text is a possible link only if it is a resource this
+  // module instance declares: one entry per name per instance ran a ~1 MB
+  // expression in a module created 300 times out of memory.
+  it('indexes a possible link only to a resource the module declares', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-fp-'))
+    dirs.push(dir)
+    const files = {
+      // The root declares b0; the module names it but declares only `a`.
+      'env/main.tf': `resource "aws_s3_bucket" "b0" { bucket = "b0" }
+module "m" { source = "../modules/p" }
+`,
+      'modules/p/main.tf': `resource "aws_iam_user" "a" { name = "a" }
+resource "aws_iam_user_policy" "p" {
+  name   = "p"
+  policy = "{}"
+  user   = upper("aws_s3_bucket.b0 aws_s3_bucket.b1 aws_iam_user.a")
+}
+`,
+    }
+    for (const [rel, content] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true })
+      fs.writeFileSync(path.join(dir, rel), content)
+    }
+    const r = await parseTf(path.join(dir, 'env'), dir)
+    if (!r.ok) throw new Error(JSON.stringify(r.error))
+    const keys = [...buildAssociations(r.value.resources).maybeLinks.keys()]
+    expect(keys).toHaveLength(1)
+    expect(keys[0]).toContain('aws_iam_user.a')
+    expect(
+      verdict(
+        evaluate(
+          [inline()],
+          r.value.resources,
+          r.value.outputs,
+          r.value.bindings,
+          r.value.settings,
+          r.value.moduleCalls,
+        ),
+      ),
+    ).toBe('could-not-evaluate')
+  })
+
+  // A crafted module of D buckets and C children, each naming them all in
+  // its own attribute, grew the index to D × C (882 KB: 1.9 GB, `main`
+  // 0.5 GB). Only a child and attribute some rule asks about is indexed.
+  it('indexes a possible link only for a child and attribute a rule asks about', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-fp-'))
+    dirs.push(dir)
+    fs.mkdirSync(path.join(dir, 'env'))
+    fs.writeFileSync(
+      path.join(dir, 'env', 'main.tf'),
+      `resource "aws_iam_user" "a" { name = "a" }
+resource "aws_iam_user_policy" "p" {
+  name   = "p"
+  policy = "{}"
+  user   = upper("aws_iam_user.a")
+  other  = upper("aws_iam_user.a")
+}
+`,
+    )
+    const r = await parseTf(path.join(dir, 'env'), dir)
+    if (!r.ok) throw new Error(JSON.stringify(r.error))
+    const asked = new Set(['aws_iam_user_policy|user'])
+    const links = buildAssociations(r.value.resources, asked).maybeLinks
+    expect([...links.values()].map((s) => [...s])).toEqual([
+      ['aws_iam_user_policy|user'],
+    ])
+  })
+
+  // `asked` narrows only the possible links: every other index (the definite
+  // links, including the first `${type.name` of a text read as before 2.5.0)
+  // is built for every child and attribute.
+  it('narrows only the possible links to what a rule asks about', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-fp-'))
+    dirs.push(dir)
+    fs.mkdirSync(path.join(dir, 'env'))
+    fs.writeFileSync(
+      path.join(dir, 'env', 'main.tf'),
+      `resource "aws_iam_user" "a" { name = "a" }
+resource "aws_iam_user_policy" "p" {
+  name   = "p"
+  policy = "{}"
+  user   = "a"
+  first  = aws_iam_user.a.name
+  other  = "\${local.z}-\${aws_iam_user.a.name}"
+  third  = var.y
+}
+`,
+    )
+    const r = await parseTf(path.join(dir, 'env'), dir)
+    if (!r.ok) throw new Error(JSON.stringify(r.error))
+    const asked = new Set(['aws_iam_user_policy|user'])
+    const narrowed = buildAssociations(r.value.resources, asked)
+    const all = buildAssociations(r.value.resources)
+    expect(all.maybeLinks.size).toBe(1)
+    expect(narrowed.maybeLinks.size).toBe(0)
+    expect(narrowed.associations).toEqual(all.associations)
+    expect(narrowed.associations.size).toBe(2)
+    expect(narrowed.unresolvableCandidates).toEqual(all.unresolvableCandidates)
+    expect(narrowed.literalLinks).toEqual(all.literalLinks)
+    expect(narrowed.literalElsewhere).toEqual(all.literalElsewhere)
+  })
+
+  // A resource's own `for_each` element (`each.*`) reads from outside when
+  // the `for_each` does: here a local names it (Terraform rejects `each` in
+  // a local, but a file may hold one), and the root variable's default
+  // chose the link.
+  it("decides nothing from a resource's own element over a root variable", async () => {
+    const r = await check([inline()], {
+      'env/main.tf': `variable "users" { default = { a = true } }
+locals {
+  c = each.value
+}
+resource "aws_iam_user" "a" { name = "a" }
+resource "aws_iam_user" "b" { name = "b" }
+resource "aws_iam_user_policy" "p" {
+  for_each = var.users
+  name     = "p"
+  policy   = "{}"
+  user     = local.c ? aws_iam_user.a.name : aws_iam_user.b.name
+}
+`,
+    })
+    expect(r.violations).toEqual([])
+    expect(r.couldNotEvaluate.length).toBeGreaterThan(0)
+  })
+
+  // A resource's `for_each` is judged in the scope it is written in, where
+  // `each.*` is the module call's element: from outside when the call's
+  // `for_each` reads a root variable.
+  it.each([
+    ['a root variable', 'var.users', []],
+    ['a written local', 'local.users', ['aws_iam_user.a']],
+  ])(
+    "decides from a resource's element over the call's element only when written (%s)",
+    async (_, over, flagged) => {
+      const r = await check([inline()], {
+        'env/main.tf': `variable "users" { default = { k = { x = true } } }
+locals {
+  users = { k = { x = true } }
+}
+module "u" {
+  source   = "../modules/users"
+  for_each = ${over}
+}
+`,
+        'modules/users/main.tf': `locals {
+  c = each.value
+}
+resource "aws_iam_user" "a" { name = "a" }
+resource "aws_iam_user" "b" { name = "b" }
+resource "aws_iam_user_policy" "p" {
+  for_each = each.value
+  name     = "p"
+  policy   = "{}"
+  user     = local.c ? aws_iam_user.a.name : aws_iam_user.b.name
+}
+`,
+      })
+      expect(r.violations.map((v) => v.resource)).toEqual(flagged)
+      expect(r.couldNotEvaluate.length > 0).toBe(flagged.length === 0)
+    },
+  )
+
+  it('never decides a comparison (Terraform converts types pluvian does not)', async () => {
+    const r = await check(
+      [inline()],
+      usersCall('var.port == 22', '  first = true\n  port = 22\n'),
+    )
+    expect(r.violations).toEqual([])
+    expect(r.couldNotEvaluate).toHaveLength(2)
+  })
+})
+
+// ── DynamoDB: the message says what the rule asks for ──────────────────────
+describe('coreSecurity — DynamoDB encryption message', () => {
+  it('asks for a KMS key, since a table is always encrypted', () => {
+    const r = find(
+      coreSecurity,
+      'DynamoDB tables must use a KMS key for encryption at rest',
+    )
+    expect(r.rationale).toContain('AWS-owned key')
+  })
+})

@@ -289,7 +289,7 @@ export enum GcpAttribute {
   EnableLegacyAbac = 'enable_legacy_abac',
   EnablePrivateNodes = 'private_cluster_config.enable_private_nodes',
   NetworkPolicyEnabled = 'network_policy.enabled',
-  ShieldedNodesEnabled = 'shielded_nodes.enabled',
+  ShieldedNodesEnabled = 'enable_shielded_nodes',
   // KMS
   RotationPeriod = 'rotation_period',
   // Storage bucket hardening

@@ -248,8 +248,12 @@ export const coreSecurity = [
     .id('dynamodb-encryption')
     .resource(AwsResource.DynamodbTable)
     .mustBeTrue(AwsAttribute.ServerSideEncryptionEnabled)
-    .message('DynamoDB tables must encrypt data at rest')
-    .rationale('Common control: encrypt data at rest — PCI 3.4, NIST SC-28'),
+    .message('DynamoDB tables must use a KMS key for encryption at rest')
+    .rationale(
+      'Common control: key control and audit for data at rest — PCI 3.4, ' +
+        'NIST SC-28. A table is always encrypted with an AWS-owned key; ' +
+        '`server_side_encryption { enabled = true }` uses a KMS key instead',
+    ),
 
   rule()
     .id('dynamodb-pitr')

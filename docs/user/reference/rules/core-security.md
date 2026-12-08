@@ -261,9 +261,9 @@ Covers network exposure, encryption at rest, IAM least-privilege, audit logging,
 - **Resources:** `aws_dynamodb_table`
 - **Conditions:**
   - Require = true: server_side_encryption.enabled
-- **Message:** DynamoDB tables must encrypt data at rest
-- **Rationale:** Common control: encrypt data at rest — PCI 3.4, NIST SC-28
-- **Framework mapping (derived):** PCI 3.4; NIST SC-28
+- **Message:** DynamoDB tables must use a KMS key for encryption at rest
+- **Rationale:** Common control: key control and audit for data at rest — PCI 3.4, NIST SC-28. A table is always encrypted with an AWS-owned key; `server_side_encryption { enabled = true }` uses a KMS key instead
+- **Framework mapping (derived):** PCI 3.4; NIST SC-28. A table is always encrypted with an AWS-owned key
 
 ### `dynamodb-pitr`
 

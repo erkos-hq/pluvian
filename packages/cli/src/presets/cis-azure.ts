@@ -160,7 +160,8 @@ export const cisAzure = [
   // ── Container Registry (CIS Azure) ─────────────────────────────────────
   rule()
     .resource(AzureResource.ContainerRegistry)
-    .mustBeFalse(AzureAttribute.AdminEnabled)
+    // Absent = the provider's default, false in every azurerm version.
+    .denyWhenTrue(AzureAttribute.AdminEnabled)
     .message('Container registries must disable admin user')
     .rationale('CIS Azure — no admin on ACR'),
 

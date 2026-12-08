@@ -9,7 +9,7 @@ import { coreSecurity, cisAws } from '@erkos/pluvian'
 export const spec = [...coreSecurity, ...cisAws]
 ```
 
-**19 rules.**
+**20 rules.**
 
 ---
 
@@ -65,13 +65,13 @@ export const spec = [...coreSecurity, ...cisAws]
 - **Rationale:** CIS AWS — reject plaintext access to the domain endpoint
 - **Framework mapping (derived):** CIS AWS — reject plaintext access to the domain endpoint
 
-### `rule-6`
+### `s3-block-public-acls`
 
 - **Severity:** ✗ block
-- **Resources:** `aws_s3_bucket`
+- **Resources:** `aws_s3_bucket_public_access_block`
 - **Conditions:**
   - Require = true: block_public_acls
-- **Message:** S3 buckets must block public ACLs
+- **Message:** S3 public access blocks must block public ACLs
 - **Rationale:** CIS AWS — enable block_public_acls
 - **Framework mapping (derived):** CIS AWS — enable block_public_acls
 
@@ -201,4 +201,14 @@ export const spec = [...coreSecurity, ...cisAws]
   - Deny if this resource shares a `aws_security_group` with a `aws_lb` (lateral-movement prevention)
 - **Message:** DB security groups should not be shared with load balancers
 - **Rationale:** Trust-boundary isolation — a shared SG enables lateral movement between a public LB and a private DB tier
+
+### `s3-public-access-block`
+
+- **Severity:** ✗ block
+- **Resources:** `aws_s3_bucket`
+- **Conditions:**
+  - Require an associated `aws_s3_bucket_public_access_block` referencing this via `bucket`
+- **Message:** S3 buckets must have a public access block
+- **Rationale:** CIS AWS — block public access per bucket (an account-wide `aws_s3_account_public_access_block` is not read as one)
+- **Framework mapping (derived):** CIS AWS — block public access per bucket (an account-wide `aws_s3_account_public_access_block` is not read as one)
 
