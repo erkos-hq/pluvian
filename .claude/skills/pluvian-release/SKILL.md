@@ -192,7 +192,7 @@ jobs:
 
 Notes (each is a real failure mode — do not relearn):
 - **Trusted Publisher must be configured on npmjs.com** (Package → Settings →
-  Trusted publishing): repository owner=`ealmachado-eng`, name=`pluvian`,
+  Trusted publishing): repository owner=`erkos-hq`, name=`pluvian`,
   workflow filename=`release.yml`, allowed action=`npm publish`. npm does
   **not** validate these fields when you save them — a mismatch only
   surfaces at publish time as `ENEEDAUTH`. Re-verify before each release if
