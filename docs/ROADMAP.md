@@ -1079,6 +1079,11 @@ own-the-WASM future mitigation.
   unresolved), `for … of` pushes (or `concat`), no copy when there is
   nothing to drop (or one copy per caller scope with `each.*` re-bound),
   and a memo key that drops the hops when a result was not cut short.
+  (e) New in 2.5.0, a slowdown, not a crash: a text a module instance
+  resolves for itself (distinct per instance) is scanned for references
+  once per instance (`outside.ts`), so a 99 KB reference-dense argument text
+  per instance takes 2.3–2.9× `main`'s time — linear in instances, as on
+  `main`. No fix planned.
 - **Availability: the parser's runtime can die after a stack overflow** —
   OPEN (pre-existing, in `@cdktf/hcl2json`; found while timing the 2.5.0
   candidates, step 8b). A file the parser cannot read without overflowing
@@ -1179,46 +1184,85 @@ own-the-WASM future mitigation.
   where it already has the type (the repo does this often in tests);
   `isDeclared` sits inside the block of scope-key constants in
   `unwritten.ts`.
-- **The false positives the 2.5.0 dogfood review found** — OPEN, **2.5.0**
-  (step 8e; DECISIONS 2026-12-08, "the dogfood review"). Of 535 violations
-  on the dogfood repos, 63 are false (31 places in the code), from six
-  causes; the fix for each needs a violating and a passing case.
-  1. `cisAws` "S3 buckets must block public ACLs" checks
+- **The false positives the 2.5.0 dogfood review found** — **FIXED in 2.5.0**
+  (step 8e) except where marked; DECISIONS 2026-12-08, "the dogfood review".
+  Of 535 violations on the dogfood repos, 63 were false (31 places in the
+  code), from six causes. Each fix has a violating and a passing case in
+  `src/presets/false-positives.test.ts` (`.tf` text, so the vocabulary
+  paths are read as the parser gives them). On the dogfood: 535 → 457
+  violations (59 false positives, the 15 `ephemeral` variables and the 4
+  findings of the old S3 rule on buckets never created), could-not-evaluate
+  unchanged.
+  1. ✅ `cisAws` "S3 buckets must block public ACLs" checked
      `block_public_acls` on `aws_s3_bucket`; the attribute belongs to
-     `aws_s3_bucket_public_access_block` (as `pciDss` already checks it), so
-     every bucket fails, even one whose access block blocks everything (23).
-  2. `requireEncryptedBackend` reads only the S3 backend's `encrypt`; a
-     `gcs` (or `azurerm`) backend, always encrypted at rest, fails (19).
-  3. `denyInsensitiveVariable`'s name pattern matches names ending in
+     `aws_s3_bucket_public_access_block`, so every bucket failed, even one
+     whose access block blocks everything (23). Now two rules: "S3 public
+     access blocks must block public ACLs" (`s3-block-public-acls`, on the
+     access block, in the old rule's place; `pciDss`'s message is "S3
+     buckets must block public ACLs", so the two presets together do not
+     report one block twice) and "S3 buckets must have a public access
+     block" (`s3-public-access-block`, `mustHaveAssociated`), so a bucket
+     with no access block, which the old rule caught by accident, still
+     fails. The new rule is the last of `cisAws`: a rule with no `.id()` is
+     numbered by its place (`rule-<N>`, the number a `# pluvian:ignore
+     rule-<N>` waiver names), so no rule of the preset is renumbered; an
+     id-less rule of a preset listed after `cisAws` in a spec is (one more
+     rule before it — CHANGELOG). Known: an account-wide
+     `aws_s3_account_public_access_block` is not read as one.
+  2. ✅ `requireEncryptedBackend` read only the S3 backend's `encrypt`; a
+     `gcs` backend failed (19). `gcs`, `azurerm` and `remote` now pass
+     (`ENCRYPTED_AT_REST_BACKENDS`: the service encrypts every state object).
+  3. ✅ `denyInsensitiveVariable`'s name pattern matched names ending in
      `_version` (a write-only argument's counter) or `_special` (a set of
-     characters) (13). Two more name secret IDs; no name rule can tell
-     them apart, so the message should say which word matched and how to
-     waive it (`# pluvian:ignore: <reason>`).
-  4. `mustBeFalse` / `mustBeTrue` fail an attribute that is not set, where
-     the provider's default is the safe value: MSSQL `minimum_tls_version`,
-     container registry `admin_enabled`, GKE `enable_legacy_abac` (4). Let a
-     rule pass an absent attribute only where the default is the same in
-     every supported provider version.
-  5. `GcpAttribute.ShieldedNodesEnabled` is `shielded_nodes.enabled`, not an
-     attribute; the provider's is `enable_shielded_nodes` (1).
-  6. `mustHaveAssociated` misses a link through a conditional
-     (`local.repo = var.create ? aws_ecr_repository.this[0].id :
-     var.repo`) and gives a definite violation (1); `denyIfAssociated`
-     passes the same shape silently. `refAtBottom` takes the first
-     reference of the text, here `var.create`. Fix: where a plain true/false
-     condition decides the conditional, follow the branch it takes; where
-     nothing decides it, a link through it is could-not-evaluate for every
-     resource it names. Leave comparisons undecided: `tryEvalTernary`
-     compares values as written, without Terraform's type conversions, and a
-     prototype that followed the branch a comparison chose picked the wrong
-     one in about 70 corpus cases (`gate22q`, `gate23q`).
+     characters) (13): both are now config suffixes. Two more name secret
+     IDs; no name rule can tell them apart, so the finding now says which
+     word matched and how to waive this rule only (`# pluvian:ignore <rule
+     id>: <reason>`; a bare `# pluvian:ignore` silences every rule on the
+     variable) — binding violations had dropped the evaluator's detail
+     until now. The detail is shown by `--format json` and the VS Code
+     extension; the terminal and SARIF reports show no rule's detail (see
+     below).
+  4. An attribute left out whose provider default is the safe value failed
+     (4). ✅ Container registry `admin_enabled` and GKE `enable_legacy_abac`
+     default to `false` in every provider version: the rules use
+     `denyWhenTrue`. **DECIDED (step 8e2):** MSSQL `minimum_tls_version`
+     defaults to `1.2` only from azurerm 3.0 (2.x sets none), so leaving it
+     out cannot pass (2): it becomes could-not-evaluate, with that reason.
+  5. ✅ `GcpAttribute.ShieldedNodesEnabled` was `shielded_nodes.enabled`,
+     not an attribute; it is now the provider's `enable_shielded_nodes` (1).
+     The `cis-gcp-smoke` fixture had encoded the wrong block. Leaving it out
+     is still a violation: its default changed across provider versions.
+  6. ✅ `mustHaveAssociated` missed a link through a conditional
+     (`local.repo = var.create ? aws_ecr_repository.this[0].id : var.repo`)
+     and gave a definite violation (1); `denyIfAssociated` passed the same
+     shape silently (`refAtBottom` took the first reference of the text,
+     here `var.create`). Now, where a plain true/false value written in the
+     files decides the conditional, `tryEvalTernary` returns the chosen
+     branch's reference; where nothing decides it, each resource the
+     expression names is could-not-evaluate (`maybeLinks`). Not decided: a
+     comparison (`tryEvalTernary` compares values as written, without
+     Terraform's type conversions — a prototype that followed a comparison
+     picked the wrong branch in about 70 corpus cases), and a root
+     variable's default (a `.tfvars` file can override it; the user's
+     decision for counts, applied here too), whether the condition reads it
+     or a module argument or `for_each` element passes it on
+     (`outside.ts`: `callFromOutside` marks what the caller's text reads
+     from a root variable, and the module reads the marks). Known: a
+     conditional whose condition starts with a resource reference is still
+     read as a link to that resource (pre-existing; see below). Corpus: 199
+     inline-policy cases (`gate22q`, `gate23q`) move 404 verdicts pass →
+     could-not-evaluate, and
+     `gate25/E/as02_assoc_collision` moves violation → pass for the module's
+     bucket, whose encryption is linked through a conditional a module
+     default decides (recorded with `--allow-unsafe`).
 
-  Also for 2.5.0: a variable marked `ephemeral = true` passes "must be
-  `sensitive`" (15; never written to state or plan files), and the
-  DynamoDB rule's message says it asks for a customer-managed key (a table
-  is always encrypted with an AWS-owned one). After the fixes the claims
-  are rewritten with the measured numbers (step 8f): both READMEs, the
-  launch post (not published yet) and this file's status line.
+  Also in 2.5.0: a variable marked `ephemeral = true` passes "must be
+  `sensitive`" (15; never written to state or plan files), and the DynamoDB
+  rule is now "DynamoDB tables must use a KMS key for encryption at rest"
+  (a table is always encrypted with an AWS-owned key; `server_side_encryption
+  { enabled = true }` uses a KMS key). After the fixes the claims are
+  rewritten with the measured numbers (step 8f): both READMEs, the launch
+  post (not published yet) and this file's status line.
 - **Resources a root never creates are checked as if created** — OPEN,
   **2.6.0** (DECISIONS 2026-12-08, "the dogfood review"). `countIsZero`
   and `forEachIsEmpty` decide only a literal zero or empty collection, or
@@ -1242,7 +1286,43 @@ own-the-WASM future mitigation.
   instead of 2), and a finding on a resource whose `count` pluvian cannot
   decide names the condition ("applies only when …"). A wrong decision
   skips a resource silently, so its gate round needs labelled cases for
-  the null checks and the short-circuit.
+  the null checks and the short-circuit. A module argument that resolves
+  to a root variable's default reaches the module as a value; 2.5.0's
+  association fix marks it (`outside.ts`), and the count evaluator reads
+  the same marks.
+- **A conditional that starts with a resource reference is read as a
+  link** — OPEN, pre-existing (found by step 8e's review). `refAtBottom`
+  (`normalize.ts`) and `RESOURCE_REF` (`graph.ts`) take the first
+  `${type.name` in an expression as the whole value's reference. So
+  `user = aws_iam_user.a.name != "" ? aws_iam_user.a.name :
+  aws_iam_user.b.name` is a definite link to `a`, and `b` is not seen: an
+  inline policy that may be `b`'s passes silently, and `mustHaveAssociated`
+  fails `b`. (`"${aws_s3_bucket.b.id}-logs"` is read as a link to `b` the
+  same way.) Fix: a reference is a definite link only when it is the whole
+  expression (with its attribute path and index); otherwise each resource
+  named is a `maybeLinks` entry, as for 2.5.0's conditionals. A cheaper
+  half (the step 8e review): run the `maybeLinks` scan before the
+  `resolvedRef` shortcut in `buildAssociations`, so `b` is
+  could-not-evaluate (a decided branch's text names only the chosen
+  resource; a value resolved through a chain names none) — `a` stays a
+  definite link. Both move corpus verdicts (pass → could-not-evaluate):
+  measure on the corpus and the dogfood first; a candidate for 2.6.0.
+  The same shortcut takes a condition that starts with `each.`, `count.`,
+  `terraform.`, `module.` or `path.` for a resource reference
+  (`refAtBottom` leaves out only `var`, `local` and `data`). So `user =
+  each.value ? aws_iam_user.a.name : aws_iam_user.b.name` with `for_each =
+  var.users` — valid Terraform — is indexed under an address no resource
+  has, and both users pass silently, on `main` too (found by step 8e's last
+  security round). The cheaper half fixes these as well (both users
+  could-not-evaluate); so would leaving these prefixes out in
+  `refAtBottom`. Decided: 2.6.0, with this entry.
+- **The terminal and SARIF reports show no violation's detail** — DECIDED:
+  the terminal prints it in 2.5.0 (step 8e2). A violation's `detail` (the secret word a variable
+  name matched, the CIDR and port of an ingress rule, the missing
+  association) is in `--format json` and the VS Code extension's
+  diagnostics; the terminal prints the message and rationale only, and the
+  SARIF result's text is the message. Printing it adds a line to every
+  terminal finding.
 
 **Open — low priority:**
 

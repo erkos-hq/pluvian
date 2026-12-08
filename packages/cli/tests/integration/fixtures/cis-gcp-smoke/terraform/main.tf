@@ -126,9 +126,7 @@ resource "google_container_cluster" "good_gke" {
     workload_pool = "my-project.svc.id.goog"
   }
 
-  shielded_nodes {
-    enabled = true
-  }
+  enable_shielded_nodes = true
 
   node_config {
     machine_type = "e2-medium"

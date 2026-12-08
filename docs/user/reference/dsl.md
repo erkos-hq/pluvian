@@ -143,14 +143,14 @@ pluvian is **not** a general secret scanner (use gitleaks) — these are structu
 | `.requireExactTerraformVersion()`     | `terraform.required_version` is not an exact `= X.Y.Z` pin.                               |
 | `.denyFloatingProviderVersion(name…)` | A named provider's version constraint floats (bare / `>=` / `>`).                         |
 | `.denyFloatingModuleVersion()`        | A registry module's version constraint floats or is absent.                               |
-| `.requireEncryptedBackend()`          | No backend declared, or `encrypt` is not `true`.                                          |
+| `.requireEncryptedBackend()`          | A declared backend's `encrypt` is not `true`. `gcs`, `azurerm` and `remote` always encrypt state at rest and pass; no backend passes (see `.denyLocalBackend()`). |
 | `.denyLocalBackend()`                 | The backend is `local` (or absent — Terraform treats absence as local).                   |
 
 ### Bindings / outputs
 
 | Method                                | Fires when                                                            |
 | ------------------------------------- | --------------------------------------------------------------------- |
-| `.denyInsensitiveVariable()`          | A secret-named `variable` lacks `sensitive = true`.                   |
+| `.denyInsensitiveVariable()`          | A secret-named `variable` lacks `sensitive = true` (one marked `ephemeral = true` passes). |
 | `.denyPlaintextLocalSecret()`         | A secret-named `local` holds a literal (not a reference).             |
 | `.denyInsensitiveSecretOutput(attr…)` | An output referencing a secret-bearing attr lacks `sensitive = true`. |
 

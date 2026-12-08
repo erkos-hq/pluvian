@@ -56,10 +56,15 @@ export const cisAws = [
     .rationale('CIS AWS — reject plaintext access to the domain endpoint'),
 
   // ── S3 block public ACLs (CIS §2 — core has denyAcl, this adds the block) ─
+  // `block_public_acls` lives on the bucket's public access block, never on
+  // `aws_s3_bucket` (2.5.0 dogfood review: the rule failed every bucket). A
+  // bucket with no access block at all is `s3-public-access-block`'s finding
+  // (the last rule).
   rule()
-    .resource(AwsResource.S3Bucket)
+    .id('s3-block-public-acls')
+    .resource(AwsResource.S3BucketPublicAccessBlock)
     .mustBeTrue(AwsAttribute.BlockPublicAcls)
-    .message('S3 buckets must block public ACLs')
+    .message('S3 public access blocks must block public ACLs')
     .rationale('CIS AWS — enable block_public_acls'),
 
   // ── RDS/Aurora/DocDB not publicly accessible (CIS §3 — not in core) ────
@@ -220,5 +225,22 @@ export const cisAws = [
     .rationale(
       'Trust-boundary isolation — a shared SG enables lateral movement ' +
         'between a public LB and a private DB tier',
+    ),
+
+  // ── S3 bucket has a public access block (CIS §2, with the rule above) ───
+  // Added in 2.5.0, last: no rule of this preset with no `.id()` (numbered
+  // by place, `rule-<N>`) is renumbered. One listed after this preset in a
+  // spec still is — the number counts every rule before it.
+  rule()
+    .id('s3-public-access-block')
+    .resource(AwsResource.S3Bucket)
+    .mustHaveAssociated(
+      AwsResource.S3BucketPublicAccessBlock,
+      AwsAttribute.Bucket,
+    )
+    .message('S3 buckets must have a public access block')
+    .rationale(
+      'CIS AWS — block public access per bucket (an account-wide ' +
+        '`aws_s3_account_public_access_block` is not read as one)',
     ),
 ] as const

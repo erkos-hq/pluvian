@@ -188,14 +188,66 @@ type LiteralLinks = Map<string, Set<string>>
 
 interface EvalContext {
   readonly associations: Associations
+  /** Parents a child MAY link to: a resource named in a conditional (or any
+   *  other expression) pluvian cannot decide. Same keys as `associations`. */
+  readonly maybeLinks: Associations
   readonly unresolvableCandidates: UnresolvableCandidates
   readonly literalLinks: LiteralLinks
   readonly literalElsewhere: LiteralLinks
   readonly graph: ResourceGraph
 }
 
-function buildAssociations(resources: NormalizedResource[]): EvalContext {
+/**
+ * A resource reference anywhere in an expression: `aws_s3_bucket.b` in
+ * `var.x ? aws_s3_bucket.b.id : var.y`. A heuristic: a resource type always
+ * has a provider prefix (`aws_`, `google_`, …) and a name after a dot
+ * (`data.aws_x.y`, `module.a_b.c`, `var.a_b`) is not one; text inside a quoted
+ * string that looks like a reference is taken for one, which only makes a
+ * verdict could-not-evaluate.
+ */
+const ANY_RESOURCE_REF =
+  /(?<![\w.])([a-z][a-z0-9]*_[a-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_-]*)/g
+
+/** The `childType|via` pairs the rules' association conditions ask about. */
+function associationsAsked(rules: readonly Rule[]): Set<string> {
+  const out = new Set<string>()
+  for (const rule of rules)
+    for (const c of rule.conditions)
+      if (c.kind === 'mustHaveAssociated' || c.kind === 'denyIfAssociated')
+        out.add(`${c.childType}|${c.via}`)
+  return out
+}
+
+/**
+ * The indexes `evaluate` builds once per run (exported for tests). `asked`:
+ * the `childType|via` pairs the rules ask about (`associationsAsked`); a
+ * possible link (`maybeLinks`) is indexed only for those — absent, for all.
+ * Every other index is built for every child and attribute, as before.
+ */
+export function buildAssociations(
+  resources: NormalizedResource[],
+  asked?: ReadonlySet<string>,
+): EvalContext {
   const idx: Associations = new Map()
+  const maybe: Associations = new Map()
+  const declared = new Set(resources.map((r) => scopeKey(r.file, address(r))))
+  // The resources an expression names, per text: a module's text is the same
+  // in each of its instances, so it is scanned once, not once per instance.
+  const addresses = new Set(resources.map(address))
+  const named = new Map<string, readonly string[]>()
+  const resourcesNamedIn = (expr: string): readonly string[] => {
+    let hit = named.get(expr)
+    if (hit === undefined) {
+      const found = new Set<string>()
+      for (const ref of expr.matchAll(ANY_RESOURCE_REF)) {
+        const a = `${ref[1]}.${ref[2]}`
+        if (addresses.has(a)) found.add(a)
+      }
+      hit = [...found]
+      named.set(expr, hit)
+    }
+    return hit
+  }
   const unresolved: UnresolvableCandidates = new Map()
   const literalLinks: LiteralLinks = new Map()
   const literalElsewhere: LiteralLinks = new Map()
@@ -228,10 +280,39 @@ function buildAssociations(resources: NormalizedResource[]): EvalContext {
           continue
         }
 
-        // Any other unresolved expression — try the fallback regex for a
-        // direct (non-var/local) resource ref. Compound interpolations and
-        // function calls fall through (no match) and are simply ignored,
-        // matching prior behavior.
+        // Any other unresolved expression: each resource it names MAY be the
+        // parent — a conditional nothing decides, a function call (2.5.0
+        // dogfood review, fix 6). Those parents are could-not-evaluate, not a
+        // definite verdict either way. (`expr` is missing at run time when a
+        // dynamic block's absent field reaches `toValue` as `undefined`,
+        // whatever its type says.)
+        // Only for a child and attribute some rule asks about: every
+        // resource a text names, under every attribute it is written in, grew
+        // a crafted module's index to D × C (882 KB: 1.9 GB, `main` 0.5 GB).
+        if (asked === undefined || asked.has(key))
+          for (const a of resourcesNamedIn(v.expr ?? '')) {
+            const scoped = scopeKey(res.file, a)
+            // Only a resource this module instance declares
+            // (`resourcesNamedIn` already dropped names no resource has: an
+            // entry per such name per instance ran a ~1 MB expression in a
+            // module created 300 times out of memory, step 8e's security
+            // review); here, a name declared only in another instance or the
+            // root.
+            if (!declared.has(scoped)) continue
+            const set = maybe.get(scoped) ?? new Set<string>()
+            set.add(key)
+            maybe.set(scoped, set)
+          }
+        // Then, as before 2.5.0, the first `${type.name` in the text
+        // (`RESOURCE_REF`, graph.ts) is a definite link. A text value whose
+        // first reference is a resource's already took the `resolvedRef`
+        // branch above (`refAtBottom` reads it the same way, even when it
+        // only opens a larger expression: ROADMAP, "A conditional that starts
+        // with a resource reference is read as a link"); what reaches here is
+        // a list or map value as JSON text, or a text whose first reference
+        // is a `var.`/`local.`/`data.` one (or a lone unresolved `each.`/
+        // `count.` one), indexed under an address no resource has; anything
+        // else matches nothing and is skipped.
         const m = RESOURCE_REF.exec(v.expr)
         if (!m) continue
         const parentAddr = `${m[1]}.${m[2]}`
@@ -259,6 +340,7 @@ function buildAssociations(resources: NormalizedResource[]): EvalContext {
   }
   return {
     associations: idx,
+    maybeLinks: maybe,
     unresolvableCandidates: unresolved,
     literalLinks,
     literalElsewhere,
@@ -1118,6 +1200,12 @@ const ambiguousLiteralLink = (
   reason: `literal-name association via ${via} is matched only by ${childType} in another module instance or root — cannot tell whether it names this resource`,
 })
 
+/** A `childType` names this resource in an expression pluvian cannot decide. */
+const maybeLink = (childType: string, via: string): ConditionOutcome => ({
+  kind: 'cannotEvaluate',
+  reason: `a ${childType} names this resource in its ${via} through an expression pluvian cannot decide (a conditional, a function call) — cannot tell whether it is linked`,
+})
+
 /**
  * Cross-resource: pass iff some resource of `childType` references this one
  * through its `via` attribute. Association is by resource reference
@@ -1149,6 +1237,8 @@ function evalMustHaveAssociated(
     return { kind: 'pass' }
   if (ctx.literalElsewhere.get(r.name)?.has(key))
     return ambiguousLiteralLink(c.childType, c.via)
+  if (ctx.maybeLinks.get(scopeKey(r.file, address(r)))?.has(key))
+    return maybeLink(c.childType, c.via)
   if (ctx.unresolvableCandidates.get(key)) {
     return {
       kind: 'cannotEvaluate',
@@ -1187,6 +1277,8 @@ function evalDenyIfAssociated(
   }
   if (ctx.literalElsewhere.get(r.name)?.has(key))
     return ambiguousLiteralLink(c.childType, c.via)
+  if (ctx.maybeLinks.get(scopeKey(r.file, address(r)))?.has(key))
+    return maybeLink(c.childType, c.via)
   if (ctx.unresolvableCandidates.get(key)) {
     return {
       kind: 'cannotEvaluate',
@@ -1402,9 +1494,12 @@ function evalInsensitiveSecretOutput(
  * "secret" but is a boolean feature flag, not a secret value. These are
  * skipped by `evalInsensitiveVariable` (not by `evalPlaintextLocalSecret` —
  * a local named `secret_rotation_enabled = "my-password"` IS suspicious).
+ * `_version` is a write-only argument's version counter
+ * (`secret_string_wo_version`) and `_special` a set of characters
+ * (`random_password_override_special`) — 2.5.0 dogfood review.
  */
 const CONFIG_FLAG_SUFFIX =
-  /(_enabled|_disabled|_interval|_timeout|_count|_mode|_provider|_addon|_via_dns|_max_length|_min_length|_status|_policy|_arns|_arn|_permission|_age|_length|_required|_prevention|_duration|_expression|_key_id|_strategy|_name|_suffix|_path)$/i
+  /(_enabled|_disabled|_interval|_timeout|_count|_mode|_provider|_addon|_via_dns|_max_length|_min_length|_status|_policy|_arns|_arn|_permission|_age|_length|_required|_prevention|_duration|_expression|_key_id|_strategy|_name|_suffix|_path|_version|_special)$/i
 
 /**
  * Identifier suffixes — names ending in these are structural IDENTIFIERS
@@ -1448,6 +1543,7 @@ const isNonSecretType = (type: string | undefined): boolean =>
 function evalInsensitiveVariable(
   _c: DenyInsensitiveVariable,
   b: NormalizedBinding,
+  ruleId: string,
 ): ConditionOutcome {
   if (b.kind !== 'variable') return { kind: 'pass' }
   if (!SECRET_NAME_PATTERN.test(b.name)) return { kind: 'pass' }
@@ -1459,14 +1555,20 @@ function evalInsensitiveVariable(
   if (CONFIG_FLAG_SUFFIX.test(b.name)) return { kind: 'pass' }
   if (CONFIG_FLAG_PREFIX.test(b.name)) return { kind: 'pass' }
   if (b.sensitive === true) return { kind: 'pass' }
+  // Terraform never writes an ephemeral value to state or plan files — the
+  // leak `sensitive` guards against (2.5.0, the user's decision).
+  if (b.ephemeral === true) return { kind: 'pass' }
   if (b.sensitive === 'unresolved')
     return {
       kind: 'cannotEvaluate',
       reason: `sensitive flag on "${b.name}" is an unresolvable reference — cannot determine if it is protected`,
     }
+  const word = SECRET_NAME_PATTERN.exec(b.name)?.[0] ?? ''
+  // The rule-scoped waiver: a bare `# pluvian:ignore` would silence every
+  // rule on the variable.
   return {
     kind: 'violation',
-    detail: `secret-looking variable "${b.name}" is not marked sensitive — it leaks in plans/logs`,
+    detail: `secret-looking variable "${b.name}" (its name contains "${word}") is not marked sensitive — it leaks in plans/logs; if it holds no secret, waive this rule with \`# pluvian:ignore ${ruleId}: <reason>\``,
   }
 }
 
@@ -1550,11 +1652,22 @@ function evalDenyFloatingProviderVersion(
 }
 
 /**
- * Settings-surface: the state backend must be declared and encrypted. Absent
- * backend (local default) → violation. `encrypt = true` passes; `encrypt` not
- * literally true → violation; `encrypt` as a var ref → could-not-evaluate.
- * Backends with no `encrypt` concept (e.g. `local`) → violation (can't prove
- * encryption).
+ * Backends whose storage always encrypts state at rest: Cloud Storage
+ * (`gcs`), Azure Storage (`azurerm`), HCP Terraform (`remote`).
+ */
+const ENCRYPTED_AT_REST_BACKENDS: ReadonlySet<string> = new Set([
+  'gcs',
+  'azurerm',
+  'remote',
+])
+
+/**
+ * Settings-surface: a declared state backend must be encrypted. No backend →
+ * pass (a module repo's concern is its consumer's; `denyLocalBackend` asks
+ * for one). A backend in `ENCRYPTED_AT_REST_BACKENDS` passes. Otherwise
+ * `encrypt = true` passes; `encrypt` not literally true → violation; `encrypt`
+ * as a var ref → could-not-evaluate. Backends with no `encrypt` concept
+ * (e.g. `local`) → violation (can't prove encryption).
  */
 function evalRequireEncryptedBackend(
   _c: RequireEncryptedBackend,
@@ -1568,6 +1681,9 @@ function evalRequireEncryptedBackend(
   // coreSecurity preset). (Dogfood round 2: the old absence=violation semantic
   // caused a 40-60x false-positive storm on every module repo's versions.tf.)
   if (!be) return { kind: 'pass' }
+  // The service encrypts every state object at rest; the backend has no
+  // switch for it (2.5.0 dogfood review: every `gcs` backend failed).
+  if (ENCRYPTED_AT_REST_BACKENDS.has(be.type)) return { kind: 'pass' }
   if (be.encrypted === 'unresolved')
     return {
       kind: 'cannotEvaluate',
@@ -1910,7 +2026,10 @@ export function evaluate(
   const violations: Violation[] = []
   const couldNotEvaluate: Unevaluable[] = []
   let passed = 0
-  const ctx: EvalContext = buildAssociations(resources)
+  const ctx: EvalContext = buildAssociations(
+    resources,
+    associationsAsked(rules),
+  )
 
   for (const rule of rules) {
     for (const resource of resources) {
@@ -2022,7 +2141,7 @@ export function evaluate(
         const outcome =
           condition.kind === 'denyInsensitiveVariable' &&
           binding.kind === 'variable'
-            ? evalInsensitiveVariable(condition, binding)
+            ? evalInsensitiveVariable(condition, binding, rule.id)
             : condition.kind === 'denyPlaintextLocalSecret' &&
                 binding.kind === 'local'
               ? evalPlaintextLocalSecret(condition, binding)
@@ -2039,6 +2158,7 @@ export function evaluate(
               file: binding.file,
               line: binding.line,
               approvers: rule.approvers,
+              detail: outcome.detail,
             })
             break
           case 'cannotEvaluate':

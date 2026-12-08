@@ -1,9 +1,10 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { parseTf, ModuleSkip } from './parse'
 import { NormalizedResource } from './model'
+import { SharedTexts } from './outside'
 
 const root = (p: string): string => path.join(__dirname, p)
 
@@ -1360,5 +1361,34 @@ module "m" {
     if (!r.ok) return
     const def = r.value.resources.find((x) => x.name === 'default_prov')
     expect(def?.providerAlias).toBeUndefined()
+  })
+})
+
+// One root's modules share what each text names (`SharedTexts`, outside.ts):
+// a module's text is scanned once, not once per instance.
+describe('parseTf — shared texts', () => {
+  it("sets the root's shared texts (passed on to its modules: call-args)", async () => {
+    const keep = vi.spyOn(SharedTexts.prototype, 'keep')
+    try {
+      const dir = scratch({
+        [`${ENV}/main.tf`]: `locals {
+  x = "a"
+}
+module "m" {
+  source = "../../modules/m"
+  a      = "\${local.x}-b"
+}
+`,
+        'modules/m/main.tf': `variable "a" {}
+`,
+      })
+      const r = await scan(dir)
+      expect(r.ok).toBe(true)
+      expect(keep).toHaveBeenCalledWith('${local.x}-b', [
+        { root: 'local', key: 'local.x' },
+      ])
+    } finally {
+      keep.mockRestore()
+    }
   })
 })

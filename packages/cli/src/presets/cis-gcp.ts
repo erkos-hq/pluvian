@@ -89,7 +89,8 @@ export const cisGcp = [
 
   rule()
     .resource(GcpResource.ContainerCluster)
-    .mustBeFalse(GcpAttribute.EnableLegacyAbac)
+    // Absent = the provider's default, false in every google version.
+    .denyWhenTrue(GcpAttribute.EnableLegacyAbac)
     .message('GKE clusters must disable legacy ABAC')
     .rationale('CIS GCP §7.3 — use RBAC only'),
 

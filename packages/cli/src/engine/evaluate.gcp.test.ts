@@ -67,16 +67,16 @@ describe('evaluate — cisGcp v1.9 niche rules (ROADMAP #6)', () => {
   })
 
   describe('gke-shielded-nodes', () => {
-    it('passes a cluster with shielded_nodes.enabled = true', () => {
+    it('passes a cluster with enable_shielded_nodes = true', () => {
       const r = run('gke-shielded-nodes', [
         res(GcpResource.ContainerCluster, 'c', {
-          'shielded_nodes.enabled': lit(true),
+          enable_shielded_nodes: lit(true),
         }),
       ])
       expect(r.violations).toHaveLength(0)
       expect(r.passed).toBe(1)
     })
-    it('flags a cluster where shielded_nodes is absent (default false)', () => {
+    it('flags a cluster that leaves enable_shielded_nodes out (its default differs across provider versions)', () => {
       const r = run('gke-shielded-nodes', [
         res(GcpResource.ContainerCluster, 'c', {}),
       ])
@@ -85,7 +85,7 @@ describe('evaluate — cisGcp v1.9 niche rules (ROADMAP #6)', () => {
     it('flags a cluster that explicitly disables shielded nodes', () => {
       const r = run('gke-shielded-nodes', [
         res(GcpResource.ContainerCluster, 'c', {
-          'shielded_nodes.enabled': lit(false),
+          enable_shielded_nodes: lit(false),
         }),
       ])
       expect(r.violations).toHaveLength(1)

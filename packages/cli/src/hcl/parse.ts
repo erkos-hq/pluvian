@@ -4,8 +4,9 @@ import { parse as hcl2json } from '@cdktf/hcl2json'
 import { Result, ok, err } from '../result/result'
 import { EngineError } from '../result/errors'
 import { traceLabel, tracePath, traceRootDir, traceRootPath } from './trace'
-import { bindCallArguments } from './call-args'
+import { bindCallArguments, callFromOutside } from './call-args'
 import { ROOT_SCOPE } from './unwritten'
+import { SharedTexts, TEXTS } from './outside'
 import {
   NormalizedResource,
   NormalizedOutput,
@@ -358,6 +359,12 @@ async function followModules(
         // An empty resolved collection (e.g. `for_each = toset([])`) →
         // no instances: skip silently (correct, like count=0).
         if (elements.length === 0) continue
+        const args = Object.entries(block).filter(
+          ([name]) => !MODULE_META.has(name),
+        )
+        // What may be set from outside the `.tf` files (`outside.ts`): the
+        // same for every element.
+        const fromOutside = callFromOutside(args, block.for_each, callerScope)
 
         for (const el of elements) {
           // Module scope: its own defaults/locals, then caller inputs win.
@@ -368,12 +375,7 @@ async function followModules(
           // they resolve in the caller's scope, never an enclosing call's
           // element (E1). The element itself is threaded in as each.* when
           // keyed; never when unkeyed (`call-args.ts`).
-          bindCallArguments(
-            moduleScope,
-            Object.entries(block).filter(([name]) => !MODULE_META.has(name)),
-            el,
-            callerScope,
-          )
+          bindCallArguments(moduleScope, args, el, callerScope, fromOutside)
           // Provider defaults for this module dir, merged with the inherited
           // chain: the child's own provider blocks (resolved against the
           // child's scope) override the inherited defaults on key conflicts.
@@ -567,6 +569,8 @@ export async function parseTf(
   const scope = buildScope(parsedFiles.value.map((p) => p.parsed))
   // A root variable with no default is set outside the `.tf` files (`unwritten.ts`).
   scope.set(ROOT_SCOPE, true)
+  // What each text names, shared by every scope of this root (`outside.ts`).
+  scope.set(TEXTS, new SharedTexts())
   // Provider default_tags/default_labels declared in this root dir — every
   // direct resource inherits them, and they're threaded into followed modules
   // (a child with no provider block inherits the root's defaults).

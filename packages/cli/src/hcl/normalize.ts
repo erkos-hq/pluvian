@@ -29,6 +29,7 @@ import {
   DECLARED,
   isUnwritten,
 } from './unwritten'
+import { ELEMENT_FROM_OUTSIDE, readsOutside } from './outside'
 
 /** hcl2json emits `{ resource: { type: { name: [block, ...] } } }`. */
 export interface Hcl2JsonRoot {
@@ -202,8 +203,15 @@ const asObject = (o: unknown): Record<string, unknown> =>
  * `${aws_s3_bucket.main.id}` → { type: 'aws_s3_bucket', name: 'main' }.
  * Captured at normalize time so the engine's association index can link
  * a child to its parent through `local`/`var` indirection without
- * needing scope access at evaluate time. Returns undefined for non-ref
- * expressions (literals, compound interpolations, function calls).
+ * needing scope access at evaluate time.
+ *
+ * It is the FIRST `${type.name` in the text, wherever it is: an expression
+ * that only starts with a resource reference — `"${aws_s3_bucket.b.id}-x"`,
+ * a conditional `${aws_x.a.n != "" ? aws_x.a.n : aws_x.b.n}` — is read as
+ * that one reference, and the others in it are not seen (ROADMAP, "A
+ * conditional that starts with a resource reference is read as a link").
+ * Undefined for a literal, a function call, or text whose first reference
+ * is a `var`/`local`/`data` one.
  */
 const RESOURCE_REF_AT_BOTTOM = /\$\{\s*([a-z][a-z0-9_]*)\.([A-Za-z0-9_-]+)/
 const refAtBottom = (raw: unknown): ResolvedRef | undefined => {
@@ -348,10 +356,13 @@ function tryEvalComparison(
  * `var.retention` has a default) — the chosen branch is resolved via
  * `resolveValue`, so ref chains, nested ternaries, and comparison locals
  * all resolve. Compound branch expressions (function calls, arithmetic)
- * stay unresolved. Returns the chosen NormalizedValue, or undefined for
- * ANYTHING else (compound conditions, non-ternary exprs, unresolvable
- * refs) so the caller falls through to the honest unresolved path — never
- * a guess, never a false verdict.
+ * stay unresolved. Returns the chosen branch as a literal — or, when a plain
+ * true/false written in the files (`outside.ts`) chose a branch that is a
+ * resource reference, that branch unresolved with its `resolvedRef`, so the
+ * association index links through it (2.5.0 dogfood review, fix 6). Returns
+ * undefined for ANYTHING else (compound conditions, non-ternary exprs,
+ * unresolvable refs) so the caller falls through to the honest unresolved
+ * path — never a guess, never a false verdict.
  */
 function tryEvalTernary(
   raw: string,
@@ -372,6 +383,12 @@ function tryEvalTernary(
   // Condition form 1: <ref> (==|!=) <scalar>  (inline compare — the original #16 path).
   const cm = /^(var|local)\.([A-Za-z0-9_-]+)\s*(==|!=)\s*(.+)$/.exec(cond)
   let chosen: string | undefined
+  // Whether a plain true/false value written in the files chose the branch
+  // (not a comparison, nothing that may be set from outside the files — a
+  // root variable's default, here or passed into a module: `outside.ts`):
+  // only then may a branch that is a resource reference stand for the whole
+  // conditional.
+  let chosenByWrittenBool = false
   if (cm) {
     const refKey = `${cm[1]}.${cm[2]}`
     const condScalar = parseHclScalar(cm[4]!)
@@ -404,6 +421,7 @@ function tryEvalTernary(
       if (refLit.kind !== 'literal' || typeof refLit.value !== 'boolean')
         return undefined
       bool = refLit.value
+      chosenByWrittenBool = !readsOutside(`\${${refKey}}`, scope)
     }
     chosen = bool ? trueB : falseB
   }
@@ -417,6 +435,16 @@ function tryEvalTernary(
   // unresolved (conservative — never a guess).
   const branchValue = resolveValue('$' + '{' + chosen + '}', scope, depth - 1)
   if (branchValue.kind === 'literal') return branchValue
+  // A branch that is a resource reference: the association index links
+  // through it (`resolvedRef`), as Terraform does. A comparison stays
+  // undecided — `==`/`!=` here compare values as written, without the type
+  // conversions Terraform applies (2.5.0 dogfood review, fix 6).
+  if (
+    chosenByWrittenBool &&
+    branchValue.kind === 'unresolved' &&
+    branchValue.resolvedRef
+  )
+    return branchValue
   return undefined
 }
 
@@ -2828,6 +2856,10 @@ export function normalize(
       // never returns null here (for_each !== undefined) and never returns []
       // (forEachIsEmpty already returned for empty), so the array is non-empty.
       const elements = expandForEach(block.for_each, scope) ?? []
+      // This block's `each.*` reads from outside when its `for_each` does
+      // (`outside.ts`), judged once in the enclosing scope — where `each.*`
+      // is still the module call's element, if any.
+      const fromOutside = readsOutside(block.for_each, scope)
       for (const el of elements) {
         // Per-instance scope: copy the caller's scope so each.* bindings are
         // isolated to this instance (do NOT mutate the shared scope).
@@ -2842,6 +2874,8 @@ export function normalize(
           instScope.set('each.value', el.value)
           instScope.set('each.key', el.key)
         }
+        // An unknown element is no written one either.
+        instScope.set(ELEMENT_FROM_OUTSIDE, el.unkeyed || fromOutside)
         const instanceKey = el.unkeyed ? undefined : el.key
         out.push(
           normalizeOne(
@@ -3048,6 +3082,7 @@ export function normalizeBindings(
       file,
       line: findVariableLine(rawText, name),
       sensitive,
+      ...(block.ephemeral === true ? { ephemeral: true as const } : {}),
       isLiteral: isScalarLiteral(block.default),
       type: typeof block.type === 'string' ? block.type : undefined,
     })

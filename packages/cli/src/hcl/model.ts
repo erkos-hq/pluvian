@@ -251,6 +251,9 @@ export interface NormalizedBinding {
   /** variable: `sensitive = true|false` (absent → false), or `'unresolved'`
    *  when the flag is a var ref. local: always false (no sensitive flag). */
   readonly sensitive: boolean | 'unresolved'
+  /** variable: `ephemeral = true` (Terraform 1.10+) — never written to state
+   *  or plan files. Absent otherwise. */
+  readonly ephemeral?: true
   /** true when the value is a plaintext literal (a scalar, not a `${ref}`).
    *  For `denyPlaintextLocalSecret` — a referenced secret is the safe pattern. */
   readonly isLiteral: boolean
@@ -273,7 +276,7 @@ export interface NormalizedBinding {
 export interface NormalizedBackend {
   /** Backend type (`s3`, `gcs`, `azurerm`, `local`, `remote`, …). */
   readonly type: string
-  /** `encrypt = true` (S3/GCS) → true; absent → false; a var ref → 'unresolved'.
+  /** `encrypt = true` (e.g. S3) → true; absent → false; a var ref → 'unresolved'.
    *  undefined when the backend type has no `encrypt` concept (e.g. `local`). */
   readonly encrypted?: boolean | 'unresolved'
   /** A dynamodb_table (state locking) declared? Absent → false. */

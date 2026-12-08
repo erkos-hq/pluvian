@@ -1,6 +1,17 @@
 import { describe, it, expect } from 'vitest'
-import { bindCallArguments, callArgument, UNKNOWN_ARGUMENT } from './call-args'
+import {
+  bindCallArguments,
+  callArgument,
+  callFromOutside,
+  UNKNOWN_ARGUMENT,
+} from './call-args'
 import type { ForEachElement, Scope } from './normalize'
+import {
+  argumentFromOutside,
+  ELEMENT_FROM_OUTSIDE,
+  SharedTexts,
+  TEXTS,
+} from './outside'
 
 const el = (key: string, value: unknown): ForEachElement => ({ key, value })
 /** `${<expr>}` — built without a template escape (CodeQL reads `\$` as a regexp escape). */
@@ -496,5 +507,88 @@ describe('callArgument — what it never does', () => {
     expect(Object.hasOwn(out, '__proto__')).toBe(true)
     expect(out['__proto__']).toBe('k')
     expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+  })
+})
+
+describe('callFromOutside', () => {
+  it('marks an argument too large to walk, without failing (the safe answer)', () => {
+    const big = Array.from({ length: 200_000 }, () => 'x')
+    const r = callFromOutside([['items', big]], undefined, new Map())
+    expect([...r.args]).toEqual(['items'])
+    expect(r.element).toBe(false)
+  })
+
+  // An argument's each.* is THIS call's element, never the one the caller
+  // itself was called with (E1).
+  it("judges an argument's each.* by this call's for_each alone", () => {
+    const enclosingFromOutside: Scope = new Map<string, unknown>([
+      [ELEMENT_FROM_OUTSIDE, true],
+    ])
+    const written = callFromOutside(
+      [['first', interp('each.value')]],
+      { x: true },
+      enclosingFromOutside,
+    )
+    expect([...written.args]).toEqual([])
+    expect(written.element).toBe(false)
+
+    const fromOutside = callFromOutside(
+      [['first', interp('each.value')]],
+      interp('var.envs'),
+      new Map<string, unknown>([
+        ['var.envs', { x: true }],
+        [argumentFromOutside('envs'), true],
+      ]),
+    )
+    expect([...fromOutside.args]).toEqual(['first'])
+    expect(fromOutside.element).toBe(true)
+  })
+
+  // A `for_each` is read where it is written: its each.* is the enclosing
+  // call's element, so the caller's mark judges it.
+  it("judges a for_each's each.* by the enclosing call's element", () => {
+    const enclosing = (mark: boolean): Scope =>
+      new Map<string, unknown>(mark ? [[ELEMENT_FROM_OUTSIDE, true]] : [])
+    const args = [['first', interp('each.value')]] as const
+    const fe = interp('each.value')
+    const marked = callFromOutside(args, fe, enclosing(true))
+    expect(marked.element).toBe(true)
+    expect([...marked.args]).toEqual(['first'])
+    expect(callFromOutside(args, fe, enclosing(false)).element).toBe(false)
+  })
+})
+
+describe('bindCallArguments — what may be set from outside', () => {
+  const args = [['first', true]] as const
+
+  it("marks a keyed element's each.* in the module when the for_each is from outside", () => {
+    const m: Scope = new Map()
+    bindCallArguments(m, args, el('x', true), new Map(), {
+      args: new Set(['first']),
+      element: true,
+    })
+    expect(m.get(ELEMENT_FROM_OUTSIDE)).toBe(true)
+    expect(m.get(argumentFromOutside('first'))).toBe(true)
+  })
+
+  it("passes the root's shared texts on to the module", () => {
+    const texts = new SharedTexts()
+    const m: Scope = new Map()
+    bindCallArguments(m, [], UNKEYED, new Map([[TEXTS, texts]]))
+    expect(m.get(TEXTS)).toBe(texts)
+  })
+
+  it('marks nothing for a call written in the files, or an unkeyed element', () => {
+    const written: Scope = new Map()
+    bindCallArguments(written, args, el('x', true), new Map())
+    expect(written.has(ELEMENT_FROM_OUTSIDE)).toBe(false)
+    expect(written.has(argumentFromOutside('first'))).toBe(false)
+
+    const unkeyed: Scope = new Map()
+    bindCallArguments(unkeyed, args, UNKEYED, new Map(), {
+      args: new Set(),
+      element: true,
+    })
+    expect(unkeyed.has(ELEMENT_FROM_OUTSIDE)).toBe(false)
   })
 })
