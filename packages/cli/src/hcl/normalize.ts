@@ -571,6 +571,9 @@ function resolveCidrList(raws: unknown[], scope: Scope): NormalizedValue[] {
   return out
 }
 
+/** The start of a function call: its name, then `(`. */
+const CALL_START = /^([a-z_][a-z0-9_]*)\s*\(/
+
 /**
  * CONSERVATIVE function-call evaluator — closes the ROADMAP "compound caller
  * inputs" gap for the four list-yielding Terraform built-ins that AI-generated
@@ -600,7 +603,7 @@ function tryEvalFunctionCall(
   let s = raw.trim()
   // hcl2json wraps function calls in `${...}`; accept both wrapped and bare.
   if (s.startsWith('${') && s.endsWith('}')) s = s.slice(2, -1).trim()
-  const m = /^([a-z_][a-z0-9_]*)\s*\(/.exec(s)
+  const m = CALL_START.exec(s)
   if (!m || m[1] === undefined) return undefined
   const fname = m[1]
   const args = callArgs(s, fname)
@@ -673,7 +676,7 @@ function resolveArgValue(
   const s = arg.trim()
   if (s.length === 0 || depth <= 0) return undefined
   // Nested function call — recurse via the evaluator.
-  if (/^[a-z_][a-z0-9_]*\s*\(/.test(s)) {
+  if (CALL_START.test(s)) {
     const v = tryEvalFunctionCall(s, scope, depth - 1)
     if (v?.kind === 'literal') return v.value
     return undefined
@@ -1456,12 +1459,15 @@ const ARG_REF = /^\$?\{?\s*(var|local)\.([A-Za-z0-9_-]+)\s*\}?$/
  * (an index, more of a template, an operator) changes what the value is, so
  * the call alone is not it: null. Null too when the text cannot be read
  * whole (an unterminated string or comment) or its brackets do not balance.
- * Used by the function-call evaluator (`tryEvalFunctionCall`) and by
- * `resolveMergeMap`.
+ * `fname` is a lowercase identifier, as `CALL_START` reads one; any other
+ * name gets null. Used by the function-call evaluator
+ * (`tryEvalFunctionCall`) and by `resolveMergeMap`.
  */
 function callArgs(value: string, fname: string): string[] | null {
-  const m = new RegExp(`^${fname}\\s*\\(`).exec(value)
-  if (!m) return null
+  // A fixed pattern, then the name compared: no regular expression is built
+  // from the text being read.
+  const m = CALL_START.exec(value)
+  if (m?.[1] !== fname) return null
   const read = codeMask(value)
   if (read === null) return null
   const args: string[] = []
@@ -1534,7 +1540,7 @@ function resolveMergeArg(
     return resolveMergeMap(scope.get(key), scope, depth - 1)
   }
   // Nested function call — recurse for merge; other functions degrade.
-  if (/^[a-z_][a-z0-9_]*\s*\(/.test(s)) {
+  if (CALL_START.test(s)) {
     return resolveMergeMap(s, scope, depth - 1)
   }
   return { map: {}, complete: false } // opaque (scalar, compound expr)
