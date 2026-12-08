@@ -67,20 +67,94 @@ package (which blocks consumers).
    rule catalog — fix with `npm run gen-docs`, stage the result, re-run.
    It is also wired into `.github/workflows/ci.yml` so CI is the
    non-bypassable backstop.
-7. **Commit the release prep** (version bump + CHANGELOG + ROADMAP +
-   any formatting fixes). If formatting fixes land in a *separate*
-   commit on top of the feature commit (as happened in v0.2.0), that is
-   fine — the tag points at the tip.
-8. **Tag `v<version>`** matching `package.json` exactly (`git tag v0.2.0`).
+7. **Run the dogfood** (DECISIONS 2026-12-03;
+   `packages/cli/dogfood/README.md`), from `packages/cli/`, before
+   committing the release prep:
+   - **Compare.** `npm run dogfood -- --compare` compares with
+     `dogfood/results/baseline.json`, which must come from the engine that
+     `HEAD`'s `dogfood/baseline.json` names (its `engine` field). If that
+     file is missing, from another engine, or recorded over other pins,
+     roots or repositories (exit 2, "the runs checked different inputs" or
+     "the runs cover different repositories"), record it with this block,
+     then compare again. It builds that engine in a worktree outside the
+     repository, which leaves this tree's uncommitted release prep alone,
+     and runs it over this tree's `repos.json`, so both runs check the same
+     inputs. It exits non-zero if anything fails, and removes the worktree
+     either way. The old engine's exit 1 (a repository it could not run)
+     still leaves a baseline; the compare then shows that repository as
+     `(engine): <error> -> ran`, marked `UNSAFE` when the new run has no
+     blocking violation there. That is expected for a repository this
+     release adds or re-pins. On any other repository it means the old
+     engine no longer runs there (often the environment, such as the Node
+     version), so the baseline cannot be trusted for it: find out why
+     before going on. Never make the baseline to compare with by running
+     `--record` in this tree: that would compare the engine being released
+     with itself.
+     ```bash
+     (
+       set -e
+       top="$(git rev-parse --show-toplevel)"
+       engine="$(git show HEAD:packages/cli/dogfood/baseline.json |
+         node -e 'console.log(JSON.parse(require("fs").readFileSync(0, "utf8")).engine)')"
+       [[ "$engine" =~ ^[0-9a-f]{7,40}$ ]] || { echo "not a commit: $engine" >&2; exit 1; }
+       full="$(git rev-parse --verify --quiet "$engine^{commit}" || true)"
+       [[ "$full" == "$engine"* ]] || { echo "unknown or ambiguous: $engine" >&2; exit 1; }
+       base="$(mktemp -d)/base"
+       git worktree add --detach -- "$base" "$full"
+       trap 'git worktree remove --force "$base"' EXIT
+       cp "$top/packages/cli/dogfood/repos.json" "$base/packages/cli/dogfood/"
+       (cd "$base/packages/cli" && npm ci --ignore-scripts &&
+         { npm run dogfood -- --record || [ $? = 1 ]; })
+       mkdir -p "$top/packages/cli/dogfood/results"
+       cp "$base/packages/cli/dogfood/results/baseline.json" "$top/packages/cli/dogfood/results/"
+     )
+     ```
+   - **Read the exit code.** 2: the run stopped with an error (a failed
+     fetch, a bad `repos.json` or `roots` pattern, a spec that does not
+     load, runs that cannot be compared); fix it and run again. 1: a
+     repository that did not run or no recorded baseline, to fix first,
+     or a move the script marks `UNSAFE` (fewer findings at some
+     strength, fewer checks run). An `UNSAFE` move is expected when it is
+     intended (a false-positive fix, a violation that becomes
+     could-not-evaluate, every finding of a rule whose message changed,
+     since rules are named by their message), and each needs a reason.
+   - **Classify** every violation that appeared or went away: real, on a
+     resource the root never creates, debatable, false positive. A
+     repository this release adds or re-pins is in both runs (the block
+     copies `repos.json`), so the compare does not list its violations:
+     classify them from `dogfood/results/latest.json`.
+   - **Record** with `npm run dogfood -- --record` before committing the
+     release prep, so `HEAD` is still a commit on `main`. Release prep
+     does not touch `packages/cli/src`, so that commit is the engine
+     being released. The `engine` it stores is what the next release
+     checks out, so it must stay on `main`: not `<sha>-dirty` (an
+     uncommitted change under `src`), and not a commit that exists only
+     on a branch (a squash merge drops it). If the release changes `src`,
+     merge that change first and record on `main`; if a `src` change
+     lands on `main` before the tag, compare and record again.
+   - **Update the numbers** if any finding moved or the totals changed,
+     everywhere they appear: both READMEs (the headline line and
+     "Credibility"), the ROADMAP status line and, while unpublished, the
+     launch posts (`docs/launch/launch-post.md`). Then stage those edits
+     and run step 6's gate again (`format:check` and `check-docs` read the READMEs;
+     `check-docs` compares them with the index).
+   - **Commit** `dogfood/baseline.json` (counts only) with the release
+     prep. `dogfood/results/` holds the per-finding detail about other
+     people's code and is never committed.
+8. **Commit the release prep** (version bump + CHANGELOG + ROADMAP +
+   dogfood baseline + any formatting fixes). If formatting fixes land in
+   a *separate* commit on top of the feature commit (as happened in
+   v0.2.0), that is fine — the tag points at the tip.
+9. **Tag `v<version>`** matching `package.json` exactly (`git tag v0.2.0`).
    The tag is what triggers the `publish` CI job. Never publish from an
    untagged or dirty tree.
-9. **Never publish with the npm `latest` dist-tag as an accident of
-   default `npm publish` behavior without confirming that's intended.**
-   Every publish goes to a specific version; `latest` dist-tag placement
-   is a separate, deliberate decision. See
-   `/docs/specs/03-distribution-and-cli.md` §"Version pinning" for why
-   `@latest` resolution is actively dangerous for a governance tool's
-   consumers — do not make it easier to depend on accidentally.
+10. **Never publish with the npm `latest` dist-tag as an accident of
+    default `npm publish` behavior without confirming that's intended.**
+    Every publish goes to a specific version; `latest` dist-tag placement
+    is a separate, deliberate decision. See
+    `/docs/specs/03-distribution-and-cli.md` §"Version pinning" for why
+    `@latest` resolution is actively dangerous for a governance tool's
+    consumers — do not make it easier to depend on accidentally.
 
 ## Pushing the release
 

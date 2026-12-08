@@ -11,8 +11,9 @@ npm run dogfood -- --record   # also save it as the baseline
 npm run dogfood -- --compare  # list every finding that changed since the baseline
 ```
 
-It exits 1 on a move toward unsafe or a repository that did not run. One flag
-at a time: recording first would leave nothing to compare with.
+It exits 1 on a move toward unsafe, a repository that did not run, or (with
+`--compare`) no recorded baseline, and 2 when the run stops with an error. One
+flag at a time: recording first would leave nothing to compare with.
 
 Each repository is checked with `coreSecurity` plus the CIS pack of its cloud,
 over the roots listed for it (`examples/*` are real module calls;

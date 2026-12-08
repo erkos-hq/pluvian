@@ -6,22 +6,27 @@
 
 ## Status at a glance
 
-*(refreshed 2026-12-01 — v2.4.4)*
+*(refreshed 2026-12-08 — 2.5.0, not yet released)*
 
-**144 rules across 8 presets** (`coreSecurity`, `cisAws`, `cisAzure`, `cisGcp`,
-`pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~1,100 resource/data
-types** (1,106 measured 2026-12-04; the "~3,200" printed here until then was
-wrong — the README and resource index now generate it) recognized across AWS, Azure, and GCP · **822 unit + 45 integration
-tests** · **0 false positives since dogfood round 6**, across 35+ real
-module repos (terraform-aws-modules, terraform-google-modules, Azure/,
-cloudposse) · 3 output formats (terminal, JSON, SARIF 2.1.0) · a working
-**graph layer** for multi-hop topology rules (e.g. "no DB in a public
-subnet") — the one class of control static per-resource tools don't cover ·
-since **v2.1.0** the engine is also a **public library** (`check` + report
-types from the package index) and ships an in-editor **VS Code extension**
-(`packages/vscode`, spec 11 — **published on the VS Code Marketplace AND
-Open VSX since v2.4.0/v2.4.1**: same staged-closure VSIX on both stores,
-covers Cursor/Windsurf/VSCodium; ignore Quick Fix shipped v2.4.0).
+**145 rules across 8 presets** (`coreSecurity`, `cisAws`, `cisAzure`,
+`cisGcp`, `pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~1,100
+resource/data types** (1,106 measured 2026-12-04; the "~3,200" printed here
+until then was wrong — the README and resource index now generate it)
+recognized across AWS, Azure, and GCP · **1,400 unit + 208 integration
+tests** · **dogfood, measured 2026-12-08 on 2.5.0** (`coreSecurity` + the
+cloud's CIS preset): 455 violations on 26 public Terraform repos pinned to a
+commit (344 roots), every one classified — 256 real, 194 on resources the
+root never creates, 3 debatable, 2 false positives; 2,866 could-not-evaluate
+(the "0 false positives across 35+ repos" printed here until then was not
+reproducible: DECISIONS 2026-12-03 and 2026-12-08) · 3 output formats
+(terminal, JSON, SARIF 2.1.0) · a working **graph layer** for multi-hop
+topology rules (e.g. "no DB in a public subnet") — the one class of control
+static per-resource tools don't cover · since **v2.1.0** the engine is also
+a **public library** (`check` + report types from the package index) and
+ships an in-editor **VS Code extension** (`packages/vscode`, spec 11 —
+**published on the VS Code Marketplace AND Open VSX since v2.4.0/v2.4.1**:
+same staged-closure VSIX on both stores, covers Cursor/Windsurf/VSCodium;
+ignore Quick Fix shipped v2.4.0).
 
 **Brand layer (2026-11/12):** the erkos identity is applied end-to-end —
 extension icon `/p` in real Red Hat Display glyph paths at 64% of canvas
@@ -831,6 +836,9 @@ Items 9–10 (round 2) introduced config-flag precision on
 vocabulary gaps that surfaced as `ungoverned`, and completed a full preset
 audit. **Convergence: 0 false positives from round 6 onward** across 25+ real
 module repos (terraform-aws-modules / terraform-google-modules / cloudposse).
+*(Not reproducible: the committed harness of 2.5.0 found 63 false positives
+in 535 violations before that release's fixes, and 2 after them — DECISIONS
+2026-12-08, "the dogfood review".)*
 
 ### Precision hardening — secret-detection rules (v1.9.4–v1.9.9, rounds 3–8)
 
@@ -914,17 +922,17 @@ Manager/ElastiCache), OpenSearch, and MSK are governed.
 
 Engine feature-complete for static HCL governance: 801 unit + 40 integration
 tests (90 unit files), 0 false positives since dogfood round 6 across 35+ real
-module repos, ~1,100 resource/data types recognized across AWS/Azure/GCP
-(corrected 2026-12-04 from "~3,200"), three
-output formats (terminal, JSON, SARIF 2.1.0), **144 rules across 8 presets
-including the v2 graph layer** (multi-hop dependency-graph rules — the first
-topology-aware static Terraform controls). **Repo + CI on GitHub**
-(public; since v2.0.0 `github.com/erkos-hq/pluvian`) — npm provenance attestations on
-every release, with a `gate` job the `publish` job depends on so a correctness
-regression can't ship.
-`coreSecurity` + the per-cloud CIS packs are the shipped baselines;
-`dotzen init --profile {startup,enterprise,regulated}` scaffolds a ready-to-go
-org spec (the same profiles that seed `examples/`).
+module repos (not reproducible — see the status line at the top), ~1,100
+resource/data types recognized across AWS/Azure/GCP (corrected 2026-12-04 from
+"~3,200"), three output formats (terminal, JSON, SARIF 2.1.0), **144 rules
+across 8 presets including the v2 graph layer** (multi-hop dependency-graph
+rules — the first topology-aware static Terraform controls). **Repo + CI on
+GitHub** (public; since v2.0.0 `github.com/erkos-hq/pluvian`) — npm provenance
+attestations on every release, with a `gate` job the `publish` job depends on
+so a correctness regression can't ship. `coreSecurity` + the per-cloud CIS
+packs are the shipped baselines; `dotzen init --profile
+{startup,enterprise,regulated}` scaffolds a ready-to-go org spec (the same
+profiles that seed `examples/`).
 
 **v1.9.28 → v1.9.37 (launch hardening):** graph-layer edge precision (NAT
 structural-ref override, CNE for opaque graph edges, list-edge traversal so
@@ -1261,9 +1269,11 @@ own-the-WASM future mitigation.
   `sensitive`" (15; never written to state or plan files), and the DynamoDB
   rule is now "DynamoDB tables must use a KMS key for encryption at rest"
   (a table is always encrypted with an AWS-owned key; `server_side_encryption
-  { enabled = true }` uses a KMS key). After the fixes the claims are
-  rewritten with the measured numbers (step 8f): both READMEs, the launch
-  post (not published yet) and this file's status line.
+  { enabled = true }` uses a KMS key). Step 8e2 made the 2 MSSQL findings
+  could-not-evaluate: 455 violations. ✅ The claims are rewritten with the
+  measured numbers (step 8f): both READMEs, the launch post (not published
+  yet), `demo/README.md`, `docs/user/README.md` and this file's status line;
+  `dogfood/baseline.json` is recorded on the engine they were measured on.
 - **Resources a root never creates are checked as if created** — OPEN,
   **2.6.0** (DECISIONS 2026-12-08, "the dogfood review"). `countIsZero`
   and `forEachIsEmpty` decide only a literal zero or empty collection, or
@@ -1271,7 +1281,8 @@ own-the-WASM future mitigation.
   var.attach_policy ? 1 : 0` is followed once. On the dogfood repos, 198
   of 535 violations are on resources the root never creates (examples that
   disable a module, a `create_*` flag that defaults to `false`, a
-  `for_each` over an empty map). The converse is a silent pass: a
+  `for_each` over an empty map; measured on `16aa4ba`, step 8d — on 2.5.0,
+  194 of 455). The converse is a silent pass: a
   protective resource behind such a `count` counts as present, so 22
   buckets with no access logging and 4 load balancers with no WAF
   association pass. A prototype (string scanning, not kept) evaluated
@@ -2525,7 +2536,7 @@ a strategic pivot — listed by category, not priority.
 > page live; design doc + @erkos/engyos npm reservation still to do).
 > Next ecosystem moves: launch post, engyos design doc.
 
-- **Dogfood breadth.** Run v1.9.20 across more real module repos (cloudposse, terraform-aws-modules, FaztWeb, etc.) and publish the noise-floor / catch-rate. The engine has had 0 false positives since round 6 across 35+ repos — broader data strengthens the adoption story.
+- **Dogfood breadth.** Run v1.9.20 across more real module repos (cloudposse, terraform-aws-modules, FaztWeb, etc.) and publish the noise-floor / catch-rate. The engine has had 0 false positives since round 6 across 35+ repos — broader data strengthens the adoption story. — ✅ **noise floor published (2.5.0, steps 8a and 8f)**: the committed harness (`packages/cli/dogfood/`, 26 repos pinned to a commit) and the classified counts in both READMEs; the "0 false positives" was not reproducible (see the status line). A catch rate is not measured: the run counts noise, not the violations the rules miss.
 - **Spec registry / community specs.** ✅ **DONE (v1.9.30-pre → v1.9.36):
   seeded `examples/` with three org-profile spec templates** — `startup/` (lean
   baseline + ownership tag), `enterprise/` (multi-cloud CIS + ownership
