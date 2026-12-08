@@ -3,10 +3,10 @@ import {
   MEMO,
   ROOT_SCOPE,
   argumentVerdict,
-  declared,
+  DECLARED,
   isUnwritten,
 } from './unwritten'
-import { RESERVED_UNKNOWN_VARIABLE, type Scope } from './normalize'
+import { RESERVED_UNKNOWN_VARIABLE, buildScope, type Scope } from './normalize'
 
 /** `${<expr>}` — built without a template escape (CodeQL reads `\$` as a regexp escape). */
 const interp = (expr: string): string => '${' + expr + '}'
@@ -24,7 +24,7 @@ function scope(
   { root = true }: { root?: boolean } = {},
 ): Scope {
   const s: Scope = new Map(Object.entries(bindings))
-  for (const a of RESOURCES) s.set(declared(a), true)
+  s.set(DECLARED, new Set(RESOURCES))
   if (root) s.set(ROOT_SCOPE, true)
   return s
 }
@@ -279,5 +279,32 @@ describe('isUnwritten — a module argument is judged where it is written', () =
     const s = child(true, `${'$'}{var.${RESERVED_UNKNOWN_VARIABLE}}`)
     s.set('local.pw', interp('var.pw'))
     expect(isUnwritten(interp('local.pw'), s)).toBe(true)
+  })
+})
+
+// A scope is copied for every `count`/`for_each` instance: an entry per
+// declared resource made 1,500 resources × 10 instances 2.5× slower than main.
+describe('buildScope — declarations', () => {
+  const module = (n: number) => ({
+    resource: {
+      aws_s3_bucket: Object.fromEntries(
+        Array.from({ length: n }, (_, i) => [`b${i}`, [{}]]),
+      ),
+    },
+    data: { aws_ssm_parameter: { s: [{}] } },
+  })
+
+  it('does not grow with the number of declared resources', () => {
+    const one = buildScope([module(1) as never])
+    const many = buildScope([module(200) as never])
+    expect(many.size).toBe(one.size)
+  })
+
+  it('still knows what is declared', () => {
+    const s = buildScope([module(3) as never])
+    s.set(ROOT_SCOPE, true)
+    expect(isUnwritten(interp('aws_s3_bucket.b2.id'), s)).toBe(true)
+    expect(isUnwritten(interp('data.aws_ssm_parameter.s.value'), s)).toBe(true)
+    expect(isUnwritten(interp('aws_s3_bucket.b3.id'), s)).toBe(false)
   })
 })

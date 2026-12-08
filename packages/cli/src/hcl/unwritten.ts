@@ -38,9 +38,19 @@ export const RESERVED_UNKNOWN_VARIABLE = '__pluvian_unknown_module_argument__'
 
 /** Set on a root module's scope (`parseTf`): an absent variable is unset there. */
 export const ROOT_SCOPE = 'pluvian:root'
-/** A resource (`type.name`) or data source (`data.type.name`) declared in the module. */
-export const declared = (address: string): string =>
-  `pluvian:declared:${address}`
+/**
+ * The resources (`type.name`) and data sources (`data.type.name`) the module
+ * declares, as one set: a scope is copied for every `count`/`for_each`
+ * instance, and one entry per declaration made those copies grow with the
+ * module (1,500 resources × 10 instances: 2.5× slower).
+ */
+export const DECLARED = 'pluvian:declared'
+
+function isDeclared(scope: Scope, address: string): boolean {
+  const set = scope.get(DECLARED)
+  return set instanceof Set && set.has(address)
+}
+
 /** The caller's verdict on the argument bound to `var.<name>`. */
 export const argumentVerdict = (name: string): string =>
   `pluvian:unwritten:var.${name}`
@@ -378,13 +388,13 @@ function reference(
     case 'data':
       return (
         steps.length >= 2 &&
-        scope.has(declared(`data.${first}.${steps[1] as string}`))
+        isDeclared(scope, `data.${first}.${steps[1] as string}`)
       )
     default:
       // A resource declared in this module. Anything else — a dynamic block's
       // iterator, a `for` variable, `module`, `path`, `self`, `count`,
       // `terraform` — is not shown.
-      return first !== undefined && scope.has(declared(`${root}.${first}`))
+      return first !== undefined && isDeclared(scope, `${root}.${first}`)
   }
 }
 

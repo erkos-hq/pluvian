@@ -26,7 +26,7 @@ import {
 import {
   MEMO,
   RESERVED_UNKNOWN_VARIABLE,
-  declared,
+  DECLARED,
   isUnwritten,
 } from './unwritten'
 
@@ -748,7 +748,10 @@ export { RESERVED_UNKNOWN_VARIABLE }
  */
 export function buildScope(roots: Hcl2JsonRoot[]): Scope {
   const scope: Scope = new Map()
-  scope.set(MEMO, new Map()) // shared by the copies made per instance
+  // Both shared by the copies made per instance, never copied entry by entry.
+  scope.set(MEMO, new Map())
+  const declarations = new Set<string>()
+  scope.set(DECLARED, declarations)
   for (const root of roots) {
     for (const [kind, prefix] of [
       ['resource', ''],
@@ -756,7 +759,7 @@ export function buildScope(roots: Hcl2JsonRoot[]): Scope {
     ] as const)
       for (const [type, byName] of Object.entries(asObject(root[kind])))
         for (const name of Object.keys(asObject(byName)))
-          scope.set(declared(`${prefix}${type}.${name}`), true)
+          declarations.add(`${prefix}${type}.${name}`)
     for (const [name, blocks] of Object.entries(root.variable ?? {})) {
       if (name === RESERVED_UNKNOWN_VARIABLE) continue
       const b = asObject(Array.isArray(blocks) ? blocks[0] : undefined)
