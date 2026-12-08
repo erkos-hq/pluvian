@@ -1,7 +1,8 @@
 # Gate corpus
 
-Terraform cases written by the step 7c gates (rounds 22–27), each checked by
-the real engine and compared with a recorded verdict. It is the fixed corpus
+Terraform cases written by the step 7c gates (rounds 22–27) and the 2.5.0
+gate round (step 8c, `cases-gate8c.json`), each checked by the real engine
+and compared with a recorded verdict. It is the fixed corpus
 of the gate criterion (`docs/DECISIONS.md`, 2026-12-07): **no case may move
 toward unsafe**:
 
@@ -31,7 +32,8 @@ nothing unless you pass `--init`.
 - `fixtures/baseline.json` — per case, how many checks passed, and how many
   violations (`v` block, `a` approval, `w` warn) and could-not-evaluate (`c`)
   results each rule, resource and file gave. Recorded from `main` at
-  `decac59`. Six cases record `ParseFailed`: most look like slips made while
+  `decac59`, re-recorded with the `denyLiteral` flip (2.5.0), which moved
+  1,784 cases (none toward unsafe); the step 8c cases were added on top. Six cases record `ParseFailed`: most look like slips made while
   writing them, so they test only that the parser rejects them.
 - `gate.corpus.ts` — the CI test. It has its own Vitest config, so it neither
   counts toward coverage nor runs with the unit suite.
@@ -44,8 +46,9 @@ Labelling the corpus against OpenTofu is step 10; until then the recorded
 
 ## What is not here
 
-- Most of the engine: the specs use 9 of its condition kinds. This guards the
-  area step 7c changed; the unit tests and the dogfood run cover the rest.
+- Most of the engine: the specs use 9 of its condition kinds, besides a few
+  step 8c cases that run whole presets. This guards the area steps 7c and 8
+  changed; the unit tests and the dogfood run cover the rest.
 - Large performance inputs (over 20 KB) are left out, so the corpus does not
   check the gate's time limits. Those are measured separately.
 - Duplicates (same spec, root and files) were dropped.

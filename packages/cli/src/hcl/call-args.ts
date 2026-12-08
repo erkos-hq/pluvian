@@ -45,6 +45,7 @@ import {
   type ForEachElement,
   type Scope,
 } from './normalize'
+import { argumentVerdict, isUnwritten } from './unwritten'
 
 /**
  * An argument whose value cannot be known statically. A reference to a
@@ -106,6 +107,24 @@ const ITERATION = /\beach\s*[.[]|\bcount\s*\.\s*index\b/
  */
 const mentionsIteration = (s: string): boolean =>
   (s.includes('${') || s.includes('%{')) && ITERATION.test(s)
+
+/**
+ * Whether any text in the raw value names `each.`, at any depth. Every
+ * instance of a call passes the same argument objects, so the answer for an
+ * object is remembered.
+ */
+const eachMentions = new WeakMap<object, boolean>()
+function mentionsEach(v: unknown): boolean {
+  if (typeof v === 'string') return v.includes('each.')
+  if (v === null || typeof v !== 'object') return false
+  const hit = eachMentions.get(v)
+  if (hit !== undefined) return hit
+  const out = Array.isArray(v)
+    ? v.some(mentionsEach)
+    : isPlainObject(v) && Object.values(v).some(mentionsEach)
+  eachMentions.set(v, out)
+  return out
+}
 
 /** A resolved literal that is safe to store as a raw scope value; `undefined` otherwise. */
 function inertLiteral(v: unknown): unknown {
@@ -405,6 +424,13 @@ export function callArgument(
  * pluvian convention of doc 08 tranche 5; none when unkeyed) into the called
  * module's scope, which already holds the module's own defaults and locals.
  * Last, the unknown's name is removed, in case a caller argument has it.
+ *
+ * With each argument goes the caller's verdict on whether it is written in the
+ * `.tf` files (`unwritten.ts`), judged on the caller's text in the caller's
+ * scope with this element bound. The module reads the verdict, not the bound
+ * value: that is the unknown for a caller variable with no value, and the
+ * caller's text for a compound it does not settle — both are judged wrongly
+ * in the module's scope.
  */
 export function bindCallArguments(
   moduleScope: Scope,
@@ -413,8 +439,13 @@ export function bindCallArguments(
   callerScope: Scope,
 ): void {
   const c = call(el, callerScope)
-  for (const [name, value] of args)
+  for (const [name, value] of args) {
     moduleScope.set(`var.${name}`, argumentOf(c, value))
+    // Only each.* differs between the two scopes, so an argument that never
+    // names it is judged without copying the caller's scope.
+    const scope = mentionsEach(value) ? c.callScope() : callerScope
+    moduleScope.set(argumentVerdict(name), isUnwritten(value, scope))
+  }
   // An `unkeyed` element has no each.*: binding a synthetic key would hand the
   // child a literal no rule objects to — a silent pass instead of
   // could-not-evaluate.

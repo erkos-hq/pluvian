@@ -112,10 +112,16 @@ describe('preset locks — denyLiteral (hardcoded credential)', () => {
         expect(v).toHaveLength(1)
         expect(v[0]!.effect).toBe(effect)
       })
-      it('passes when the value is a reference', () => {
-        const r = evaluate([rule], [res(type, 'r', { [attr]: ref() })])
+      it('passes a value shown not to be written in the .tf files', () => {
+        const unwritten = { ...ref(), notWritten: true } as const
+        const r = evaluate([rule], [res(type, 'r', { [attr]: unwritten })])
         expect(r.violations).toHaveLength(0)
         expect(r.passed).toBe(1)
+      })
+      it('cannot evaluate a value it could not read', () => {
+        const r = evaluate([rule], [res(type, 'r', { [attr]: ref() })])
+        expect(r.violations).toHaveLength(0)
+        expect(r.couldNotEvaluate).toHaveLength(1)
       })
     })
   }
