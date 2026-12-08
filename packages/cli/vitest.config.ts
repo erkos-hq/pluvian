@@ -4,6 +4,10 @@ export default defineConfig({
   test: {
     globals: false,
     environment: 'node',
+    // Each test file in its own process (Vitest 5's default, pinned): the
+    // merge timing test in src/hcl/normalize.functions.test.ts reads
+    // process.cpuUsage, which counts the whole process.
+    pool: 'forks',
     include: ['src/**/*.test.ts', 'tests/**/*.test.ts'],
     coverage: {
       provider: 'v8',

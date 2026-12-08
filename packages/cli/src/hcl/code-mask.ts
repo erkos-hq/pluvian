@@ -11,7 +11,8 @@
 /** Two copies of the text, the same length as it, so a position means the
  *  same in all three. */
 export interface CodeMask {
-  /** The text with its comments blanked: what the expression says. */
+  /** The text with its comments blanked: what the expression says. A block
+   *  comment's newlines go too, since HCL reads no line end in one. */
   readonly code: string
   /** `code` with the insides of strings, template interpolations and heredoc
    *  bodies blanked as well: the expression's own structure. A string's
@@ -52,10 +53,15 @@ const OTHER_SPACES =
 export function codeMask(text: string): CodeMask | null {
   const code = text.split('')
   const mask = text.split('')
-  // Newlines stay, so line structure does too.
-  const blank = (from: number, to: number, inCode: boolean): void => {
+  // Newlines stay, so line structure does too (`lines` false: they go).
+  const blank = (
+    from: number,
+    to: number,
+    inCode: boolean,
+    lines = true,
+  ): void => {
     for (let k = from; k < Math.min(to, text.length); k++) {
-      if (text[k] === '\n') continue
+      if (lines && text[k] === '\n') continue
       mask[k] = ' '
       if (inCode) code[k] = ' '
     }
@@ -107,7 +113,7 @@ export function codeMask(text: string): CodeMask | null {
     } else if (c === '/' && text[i + 1] === '*') {
       const end = text.indexOf('*/', i + 2)
       if (end === -1) return null
-      blank(i, end + 2, true)
+      blank(i, end + 2, true, false) // HCL reads no line end in it
       i = end + 2
     } else if (c === '<' && text[i + 1] === '<') {
       HEREDOC.lastIndex = i

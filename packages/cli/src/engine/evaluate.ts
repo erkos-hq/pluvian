@@ -516,12 +516,28 @@ function evalMustHaveTags(
   if (missing.length === 0) return { kind: 'pass' }
   // A `partial` set (e.g. merge(<literal>, var.tags)) proves presence but not
   // absence — a var arg may supply the missing key, so don't claim a
-  // violation; degrade honestly instead.
-  if (r.tags.kind === 'partial')
+  // violation; degrade honestly instead. Unless every key pluvian could not
+  // read starts with known text (`unknownPrefixes`): a tag that starts with
+  // none of it is provably absent.
+  if (r.tags.kind === 'partial') {
+    const prefixes = r.tags.unknownPrefixes
+    const open =
+      prefixes === undefined
+        ? missing
+        : missing.filter((t) => prefixes.some((p) => t.startsWith(p)))
+    if (open.length === missing.length)
+      return {
+        kind: 'cannotEvaluate',
+        reason: `tag(s) not in the resolvable portion (a var/merge arg may add them): ${missing.join(', ')}`,
+      }
+    const absent = missing.filter((t) => !open.includes(t))
+    const unknown =
+      open.length > 0 ? ` (could not evaluate: ${open.join(', ')})` : ''
     return {
-      kind: 'cannotEvaluate',
-      reason: `tag(s) not in the resolvable portion (a var/merge arg may add them): ${missing.join(', ')}`,
+      kind: 'violation',
+      detail: `missing tags: ${absent.join(', ')}${unknown}`,
     }
+  }
   return { kind: 'violation', detail: `missing tags: ${missing.join(', ')}` }
 }
 

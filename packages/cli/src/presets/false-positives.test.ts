@@ -783,6 +783,103 @@ describe('coreSecurity — function calls read from the .tf files', () => {
     expect(verdict(r)).not.toBe('pass')
   })
 
+  // Key-like text in a string, a heredoc or a nested object is not a tag the
+  // object sets (the silent pass this used to be).
+  it.each([
+    [
+      'a string',
+      '{ team = var.team, environment = "e", note = "cost_center = c" }',
+    ],
+    [
+      'a heredoc',
+      '{\n    team        = var.team\n    environment = "e"\n    note        = <<EOT\ncost_center = c\nEOT\n  }',
+    ],
+    [
+      'a nested object',
+      '{ team = var.team, environment = "e", meta = { cost_center = "c" } }',
+    ],
+    [
+      'a conditional with a block comment in it',
+      '{ team = var.team, environment = "e", x = var.c ? /*\n*/ "cost_center" : "y" }',
+    ],
+  ])('does not take a tag from %s', async (_, object) => {
+    const r = await check([tags()], bucket(`merge(${object})`))
+    expect(r.violations.map((v) => v.detail)).toEqual([
+      'missing tags: cost_center',
+    ])
+  })
+
+  it.each([
+    [
+      'quoted',
+      '{ "team" = var.team, "cost_center" = "c", environment = var.env }',
+    ],
+    [
+      'before a colon',
+      '{ team: var.team, cost_center: "c", environment: "e" }',
+    ],
+  ])('reads a tag key written %s', async (_, object) => {
+    const r = await check([tags()], bucket(`merge(${object})`))
+    expect(verdict(r)).toBe('pass')
+  })
+
+  // `"kubernetes.io/cluster/${var.name}"` is unknown, but it cannot be
+  // `cost_center`: the tag is missing (the EKS module's node security group,
+  // in the dogfood corpus).
+  it('reads a tag as missing when no template key can be it', async () => {
+    const r = await check(
+      [tags()],
+      bucket(
+        'merge({ team = var.team, environment = "e", "kubernetes.io/cluster/${var.name}" = "owned" })',
+      ),
+    )
+    expect(r.violations.map((v) => v.detail)).toEqual([
+      'missing tags: cost_center',
+    ])
+  })
+
+  // A `for` expression's iterator can look like a key: `cost_center :` in
+  // its body is a conditional, not an entry (a line end after `for`).
+  it('cannot evaluate tags a for expression sets', async () => {
+    const r = await check(
+      [tags()],
+      bucket(
+        'merge({ team = var.team, environment = "e" }, { for' +
+          '\n    cost_center, v in var.m : cost_center => v == "" ?\n    cost_center : v })',
+      ),
+    )
+    expect(verdict(r)).toBe('could-not-evaluate')
+  })
+
+  // `${~` strips the spaces before it: this key is `cost_center`.
+  it('reads a tag a strip marker joins as maybe set', async () => {
+    const r = await check(
+      [tags()],
+      bucket(
+        'merge({ team = var.team, environment = "e", "cost_  ${~ var.cc}" = "c" })',
+      ),
+    )
+    expect(verdict(r)).toBe('could-not-evaluate')
+  })
+
+  it('cannot evaluate a tag a template key can be', async () => {
+    const r = await check(
+      [tags()],
+      bucket(
+        'merge({ team = var.team, environment = "e", "cost_${var.x}" = "c" })',
+      ),
+    )
+    expect(verdict(r)).toBe('could-not-evaluate')
+  })
+
+  it('cannot evaluate a tag whose key is a template', async () => {
+    const r = await check(
+      [tags()],
+      bucket('merge({ team = var.team, environment = "e", "${var.k}" = "c" })'),
+    )
+    expect(verdict(r)).toBe('could-not-evaluate')
+  })
+
   // An indexed call is one element; pluvian does not index, so it cannot
   // say which: could-not-evaluate, where 2.4 read the call's list.
   it('cannot evaluate a password read from an indexed list call', async () => {

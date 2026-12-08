@@ -31,6 +31,7 @@ import {
 } from './unwritten'
 import { ELEMENT_FROM_OUTSIDE, readsOutside } from './outside'
 import { codeMask } from './code-mask'
+import { objectKeys } from './object-keys'
 
 /** hcl2json emits `{ resource: { type: { name: [block, ...] } } }`. */
 export interface Hcl2JsonRoot {
@@ -1442,10 +1443,6 @@ function egressFor(
   ]
 }
 
-// Object-literal keys (`ident = …`) in an HCL expression string. A single
-// `=` (not `==`/`>=`/etc.) is HCL's attribute-assignment operator, so this
-// reliably picks up flat map keys inside a `merge(...)` argument.
-const OBJECT_KEY = /([A-Za-z_][A-Za-z0-9_-]*)\s*=(?!=)/g
 // A whole argument that is exactly one `var.x` / `local.y` ref (optionally
 // `${…}`-wrapped). Only such TOP-LEVEL merge args contribute tag keys — refs
 // inside an object literal's *values* (e.g. `Ou = var.ou`) must not count.
@@ -1493,43 +1490,76 @@ function callArgs(value: string, fname: string): string[] | null {
 }
 
 /**
+ * A merged map, and what is known of its keys: `complete` when every key is
+ * in `map`. When not, `unknownPrefixes`, if present, bounds the others: each
+ * starts with one of them (a template key, `"kubernetes.io/cluster/${…}"`);
+ * absent, a key not in `map` can be anything. Never present and empty.
+ */
+export interface MergeResult {
+  map: Record<string, unknown>
+  complete: boolean
+  unknownPrefixes?: string[]
+}
+
+/**
+ * `map` with the keys an object did not let pluvian read (`objectKeys`'s
+ * `unknown`): complete when there are none; bounded when every one starts
+ * with known text.
+ */
+function withUnknownKeys(
+  map: Record<string, unknown>,
+  unknown: readonly string[],
+): MergeResult {
+  if (unknown.length === 0) return { map, complete: true }
+  return unknown.every((p) => p.length > 0)
+    ? { map, complete: false, unknownPrefixes: [...new Set(unknown)] }
+    : { map, complete: false }
+}
+
+/**
  * Resolve ONE `merge(...)` argument to a partial map result, or null.
  * Shared by `resolveMergeMap`. An arg may be: an object literal (`{ K = V }`),
  * a sole `var`/`local` reference, or a nested function call (merge or other).
- * Object literals carry their literal values when fully knowable; if any
- * value is a ref/compound, parseHclValue rejects the whole object and we fall
- * back to KEY-PRESENCE extraction (the partial-key semantic tags rely on: a
- * ref-valued key like `{ Ou = var.ou }` still proves Ou is present). Returns
- * `{map, complete}`: `complete` is true only when the arg is fully knowable
- * (merge only adds keys, so an incomplete arg means the merged set could grow).
+ * An object literal's keys are read at its own level (`objectKeys`), so text
+ * in a string, a heredoc or a nested object is not a key; its values are the
+ * literal ones when parseHclValue reads them all, and unknown (undefined)
+ * otherwise — a ref-valued key like `{ Ou = var.ou }` still proves Ou is
+ * present, the partial-key semantic tags rely on. Returns `{map, complete}`:
+ * `complete` is true only when the arg is fully knowable (merge only adds
+ * keys, so an incomplete arg means the merged set could grow): an object
+ * with a key pluvian cannot read (`(var.k) = …`, `"${var.k}" = …`) is not.
  */
 function resolveMergeArg(
   arg: string,
   scope: Scope,
   depth: number,
-): { map: Record<string, unknown>; complete: boolean } | null {
+): MergeResult | null {
   const s = arg.trim()
   if (s.length === 0) return { map: {}, complete: true }
-  // Object literal — prefer a full structural parse (value-producing); fall
-  // back to OBJECT_KEY presence when any value is a ref/compound. Either way
-  // the KEY SET is fully knowable (the identifiers are literal), so this arg
-  // is always `complete` for the key-presence purpose tags rely on — ref
-  // values make the VALUE unknowable (stored undefined), not the key presence.
+  // Object literal — the keys come from `objectKeys`, which reads them at
+  // the object's own level; ref values make a VALUE unknowable (stored
+  // undefined), not the key's presence. Text after the object (an index, an
+  // operator) makes the argument something else: nothing known.
   if (s[0] === '{') {
+    const read = objectKeys(s)
+    if (read === null) return { map: {}, complete: false }
     const parsed = parseHclValue(s)
-    if (
+    const values =
       parsed !== UNRESOLVED &&
       parsed &&
       typeof parsed === 'object' &&
       !Array.isArray(parsed)
-    ) {
-      return { map: { ...(parsed as Record<string, unknown>) }, complete: true }
-    }
-    // Ref-valued (or compound) entries — keep presence, values undefined.
-    const map: Record<string, unknown> = {}
-    for (const m of s.match(OBJECT_KEY) ?? [])
-      map[m.replace(/\s*=$/, '')] = undefined
-    return { map, complete: true }
+        ? (parsed as Record<string, unknown>)
+        : {}
+    // parseHclValue names a quoted key by its text between the quotes.
+    // `fromEntries` defines each key, `__proto__` included, as its own.
+    const map = Object.fromEntries(
+      read.keys.map(({ key, raw }) => [
+        key,
+        Object.hasOwn(values, raw) ? values[raw] : undefined,
+      ]),
+    )
+    return withUnknownKeys(map, read.unknown)
   }
   // Sole var/local ref — follow to its value and recurse (handles a ref whose
   // value is itself a merge expr or another ref chain).
@@ -1569,7 +1599,7 @@ export function resolveMergeMap(
   value: unknown,
   scope: Scope,
   depth = 8,
-): { map: Record<string, unknown>; complete: boolean } | null {
+): MergeResult | null {
   if (value === undefined) return { map: {}, complete: true }
   if (value && typeof value === 'object' && !Array.isArray(value))
     return { map: value as Record<string, unknown>, complete: true }
@@ -1590,18 +1620,29 @@ export function resolveMergeMap(
   if (/^merge\s*\(/.test(stripped)) {
     const args = callArgs(stripped, 'merge')
     if (args === null) return null
-    const merged: Record<string, unknown> = {}
+    // A Map adds each key once (later wins) and keeps `__proto__` a key.
+    const merged = new Map<string, unknown>()
     let complete = true
+    // What every key not in `merged` starts with; null: it can be anything.
+    let prefixes: Set<string> | null = new Set()
     for (const arg of args) {
       const sub = resolveMergeArg(arg, scope, depth - 1)
       if (sub === null) {
         complete = false // unresolvable — could add unknown keys
+        prefixes = null
         continue
       }
-      for (const [k, v] of Object.entries(sub.map)) merged[k] = v // later wins
-      if (!sub.complete) complete = false
+      for (const [k, v] of Object.entries(sub.map)) merged.set(k, v)
+      if (!sub.complete) {
+        complete = false
+        if (sub.unknownPrefixes === undefined) prefixes = null
+        else for (const p of sub.unknownPrefixes) prefixes?.add(p)
+      }
     }
-    return { map: merged, complete }
+    const map = Object.fromEntries(merged)
+    return complete || prefixes === null
+      ? { map, complete }
+      : { map, complete, unknownPrefixes: [...prefixes] }
   }
 
   return null // not a merge, not a ref, not an object → opaque
@@ -1609,19 +1650,23 @@ export function resolveMergeMap(
 
 /**
  * Keys known to be present on a tags value, and whether that set is
- * COMPLETE. Delegates to `resolveMergeMap` (the generalized merge resolver)
- * and projects to the key set. Returns `null` when nothing can be determined
- * (an unresolvable reference or an opaque expression) — which becomes
- * "could not evaluate".
+ * COMPLETE (when not, what the other keys start with, if known: see
+ * `MergeResult`). Delegates to `resolveMergeMap` (the generalized merge
+ * resolver) and projects to the key set. Returns `null` when nothing can be
+ * determined (an unresolvable reference or an opaque expression) — which
+ * becomes "could not evaluate".
  */
 function tagKeys(
   value: unknown,
   scope: Scope,
   depth = 8,
-): { keys: string[]; complete: boolean } | null {
+): { keys: string[]; complete: boolean; unknownPrefixes?: string[] } | null {
   const m = resolveMergeMap(value, scope, depth)
   if (m === null) return null
-  return { keys: Object.keys(m.map), complete: m.complete }
+  const keys = Object.keys(m.map)
+  return m.unknownPrefixes === undefined
+    ? { keys, complete: m.complete }
+    : { keys, complete: m.complete, unknownPrefixes: m.unknownPrefixes }
 }
 
 /**
@@ -1662,7 +1707,10 @@ function tagsOf(
       : { kind: 'unresolved' }
   }
   const keys = pdKeys.length > 0 ? [...new Set([...r.keys, ...pdKeys])] : r.keys
-  return r.complete ? { kind: 'resolved', keys } : { kind: 'partial', keys }
+  if (r.complete) return { kind: 'resolved', keys }
+  return r.unknownPrefixes === undefined
+    ? { kind: 'partial', keys }
+    : { kind: 'partial', keys, unknownPrefixes: r.unknownPrefixes }
 }
 
 /**

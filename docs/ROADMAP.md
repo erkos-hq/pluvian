@@ -1116,10 +1116,13 @@ own-the-WASM future mitigation.
   or parse in a worker that is replaced on failure — and give the
   extension's check a time limit that reports a failure instead of waiting
   forever.
-- **`eslint-plugin-security` in the lint gate** — OPEN (tooling). The
-  code-quality agent's description names it, but `packages/cli/eslint.config.js`
-  runs only typescript-eslint's recommended rules. Add the plugin, or fix the
-  agent's description.
+- ✅ **`eslint-plugin-security` in the lint gate** — DONE in 2.5.0 (step
+  8g): the agent's description is fixed. The plugin was dropped on purpose
+  with the ESLint 10 upgrade (it does not support ESLint 10, and ESLint 10
+  carried the `brace-expansion` DoS fix; CHANGELOG, "dependency security"),
+  and Semgrep in the security-scan agent and CI covers that ground (its
+  non-literal regexp rule is excluded on purpose: the `semgrep` job in
+  `ci.yml`). The code-quality agent now names typescript-eslint only.
 - **The `%{` stopgap and the narrow 7d** — OPEN, **2.5.1** (both failed the
   2.5.0 gate round, step 8c; DECISIONS 2026-12-07, "the 2.5.0 gate round").
   Built on the unmerged branch `feat/2.5.0-candidates`: `c8d400a` (stopgap)
@@ -1711,15 +1714,28 @@ How to read them on `main`:
   could-not-evaluate. (The ECS reader marks a `container_definitions` it
   cannot read to its end unresolved as a whole, so the flag is a guard
   there.)
-- **`merge(…)` drops a quoted key and still calls the key set complete** —
-  OPEN, a **false violation on a common shape** (pre-existing on `main`;
-  7c quality gate round 8; recommended soon). When an object argument holds
-  a ref or a template (`merge(local.common, { "Name" = "x-${var.env}" })`,
-  `merge({ "Owner" = var.o }, …)`), `resolveMergeArg` falls back to
-  `OBJECT_KEY`, which matches unquoted identifiers only, yet returns
-  `complete: true` — so `mustHaveTags('Name')` is a violation on a resource
-  that sets it. Fix: read quoted keys too (decoded, NFC), and return
-  `complete: false` for a key it cannot read (`"${var.k}" = …`).
+- ✅ **`merge(…)` drops a quoted key and still calls the key set complete** —
+  FIXED in 2.5.0 (step 8g; pre-existing on `main`; 7c quality gate round 8).
+  When an object argument held a ref or a template (`merge(local.common, {
+  "Name" = "x-${var.env}" })`), `resolveMergeArg` fell back to `OBJECT_KEY`,
+  which matched unquoted identifiers only, yet returned `complete: true`, so
+  `mustHaveTags('Name')` was a violation on a resource that sets it. An
+  object argument's keys now come from `hcl/object-keys.ts`, which reads
+  them as HCL does: a quoted key decoded and NFC-normalized (probed with
+  hcl2json), an identifier NFC-normalized too, as Terraform's `cty` string
+  is (hcl2json keeps it as written), `key: value` as well as `key =
+  value`. In an object argument of `merge(…)`, a
+  key it cannot read (`(var.k) = …`, `"${var.k}" = …`, a `for` expression,
+  whatever follows its `for`; `provider::ns::fn(…) = …`) makes the set
+  incomplete: the tag is could-not-evaluate, not missing (an object
+  hcl2json converts itself is the open entry below). A template key's text
+  before its first `${` or `%{` still bounds it (printable ASCII, less its
+  last character, since Terraform NFC-normalizes the whole key; a `${~`
+  takes the spaces before it off first, by Go's count, U+0085 included): `"kubernetes.io/cluster/${var.name}"` cannot be
+  `cost_center`, so that tag stays a violation (`TagsInfo.unknownPrefixes`;
+  without the bound, the dogfood's EKS node security group moved from 6
+  violations to could-not-evaluate). One fix with "`merge(…)` reads a key
+  from inside a string value" below.
 - **A `dynamic` block over a map does not collapse keys equal in NFC** —
   OPEN, INFO (pre-existing on `main`; 7c security gate round 9).
   `dynamicBlocks` / `dynamicInstances` iterate `Object.values(map)`, so
@@ -2373,17 +2389,58 @@ How to read them on `main`:
   name. The only possible effect is a wrong refusal (could-not-evaluate),
   and the setup needs a nested iterated call over a value pluvian refuses
   to write. Fix: read it in the call's own scope.
-- **`merge(…)` reads a key from inside a string value** — OPEN, a **silent
-  false pass** (pre-existing on `main`; 7c quality gate round 8). The same
-  `OBJECT_KEY` fallback scans the whole argument text, so `merge({ A =
-  var.x, B = "x C = y" }, …)` passes `mustHaveTags('C')`. Fix: match keys on
-  the code mask (strings and heredocs blanked) at the object's top level
-  only — one fix with "`merge(…)` drops a quoted key" above. The code mask
-  exists since 2.5.0 step 8e2 (`hcl/code-mask.ts`, used to split a call's
-  arguments); the key fallback does not read it yet, so a key-like line in
-  a heredoc body counts too (8e2's security gate, round 4), and so does a
-  nested object's key: `merge({ team = var.team, meta = { cost_center =
-  "c" } })` has `cost_center` (8e2's quality gate, round 5).
+- **An object hcl2json converts calls a key it cannot read a key** —
+  OPEN, INFO, pre-existing (2.5.0 step 8g's quality and security gates).
+  hcl2json converts an object written as a value (inside no expression but
+  another object or list) itself, and gives a key it cannot read as text:
+  `tags = { team =
+  var.team, (var.k) = "c" }`, or the same object in a `local` read by `tags
+  = local.t` or `merge(local.t, …)`, has the keys `team` and `${(var.k)}`,
+  and the set is called complete, so `mustHaveTags('cost_center')` is a
+  violation even when `var.k` is `"cost_center"` (a false violation, never
+  a pass: such a key always holds `${`). hcl2json also writes a literal `${`
+  in a key as `$${`, where the `merge(…)` reader gives Terraform's `${`.
+  Fix: read a key holding an unescaped `${` or `%{` as unknown, bounded by
+  its known text, as `object-keys.ts` does.
+- **Provider `default_tags` pluvian cannot read are dropped** — OPEN, INFO,
+  pre-existing (2.5.0 step 8g's security gate, round 2). With
+  `default_tags { tags = var.dt }` unresolved, a resource whose own tag set
+  is complete (or bounded) is flagged for a tag the provider may supply: a
+  false violation. Fix: an unread `default_tags` makes the resource's set
+  incomplete.
+- **`merge(…)` follows a `var`/`local` chain again at every use** — OPEN,
+  INFO, availability, pre-existing (2.5.0 step 8g's security gate, round 2).
+  `resolveMergeMap` does not remember a reference it resolved, so the cost
+  grows with the product of the fan-outs: three levels of 200 in a 6 KB file
+  take 2.3 s (`main` too). Related (8g's quality gate, round 3): many
+  resources reading one large merged `local` cost about 1.4 times `main`
+  (5,000 arguments × 100 resources: 1.0 s, `main` 0.74 s), since each
+  argument's keys are now read as well as its values; a constant factor.
+  Fix: remember each resolved reference per scope.
+- **A tag set to `null` counts as set** — OPEN, INFO, to check
+  (pre-existing; 2.5.0 step 8g's quality gate, round 3). `merge({ team =
+  null, … })` and `tags = { team = null }` pass `mustHaveTags('team')`.
+  Terraform keeps the key, with a null value; if the provider then sends no
+  tag (not checked), this is a silent pass. Fix, if so: a key whose value
+  is the literal `null` does not count.
+- ✅ **`merge(…)` reads a key from inside a string value** — FIXED in 2.5.0
+  (step 8g; a **silent false pass**, pre-existing on `main`; 7c quality gate
+  round 8). The `OBJECT_KEY` fallback scanned the whole argument text, so
+  `merge({ A = var.x, B = "x C = y" }, …)` passed `mustHaveTags('C')`; a
+  key-like line in a heredoc body counted too (8e2's security gate, round
+  4), and so did a nested object's key (8e2's quality gate, round 5).
+  `objectKeys` reads keys on the code mask, at the object's own level, at
+  the start of an entry (after `{`, a comma or a line's end). Writing it
+  found one more: a newline inside a block comment or a string's
+  interpolation is not a line end for HCL, so `x = var.c ? /*\n*/
+  "cost_center" : "y"` would have started an entry at `"cost_center"`.
+  The reader jumps over strings and heredocs, and `codeMask` now blanks a
+  block comment's newlines (HCL reads none there; probed with hcl2json:
+  `{ a = "1" /*\n*/ b = "2" }` is "Missing attribute separator"). Also: an
+  object argument with text after it (`{ dev = {…} }[var.env]`, `{…} == {}
+  ? … : …`) is now unknown, not the object (half of "A list or object
+  literal in a function argument ignores text after it" below, for
+  `merge(…)` only).
 - ✅ **`merge(…)` counts a key written in a comment** — FIXED in 2.5.0
   (step 8e2; found by its security gate, round 3; pre-existing on `main`).
   hcl2json hands an unconverted expression back with its comments, and the
@@ -2391,7 +2448,8 @@ How to read them on `main`:
   "a" })` passed `mustHaveTags('Owner')`. A call's arguments now come back
   with their comments blanked (`code-mask.ts`).
 - **A list or object literal in a function argument ignores text after
-  it** — OPEN, pre-existing (step 8e2's quality gate, round 3).
+  it** — OPEN, pre-existing (step 8e2's quality gate, round 3; an object
+  argument of `merge(…)` is fixed in 2.5.0 step 8g).
   `resolveArrayLiteral` and the object parse read the first literal and
   drop the rest of the argument: `toset(["a"] == ["b"] ? ["x"] : ["y"])`
   resolves to `["a"]`. The same "the call must be the whole value" rule
@@ -2402,8 +2460,9 @@ How to read them on `main`:
   `resolveArrayLiteral` and `splitTopLevelEntries` track quotes on their
   own and do not see heredocs: `tolist(["${<<EOT\nx", "api", "y\nEOT\n}"])`
   is one element for Terraform, three for pluvian, so `listMustInclude`
-  can pass. Fix: split elements on the code mask (`code-mask.ts`), with
-  the key fallback's fix.
+  can pass. Fix: split elements on the code mask (`code-mask.ts`), as
+  `object-keys.ts` reads an object's entries (left for 2.6.0 when the key
+  fallback was fixed in 2.5.0 step 8g).
 - **A quoted value keeps its escape backslashes** — OPEN, INFO,
   pre-existing (step 8e2's quality gate, round 3). `parseHclScalar` returns
   `a\")b` for `"a\")b"`; Terraform reads `a")b`. It reads a conditional's
