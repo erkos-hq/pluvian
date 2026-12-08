@@ -1179,6 +1179,70 @@ own-the-WASM future mitigation.
   where it already has the type (the repo does this often in tests);
   `isDeclared` sits inside the block of scope-key constants in
   `unwritten.ts`.
+- **The false positives the 2.5.0 dogfood review found** — OPEN, **2.5.0**
+  (step 8e; DECISIONS 2026-12-08, "the dogfood review"). Of 535 violations
+  on the dogfood repos, 63 are false (31 places in the code), from six
+  causes; the fix for each needs a violating and a passing case.
+  1. `cisAws` "S3 buckets must block public ACLs" checks
+     `block_public_acls` on `aws_s3_bucket`; the attribute belongs to
+     `aws_s3_bucket_public_access_block` (as `pciDss` already checks it), so
+     every bucket fails, even one whose access block blocks everything (23).
+  2. `requireEncryptedBackend` reads only the S3 backend's `encrypt`; a
+     `gcs` (or `azurerm`) backend, always encrypted at rest, fails (19).
+  3. `denyInsensitiveVariable`'s name pattern matches names ending in
+     `_version` (a write-only argument's counter) or `_special` (a set of
+     characters) (13). Two more name secret IDs; no name rule can tell
+     them apart, so the message should say which word matched and how to
+     waive it (`# pluvian:ignore: <reason>`).
+  4. `mustBeFalse` / `mustBeTrue` fail an attribute that is not set, where
+     the provider's default is the safe value: MSSQL `minimum_tls_version`,
+     container registry `admin_enabled`, GKE `enable_legacy_abac` (4). Let a
+     rule pass an absent attribute only where the default is the same in
+     every supported provider version.
+  5. `GcpAttribute.ShieldedNodesEnabled` is `shielded_nodes.enabled`, not an
+     attribute; the provider's is `enable_shielded_nodes` (1).
+  6. `mustHaveAssociated` misses a link through a conditional
+     (`local.repo = var.create ? aws_ecr_repository.this[0].id :
+     var.repo`) and gives a definite violation (1); `denyIfAssociated`
+     passes the same shape silently. `refAtBottom` takes the first
+     reference of the text, here `var.create`. Fix: where a plain true/false
+     condition decides the conditional, follow the branch it takes; where
+     nothing decides it, a link through it is could-not-evaluate for every
+     resource it names. Leave comparisons undecided: `tryEvalTernary`
+     compares values as written, without Terraform's type conversions, and a
+     prototype that followed the branch a comparison chose picked the wrong
+     one in about 70 corpus cases (`gate22q`, `gate23q`).
+
+  Also for 2.5.0: a variable marked `ephemeral = true` passes "must be
+  `sensitive`" (15; never written to state or plan files), and the
+  DynamoDB rule's message says it asks for a customer-managed key (a table
+  is always encrypted with an AWS-owned one). After the fixes the claims
+  are rewritten with the measured numbers (step 8f): both READMEs, the
+  launch post (not published yet) and this file's status line.
+- **Resources a root never creates are checked as if created** — OPEN,
+  **2.6.0** (DECISIONS 2026-12-08, "the dogfood review"). `countIsZero`
+  and `forEachIsEmpty` decide only a literal zero or empty collection, or
+  one plain reference; `count = local.create_role &&
+  var.attach_policy ? 1 : 0` is followed once. On the dogfood repos, 198
+  of 535 violations are on resources the root never creates (examples that
+  disable a module, a `create_*` flag that defaults to `false`, a
+  `for_each` over an empty map). The converse is a silent pass: a
+  protective resource behind such a `count` counts as present, so 22
+  buckets with no access logging and 4 load balancers with no WAF
+  association pass. A prototype (string scanning, not kept) evaluated
+  true/false logic — `&&`, `||`, `!`, parentheses, `== null`, `!= null`,
+  with `false && <unknown>` false — in `count`, `for_each`, module
+  arguments and `{ for … in … if … }`: never-created findings 198 → 2
+  (the 2 need `length()` or a text comparison), those 26 silent passes
+  became violations, nothing else moved, the corpus did not move, and the
+  resource instances checked fell from 10,205 to 5,354 (5,563 when a root
+  variable's default does not decide). Build it on Direction 2's
+  evaluator (step 10), not on string scanning. Decided: a root variable's
+  default does not decide (a `.tfvars` file can override it; 14 left
+  instead of 2), and a finding on a resource whose `count` pluvian cannot
+  decide names the condition ("applies only when …"). A wrong decision
+  skips a resource silently, so its gate round needs labelled cases for
+  the null checks and the short-circuit.
 
 **Open — low priority:**
 
