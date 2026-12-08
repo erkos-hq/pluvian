@@ -6,7 +6,7 @@
 
 ## Current state (v1.9.37, 2026-08-05)
 
-- **Repo:** `github.com/ealmachado-eng/dotzen` (public). `origin` = GitHub. `gh` CLI is NOT installed — use the GitHub web API or `npm view` for verification.
+- **Repo:** `dotzen` on a personal GitHub account (public; transferred to `github.com/erkos-hq/pluvian` at v2.0.0). `origin` = GitHub. `gh` CLI is NOT installed — use the GitHub web API or `npm view` for verification.
 - **npm:** `@dotzen/dotzen@1.9.37` latest, published via GitHub OIDC + SLSA provenance. **npm no-republish:** once a version number is published (even if unpublished), npm blocks republishing it. Always use a fresh version number after any publish.
 - **CI:** `.github/workflows/ci.yml` (Node 24, 801 unit + 40 integration + check-docs + semgrep + gitleaks) — does NOT fire on tags (release.yml owns those). `release.yml` (Node 24 / npm 11, trusted publishing, `--provenance`) has a `gate` job + `publish needs: [gate]`. **Trusted publishing requires Node 24 / npm 11** — Node 20 / npm 10.x silently fails the OIDC token exchange. Don't lower it.
 - **Renovate:** onboarded, majors-gated. **typescript major BLOCKED** (`enabled: false` — typescript-eslint doesn't support TS 7 yet; typescript-eslint#10940). Actions majors approved & merged (#6: actions v5→v7, gitleaks v2→v3). TS/deps patch PRs auto-merge. brace-expansion DoS fix already on main via `npm audit fix`. Config is `config:recommended` with no explicit schedule → Mend app ~hourly; existing PRs rebase automatically.
@@ -61,7 +61,7 @@
 ## How to resume
 
 ```bash
-cd /Users/ealmachado/projects/dotzen
+cd dotzen                         # your clone
 git pull origin main
 # verify state:
 npm view @dotzen/dotzen version   # should be 1.9.37
@@ -183,7 +183,7 @@ Then read `docs/ROADMAP.md` (remaining items + dogfood log) + this file (session
 1. Create GitHub org **erkos-hq**; create npm org **erkos**; optionally register **erkos.dev**.
 2. Transfer repo → `erkos-hq/pluvian`; `git remote set-url origin https://github.com/erkos-hq/pluvian.git`.
 3. Register Trusted Publisher on npm: `@erkos/pluvian`, owner=erkos-hq, repo=pluvian, workflow=release.yml (else publish fails ENEEDAUTH at tag time).
-4. Open PR: `https://github.com/ealmachado-eng/dotzen/compare/main...rebrand/v2` → squash-merge AFTER the transfer (so new links resolve on landing).
+4. Open a PR from `rebrand/v2` into `main` on the pre-transfer repository; squash-merge it AFTER the transfer (so new links resolve on landing).
 5. Phase E: tag `v2.0.0` → publish w/ provenance → verify → `npm deprecate @dotzen/dotzen@*` → re-record demo GIF (demo.tape updated; the gif still shows old output) → launch post rewrite/post.
 - Note: VS Code extension P1 (spec 11) unblocks after merge.
 

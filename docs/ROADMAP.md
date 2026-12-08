@@ -919,7 +919,7 @@ module repos, ~1,100 resource/data types recognized across AWS/Azure/GCP
 output formats (terminal, JSON, SARIF 2.1.0), **144 rules across 8 presets
 including the v2 graph layer** (multi-hop dependency-graph rules — the first
 topology-aware static Terraform controls). **Repo + CI on GitHub**
-(`github.com/ealmachado-eng/dotzen`, public) — npm provenance attestations on
+(public; since v2.0.0 `github.com/erkos-hq/pluvian`) — npm provenance attestations on
 every release, with a `gate` job the `publish` job depends on so a correctness
 regression can't ship.
 `coreSecurity` + the per-cloud CIS packs are the shipped baselines;

@@ -520,10 +520,10 @@ Docs — **no engine change.** Fixes the README links on npmjs.com.
 ### Fixed — README links on npm
 
 Relative links (`./examples/`, `./docs/...`) resolve on GitHub but 404 on
-npmjs.com (no repo context). Converted all 12 to absolute
-`github.com/ealmachado-eng/dotzen` URLs (files → `blob/main`, dirs →
-`tree/main`) so they work on both surfaces. With 1.9.34 (ASCII diagrams) this
-completes the npm README audit (mermaid / relative links / raw HTML all clear).
+npmjs.com (no repo context). Converted all 12 to absolute GitHub URLs (files
+→ `blob/main`, dirs → `tree/main`) so they work on both surfaces. With 1.9.34
+(ASCII diagrams) this completes the npm README audit (mermaid / relative
+links / raw HTML all clear).
 
 ### No spec DSL API changes · no rule changes · 144 rules across 8 presets
 
@@ -967,11 +967,11 @@ test (40 integration total). Gate: 769 unit + 40 integration, 0 regressions.
 > actual first release published from GitHub via trusted publishing with
 > provenance. Same content as the intended 1.9.24.
 
-Meta — the project moved from **GitLab to GitHub** (`github.com/ealmachado-eng/dotzen`, public). No engine, DSL, or rule change for consumers; the package behaves identically. The move unblocks two operational wins and re-homes the CI:
+Meta — the project moved from **GitLab to GitHub** (public; since v2.0.0 `github.com/erkos-hq/pluvian`). No engine, DSL, or rule change for consumers; the package behaves identically. The move unblocks two operational wins and re-homes the CI:
 
 ### Changed — repository home + CI
 
-- **Canonical repo** is now `github.com/ealmachado-eng/dotzen` (was `gitlab.com/governance-tools/dotzen`). `package.json` (`repository`/`homepage`/`bugs`), the README Docs links, the CLI's SARIF `informationUri`, and the onboarding/skill docs all point at GitHub. The GitLab repo is archived (read-only) after this release publishes from GitHub.
+- **Canonical repo** is now on GitHub (was `gitlab.com/governance-tools/dotzen`; since v2.0.0 `github.com/erkos-hq/pluvian`). `package.json` (`repository`/`homepage`/`bugs`), the README Docs links, the CLI's SARIF `informationUri`, and the onboarding/skill docs all point at GitHub. The GitLab repo is archived (read-only) after this release publishes from GitHub.
 - **CI** moved from `.gitlab-ci.yml` (GitLab CI) to `.github/workflows/` (GitHub Actions): `ci.yml` (the test/security gate — typecheck, lint, format, test, integration, coverage, check-docs, npm-audit, semgrep, gitleaks) and `release.yml` (publish on `v*` tags). The `.gitlab-ci.yml` file is kept in-tree as a historical reference; the consumer-facing CI templates (`src/templates/ci-templates.ts`) still ship both GitHub Actions + GitLab CI for consumers.
 - **npm trusted publishing** reconfigured for GitHub: the publish workflow uses GitHub OIDC (`permissions: id-token: write`) instead of the GitLab OIDC `id_tokens` block. No stored `NPM_TOKEN` either way.
 

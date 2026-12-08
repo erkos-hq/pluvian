@@ -10,8 +10,9 @@
  * the /p bbox height fills (default 0.58). Try a few, then preview:
  *   open icon-preview.html
  *
- * Rasterization: sharp (resolved from the erkos-dev checkout — pluvian has
- * no raster dep; adjust ICON_RASTERIZER below if that moves).
+ * Rasterization: sharp, and the brand font, from the erkos-dev checkout —
+ * pluvian has no raster dep. It is looked for beside this repository; set
+ * ERKOS_DEV_DIR to its path if it lives elsewhere.
  */
 import { createRequire } from 'module'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -25,10 +26,13 @@ const FILL_RATIO = Number(process.argv[2] ?? 0.58)
 
 const require = createRequire(import.meta.url)
 const opentype = require('opentype.js') // devDep of this package
-const sharp = require('/Users/ealmachado/projects/erkos-dev/node_modules/sharp')
+// An absolute path either way; an empty ERKOS_DEV_DIR counts as unset.
+const ERKOS_DEV = process.env.ERKOS_DEV_DIR
+  ? path.resolve(process.env.ERKOS_DEV_DIR)
+  : path.join(pkgRoot, '..', '..', '..', 'erkos-dev')
+const sharp = require(path.join(ERKOS_DEV, 'node_modules', 'sharp'))
 
-const TTF =
-  '/Users/ealmachado/projects/erkos-dev/brand/fonts/RedHatDisplay-Bold.ttf'
+const TTF = path.join(ERKOS_DEV, 'brand', 'fonts', 'RedHatDisplay-Bold.ttf')
 const font = opentype.parse(readFileSync(TTF))
 
 // Serialize Path commands with our own rounding — do NOT use
