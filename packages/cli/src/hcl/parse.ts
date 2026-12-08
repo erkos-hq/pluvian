@@ -5,6 +5,7 @@ import { Result, ok, err } from '../result/result'
 import { EngineError } from '../result/errors'
 import { traceLabel, tracePath, traceRootDir, traceRootPath } from './trace'
 import { bindCallArguments } from './call-args'
+import { ROOT_SCOPE } from './unwritten'
 import {
   NormalizedResource,
   NormalizedOutput,
@@ -564,6 +565,8 @@ export async function parseTf(
 
   // Build the cross-file var/local scope, then normalize direct resources.
   const scope = buildScope(parsedFiles.value.map((p) => p.parsed))
+  // A root variable with no default is set outside the `.tf` files (`unwritten.ts`).
+  scope.set(ROOT_SCOPE, true)
   // Provider default_tags/default_labels declared in this root dir — every
   // direct resource inherits them, and they're threaded into followed modules
   // (a child with no provider block inherits the root's defaults).

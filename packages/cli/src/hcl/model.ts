@@ -40,6 +40,12 @@ export type NormalizedValue =
       readonly kind: 'unresolved'
       readonly expr: string
       readonly resolvedRef?: ResolvedRef
+      /**
+       * Shown not to be written in the `.tf` files (`unwritten.ts`): a
+       * resource or data reference, a variable with no value, or built only
+       * from those. Set on resource attributes; `denyLiteral` passes only these.
+       */
+      readonly notWritten?: true
     }
 
 export interface IngressRule {

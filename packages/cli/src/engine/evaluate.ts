@@ -1070,19 +1070,41 @@ function evalDenyPlaintextEnvSecrets(
 
 /**
  * Flag a hardcoded literal where a reference belongs (e.g. a secret).
- * Inverts the usual semantics: a *literal* is the violation; an
- * *unresolved* reference (var/data) is the desired state and passes;
- * absent passes (nothing set here).
+ * Inverts the usual semantics: a *literal* is the violation; a value shown
+ * not to be written in the `.tf` files (`notWritten`: a resource or data
+ * reference, a variable with no value, or built only from those) passes;
+ * absent passes (nothing set here). Anything else may be a constant pluvian
+ * cannot read: could-not-evaluate, never a silent pass (2.5.0, the flip).
+ * Repeated blocks put an attribute in `lists`: every item is judged.
  */
 function evalDenyLiteral(
   c: DenyLiteral,
   r: NormalizedResource,
 ): ConditionOutcome {
-  const offending = c.attrs.filter((a) => r.attributes[a]?.kind === 'literal')
+  const offending: string[] = []
+  const unread: string[] = []
+  for (const a of c.attrs) {
+    const list = r.lists?.[a]
+    const values =
+      list === undefined
+        ? [r.attributes[a]]
+        : list.kind === 'resolved'
+          ? list.items
+          : [undefined]
+    if (list?.kind === 'unresolved') unread.push(a)
+    if (values.some((v) => v?.kind === 'literal')) offending.push(a)
+    else if (values.some((v) => v?.kind === 'unresolved' && !v.notWritten))
+      unread.push(a)
+  }
   if (offending.length > 0)
     return {
       kind: 'violation',
       detail: `hardcoded value — use a reference: ${offending.join(', ')}`,
+    }
+  if (unread.length > 0)
+    return {
+      kind: 'cannotEvaluate',
+      reason: `cannot show ${unread.join(', ')} is not written in the .tf files: only a resource or data reference, a variable with no value, or a value built from those alone passes`,
     }
   return { kind: 'pass' }
 }

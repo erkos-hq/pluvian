@@ -23,6 +23,12 @@ import {
   NormalizedTerraformSettings,
   NormalizedBackend,
 } from './model'
+import {
+  MEMO,
+  RESERVED_UNKNOWN_VARIABLE,
+  declared,
+  isUnwritten,
+} from './unwritten'
 
 /** hcl2json emits `{ resource: { type: { name: [block, ...] } } }`. */
 export interface Hcl2JsonRoot {
@@ -734,17 +740,23 @@ export function resolveListExpr(
   return undefined
 }
 
-/**
- * The variable name pluvian reserves for an unknown module argument
- * (`call-args.ts`, `UNKNOWN_ARGUMENT` = `${var.<this>}`). It is never bound in
- * any scope: a declaration of that name would give every unknown a value.
- */
-export const RESERVED_UNKNOWN_VARIABLE = '__pluvian_unknown_module_argument__'
+export { RESERVED_UNKNOWN_VARIABLE }
 
-/** Collect `variable` defaults and `locals` from all parsed files. */
+/**
+ * Collect `variable` defaults and `locals` from all parsed files, and which
+ * resources and data sources the module declares (`unwritten.ts`).
+ */
 export function buildScope(roots: Hcl2JsonRoot[]): Scope {
   const scope: Scope = new Map()
+  scope.set(MEMO, new Map()) // shared by the copies made per instance
   for (const root of roots) {
+    for (const [kind, prefix] of [
+      ['resource', ''],
+      ['data', 'data.'],
+    ] as const)
+      for (const [type, byName] of Object.entries(asObject(root[kind])))
+        for (const name of Object.keys(asObject(byName)))
+          scope.set(declared(`${prefix}${type}.${name}`), true)
     for (const [name, blocks] of Object.entries(root.variable ?? {})) {
       if (name === RESERVED_UNKNOWN_VARIABLE) continue
       const b = asObject(Array.isArray(blocks) ? blocks[0] : undefined)
@@ -1808,6 +1820,14 @@ function collectNestedBlocks(
   }
 }
 
+/** A resource attribute's value, marked when it is shown not written (`unwritten.ts`). */
+function attributeValue(raw: unknown, scope: Scope): NormalizedValue {
+  const v = resolveValue(raw, scope)
+  return v.kind === 'unresolved' && isUnwritten(raw, scope)
+    ? { ...v, notWritten: true }
+    : v
+}
+
 function collect(
   prefix: string,
   obj: Record<string, unknown>,
@@ -1831,7 +1851,7 @@ function collect(
     } else if (Array.isArray(v)) {
       out.lists[key] = {
         kind: 'resolved',
-        items: v.map((x) => resolveValue(x, scope)),
+        items: v.map((x) => attributeValue(x, scope)),
       }
     } else if (typeof v !== 'object') {
       // A scalar-typed raw value (string/number/boolean). Usually resolves to
@@ -1841,7 +1861,7 @@ function collect(
       // array where they expect a scalar (Phase 0 routing contract). An
       // unresolvable function call stays an `unresolved` NormalizedValue in
       // attributes (honest — not a known list, not a known scalar).
-      const resolved = resolveValue(v, scope)
+      const resolved = attributeValue(v, scope)
       if (resolved.kind === 'literal' && Array.isArray(resolved.value)) {
         out.lists[key] = {
           kind: 'resolved',
