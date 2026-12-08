@@ -58,6 +58,7 @@ Expected output:
 ── BLOCKING ──
 ✗ aws_efs_mount_target.public_mt  (terraform/main.tf:56)
     EFS mount targets must not be in a public subnet
+    reachable to aws_internet_gateway via: aws_efs_mount_target.public_mt (subnet_id) → aws_subnet.public ←(subnet_id) aws_route_table_association.public_rta (route_table_id) → aws_route_table.public_rt ←(route_table_id) aws_route.public_igw (gateway_id) → aws_internet_gateway.igw
 
 ✗ 1 violation(s), 1 passed, 0 could not be evaluated
 ```

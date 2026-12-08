@@ -57,6 +57,43 @@ describe('evaluate (denyIngress)', () => {
     expect(evaluate([denySshRule], [res]).violations).toHaveLength(0)
   })
 
+  // The detail names the ports the rules open, not every port asked about
+  // (the terminal prints it under the message).
+  const sshRdp: Rule = {
+    ...denySshRule,
+    conditions: [
+      {
+        kind: 'denyIngress',
+        ports: [Port.SSH, Port.RDP],
+        from: [Cidr.Internet],
+      },
+    ],
+  }
+
+  it.each([
+    ['only SSH', 22, 22, 'port 22 open to 0.0.0.0/0'],
+    ['a range holding both', 20, 4000, 'port 22/3389 open to 0.0.0.0/0'],
+  ])('names the denied ports open: %s', (_, from, to, detail) => {
+    const res = sg('web', [
+      { fromPort: lit(from), toPort: lit(to), cidrBlocks: [lit('0.0.0.0/0')] },
+    ])
+    expect(evaluate([sshRdp], [res]).violations[0]?.detail).toBe(detail)
+  })
+
+  it('names the ports open in every ingress rule, once each', () => {
+    const open = (port: number) => ({
+      fromPort: lit(port),
+      toPort: lit(port),
+      cidrBlocks: [lit('0.0.0.0/0')],
+    })
+    const res = sg('web', [open(22), open(3389), open(22)])
+    const { violations } = evaluate([sshRdp], [res])
+    expect(violations).toHaveLength(1)
+    expect(violations[0]?.detail).toBe(
+      'port 22 open to 0.0.0.0/0; port 3389 open to 0.0.0.0/0',
+    )
+  })
+
   it('detects SSH inside a port range open to the internet', () => {
     const res = sg('range', [
       { fromPort: lit(20), toPort: lit(30), cidrBlocks: [lit('0.0.0.0/0')] },

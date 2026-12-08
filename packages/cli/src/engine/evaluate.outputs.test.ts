@@ -55,6 +55,10 @@ describe('evaluate (denyInsensitiveSecretOutput)', () => {
     expect(r.violations).toHaveLength(1)
     expect(r.violations[0]?.resource).toBe('output.db_pw')
     expect(r.violations[0]?.message).toMatch(/secret/)
+    // The evaluator's detail reaches the violation (the terminal prints it).
+    expect(r.violations[0]?.detail).toBe(
+      'output references a secret attribute without sensitive = true: aws_db_instance.master_password',
+    )
   })
 
   it('passes when sensitive = true (protected)', () => {

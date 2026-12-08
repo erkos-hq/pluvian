@@ -1,4 +1,9 @@
-import { Rule, Condition, ResourceTarget } from '../spec/rule'
+import {
+  Rule,
+  Condition,
+  ResourceTarget,
+  isLeftOutCondition,
+} from '../spec/rule'
 import {
   NormalizedResource,
   NormalizedOutput,
@@ -453,6 +458,8 @@ function evalPortCidr(
   direction: string,
 ): ConditionOutcome {
   let sawUnknown = false
+  // Every rule that opens a denied port, named once each: one violation.
+  const opened = new Set<string>()
 
   for (const ing of rules) {
     const portMatches = c.ports.map((p) => portInRange(p, ing))
@@ -471,14 +478,15 @@ function evalPortCidr(
       (v) => v.kind === 'literal' && c.from.includes(v.value as never),
     )
     if (matchedCidr && matchedCidr.kind === 'literal') {
-      return {
-        kind: 'violation',
-        detail: `port ${c.ports.join('/')} open to ${matchedCidr.value}`,
-      }
+      const open = c.ports.filter((_, i) => portMatches[i] === true)
+      opened.add(`port ${open.join('/')} open to ${matchedCidr.value}`)
+      continue
     }
     if (hasUnresolvedCidr) sawUnknown = true
   }
 
+  if (opened.size > 0)
+    return { kind: 'violation', detail: [...opened].join('; ') }
   if (sawUnknown)
     return {
       kind: 'cannotEvaluate',
@@ -1913,6 +1921,20 @@ function evalCondition(
   r: NormalizedResource,
   ctx: EvalContext,
 ): ConditionOutcome {
+  // `couldNotEvaluateWhenLeftOut`: a left-out attribute (a `null` one is
+  // dropped in normalizing) is no violation, for the rule's reason. A value
+  // held as a list (a key in repeated nested blocks, a list function's
+  // result) is in `lists`, not `attributes`: it is set, so it is judged.
+  if (
+    isLeftOutCondition(c) &&
+    c.leftOutReason !== undefined &&
+    r.attributes[c.attr] === undefined &&
+    r.lists?.[c.attr] === undefined
+  )
+    return {
+      kind: 'cannotEvaluate',
+      reason: `${c.attr} is left out: ${c.leftOutReason}`,
+    }
   switch (c.kind) {
     case 'denyIngress':
       return evalDenyIngress(c, r)
@@ -2110,6 +2132,7 @@ export function evaluate(
               file: output.file,
               line: output.line,
               approvers: rule.approvers,
+              detail: outcome.detail,
             })
             break
           case 'cannotEvaluate':
@@ -2206,6 +2229,7 @@ export function evaluate(
               file: s.file,
               line: s.line,
               approvers: rule.approvers,
+              detail: outcome.detail,
             })
             break
           case 'cannotEvaluate':
@@ -2243,6 +2267,7 @@ export function evaluate(
               file: m.file,
               line: m.line,
               approvers: rule.approvers,
+              detail: outcome.detail,
             })
             break
           case 'cannotEvaluate':

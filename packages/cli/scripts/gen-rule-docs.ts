@@ -20,6 +20,7 @@
  */
 import { readFileSync, writeFileSync, mkdirSync } from 'fs'
 import { join } from 'path'
+import { isLeftOutCondition } from '../src/spec/rule'
 import type { Condition, ResourceTarget, Rule } from '../src/spec/rule'
 import type { Effect } from '../src/vocabulary'
 import { PRESETS, rulesOf } from './presets'
@@ -29,6 +30,14 @@ const EFFECT_BADGE: Record<Effect, string> = {
   block: '✗ block',
   warn: '‼ warn',
   require_approval: '⏸ require_approval',
+}
+
+/** A condition, and what a left-out attribute gives when the rule says. */
+function describeCondition(c: Condition): string {
+  const text = renderCondition(c)
+  return isLeftOutCondition(c) && c.leftOutReason !== undefined
+    ? `${text}; left out: could not evaluate (${c.leftOutReason})`
+    : text
 }
 
 /** Render a condition human-readable. Exhaustive over Condition.kind so a new
@@ -178,7 +187,7 @@ function renderRuleSection(r: Rule): string {
     lines.push(`- **Approvers:** ${r.approvers.join(', ')}`)
   lines.push(`- **Resources:** ${renderTarget(r.target)}`)
   lines.push(`- **Conditions:**`)
-  for (const c of r.conditions) lines.push(`  - ${renderCondition(c)}`)
+  for (const c of r.conditions) lines.push(`  - ${describeCondition(c)}`)
   lines.push(`- **Message:** ${r.message}`)
   if (r.rationale) lines.push(`- **Rationale:** ${r.rationale}`)
   const fm = frameworkMapping(r.rationale)

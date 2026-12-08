@@ -43,16 +43,22 @@ export type Condition =
       readonly kind: 'mustEqual'
       readonly attr: AnyAttribute
       readonly value: string
+      /** Left out: could-not-evaluate, for this reason (not a violation). */
+      readonly leftOutReason?: string
     }
   | {
       readonly kind: 'mustBeAtLeast'
       readonly attr: AnyAttribute
       readonly min: number
+      /** Left out: could-not-evaluate, for this reason (not a violation). */
+      readonly leftOutReason?: string
     }
   | {
       readonly kind: 'mustBeAtMost'
       readonly attr: AnyAttribute
       readonly max: number
+      /** Left out: could-not-evaluate, for this reason (not a violation). */
+      readonly leftOutReason?: string
     }
   | { readonly kind: 'denyIamWildcard' }
   // Flag an Allow statement with `Principal: "*"` (public access — everyone
@@ -86,6 +92,8 @@ export type Condition =
       readonly kind: 'mustBeOneOf'
       readonly attr: AnyAttribute
       readonly values: string[]
+      /** Left out: could-not-evaluate, for this reason (not a violation). */
+      readonly leftOutReason?: string
     }
   | { readonly kind: 'denyPlaintextListener' }
   | { readonly kind: 'denyPrivilegedContainers' }
@@ -216,6 +224,30 @@ export type Condition =
       readonly direction?: 'forward' | 'reverse' | 'both'
     }
 
+/**
+ * The conditions `couldNotEvaluateWhenLeftOut` applies to: each reads one
+ * attribute, and a left-out attribute violates it.
+ */
+const LEFT_OUT_KINDS = [
+  'mustEqual',
+  'mustBeOneOf',
+  'mustBeAtLeast',
+  'mustBeAtMost',
+] as const satisfies readonly Condition['kind'][]
+
+export type LeftOutCondition = Extract<
+  Condition,
+  { kind: (typeof LEFT_OUT_KINDS)[number] }
+>
+
+export const isLeftOutCondition = (c: Condition): c is LeftOutCondition =>
+  (LEFT_OUT_KINDS as readonly string[]).includes(c.kind)
+
+const MISPLACED_LEFT_OUT =
+  '.couldNotEvaluateWhenLeftOut() applies to the last condition before it, ' +
+  'which must be .mustEqual(), .mustBeOneOf(), .mustBeAtLeast() or ' +
+  '.mustBeAtMost()'
+
 export interface Rule {
   readonly id: string
   readonly target: ResourceTarget
@@ -257,6 +289,8 @@ export class RuleBuilder {
   private _message?: string
   private _rationale?: string
   private _approvers: Approver[] = []
+  /** Misuse found while building, reported by `validate()`. */
+  private _problems: string[] = []
 
   resource(...types: AnyResource[]): this {
     this._target = { kind: 'resource', types }
@@ -738,6 +772,29 @@ export class RuleBuilder {
     return this
   }
 
+  /**
+   * The last condition before it cannot be evaluated when its attribute is
+   * left out (or `null`), for `reason` — a provider default that changed
+   * across provider versions, say. Without it, left out is a violation. That
+   * condition must be `.mustEqual()`, `.mustBeOneOf()`, `.mustBeAtLeast()`
+   * or `.mustBeAtMost()`; a value that is set is judged as before.
+   */
+  couldNotEvaluateWhenLeftOut(reason: string): this {
+    const at = this._conditions.length - 1
+    const last = this._conditions[at]
+    if (last === undefined || !isLeftOutCondition(last))
+      this._problems.push(MISPLACED_LEFT_OUT)
+    // A spec without types may pass nothing: a problem, not a crash.
+    else if (typeof reason !== 'string' || reason.trim() === '')
+      this._problems.push('.couldNotEvaluateWhenLeftOut() needs a reason')
+    else if (last.leftOutReason !== undefined)
+      this._problems.push(
+        '.couldNotEvaluateWhenLeftOut() is given twice for one condition',
+      )
+    else this._conditions[at] = { ...last, leftOutReason: reason }
+    return this
+  }
+
   validate(index: number): Result<Rule, RuleValidationError[]> {
     const problems: RuleValidationError[] = []
     const fail = (problem: string) =>
@@ -749,6 +806,7 @@ export class RuleBuilder {
     if (!this._message) fail('missing .message()')
     if (!hasTarget) fail('missing .resource() or .allResources()')
     if (this._conditions.length === 0) fail('no conditions')
+    for (const problem of this._problems) fail(problem)
 
     // Validate author-chosen ID format if set.
     const STABLE_ID_RE = /^[a-z][a-z0-9-]*$/

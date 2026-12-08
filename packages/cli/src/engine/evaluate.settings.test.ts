@@ -62,6 +62,10 @@ describe('evaluate (requireExactTerraformVersion) — #11', () => {
     const r = evaluate([exactTf], [], [], [], s)
     expect(r.violations).toHaveLength(1)
     expect(r.violations[0]?.resource).toBe('terraform')
+    // The evaluator's detail reaches the violation (the terminal prints it).
+    expect(r.violations[0]?.detail).toBe(
+      'terraform.required_version "1.7.5" is not an exact pin (use "= X.Y.Z")',
+    )
   })
 
   it('flags a pessimistic ~> constraint (not exact)', () => {

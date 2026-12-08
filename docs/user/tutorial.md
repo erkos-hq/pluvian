@@ -91,6 +91,7 @@ Output:
 ── BLOCKING ──
 ✗ aws_s3_bucket.data  (terraform/main.tf:2)
     S3 buckets must carry owner, cost_center, and data_classification tags
+    missing tags: owner, cost_center, data_classification
     ↳ Org policy FIN-117 — cost allocation + data-handling audit trail
 
 ✗ 1 violation(s), 0 passed, 0 could not be evaluated

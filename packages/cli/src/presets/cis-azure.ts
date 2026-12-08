@@ -76,6 +76,9 @@ export const cisAzure = [
   rule()
     .resource(AzureResource.MssqlServer)
     .mustBeOneOf(AzureAttribute.MinimumTlsVersion, SqlTlsVersion.V12)
+    .couldNotEvaluateWhenLeftOut(
+      'azurerm 3.0+ defaults to 1.2; 2.x allows TLS 1.0',
+    )
     .message('MSSQL servers must enforce TLS 1.2 minimum')
     .rationale('CIS Azure §4.2 — enforce TLS'),
 

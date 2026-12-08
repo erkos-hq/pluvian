@@ -86,6 +86,10 @@ describe('evaluate (denyFloatingModuleVersion) — #19', () => {
     )
     expect(r.violations).toHaveLength(1)
     expect(r.violations[0]?.resource).toBe('module.eks')
+    // The evaluator's detail reaches the violation (the terminal prints it).
+    expect(r.violations[0]?.detail).toBe(
+      'registry module "eks" version "5.0" is floating (use "= X.Y.Z" or "~> X.Y")',
+    )
   })
 
   it('flags a registry module with a >= constraint', () => {

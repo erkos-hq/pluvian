@@ -69,6 +69,9 @@ export function renderTerminal(
         `${paint(marker, tone)} ${t(v.resource)}  (${t(v.file)}:${v.line})`,
       )
       lines.push(`    ${t(v.message)}`)
+      // The specifics, when the check gives them (the open port and CIDR,
+      // the word a variable name matched).
+      if (v.detail) lines.push(`    ${t(v.detail)}`)
       if (v.rationale) lines.push(`    ↳ ${t(v.rationale)}`)
       if (v.approvers?.length)
         lines.push(`    approvers: ${v.approvers.map(t).join(', ')}`)
