@@ -153,6 +153,7 @@ npx @erkos/pluvian@2 check
 ── BLOCKING ──
 ✗ aws_security_group.web  (terraform/main.tf:2)
     SSH and RDP must not be open to the internet
+    port 22 open to 0.0.0.0/0
     ↳ CIS AWS Foundations Benchmark v1.4, control 5.2
 
 ✗ 1 violation(s), 14 passed, 0 could not be evaluated

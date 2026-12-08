@@ -30,6 +30,7 @@ import {
   isUnwritten,
 } from './unwritten'
 import { ELEMENT_FROM_OUTSIDE, readsOutside } from './outside'
+import { codeMask } from './code-mask'
 
 /** hcl2json emits `{ resource: { type: { name: [block, ...] } } }`. */
 export interface Hcl2JsonRoot {
@@ -602,9 +603,8 @@ function tryEvalFunctionCall(
   const m = /^([a-z_][a-z0-9_]*)\s*\(/.exec(s)
   if (!m || m[1] === undefined) return undefined
   const fname = m[1]
-  const inner = callInner(s, fname)
-  if (inner === null) return undefined
-  const args = splitTopLevelArgs(inner)
+  const args = callArgs(s, fname)
+  if (args === null) return undefined
   switch (fname) {
     case 'toset':
     case 'tolist': {
@@ -1448,51 +1448,42 @@ const OBJECT_KEY = /([A-Za-z_][A-Za-z0-9_-]*)\s*=(?!=)/g
 // inside an object literal's *values* (e.g. `Ou = var.ou`) must not count.
 const ARG_REF = /^\$?\{?\s*(var|local)\.([A-Za-z0-9_-]+)\s*\}?$/
 
-/** The substring inside the outermost `fname( … )` call, or null if the
- *  string does not start with `fname(` or the parens are unbalanced. The
- *  general form of the merge-only helper below; used by the function-call
- *  evaluator (`tryEvalFunctionCall`) to extract any function's argument list. */
-function callInner(value: string, fname: string): string | null {
+/**
+ * The arguments of `fname( … )` when that call is the whole value, or null.
+ * Read on the code mask (`code-mask.ts`), so a parenthesis or a comma in a
+ * string, a template, a heredoc or a comment is text, not part of the call;
+ * each argument comes back with its comments blanked. Text after the call
+ * (an index, more of a template, an operator) changes what the value is, so
+ * the call alone is not it: null. Null too when the text cannot be read
+ * whole (an unterminated string or comment) or its brackets do not balance.
+ * Used by the function-call evaluator (`tryEvalFunctionCall`) and by
+ * `resolveMergeMap`.
+ */
+function callArgs(value: string, fname: string): string[] | null {
   const m = new RegExp(`^${fname}\\s*\\(`).exec(value)
   if (!m) return null
+  const read = codeMask(value)
+  if (read === null) return null
+  const args: string[] = []
   let depth = 0
-  const start = m[0].length
-  for (let i = start; i < value.length; i++) {
-    const c = value[i]
-    if (c === '(') depth++
-    else if (c === ')') {
-      if (depth === 0) return value.slice(start, i)
-      depth--
+  let from = m[0].length
+  for (let i = from; i < read.mask.length; i++) {
+    const c = read.mask[i]
+    if (c === '(' || c === '{' || c === '[') depth++
+    else if (c === ',' && depth === 0) {
+      args.push(read.code.slice(from, i))
+      from = i + 1
+    } else if (c === ')' || c === '}' || c === ']') {
+      if (depth > 0) {
+        depth--
+        continue
+      }
+      if (c !== ')' || read.mask.slice(i + 1).trim() !== '') return null
+      args.push(read.code.slice(from, i))
+      return args.map((a) => a.trim()).filter((a) => a.length > 0)
     }
   }
   return null
-}
-
-/** The substring inside the outermost `merge( … )`, or null if unbalanced. */
-function mergeInner(value: string): string | null {
-  return callInner(value, 'merge')
-}
-
-/** Split an argument list on top-level commas, respecting (), {}, [], quotes. */
-function splitTopLevelArgs(inner: string): string[] {
-  const args: string[] = []
-  let depth = 0
-  let start = 0
-  let quote: string | null = null
-  for (let i = 0; i < inner.length; i++) {
-    const c = inner[i]
-    if (quote) {
-      if (c === quote && inner[i - 1] !== '\\') quote = null
-    } else if (c === '"' || c === "'") quote = c
-    else if (c === '(' || c === '{' || c === '[') depth++
-    else if (c === ')' || c === '}' || c === ']') depth--
-    else if (c === ',' && depth === 0) {
-      args.push(inner.slice(start, i))
-      start = i + 1
-    }
-  }
-  args.push(inner.slice(start))
-  return args.map((a) => a.trim()).filter((a) => a.length > 0)
 }
 
 /**
@@ -1591,11 +1582,11 @@ export function resolveMergeMap(
   // first). merge nested inside another function is opaque → null.
   const stripped = value.replace(/^\$\{/, '').replace(/\}$/, '').trim()
   if (/^merge\s*\(/.test(stripped)) {
-    const inner = mergeInner(stripped)
-    if (inner === null) return null
+    const args = callArgs(stripped, 'merge')
+    if (args === null) return null
     const merged: Record<string, unknown> = {}
     let complete = true
-    for (const arg of splitTopLevelArgs(inner)) {
+    for (const arg of args) {
       const sub = resolveMergeArg(arg, scope, depth - 1)
       if (sub === null) {
         complete = false // unresolvable — could add unknown keys
@@ -1940,7 +1931,7 @@ const UNRESOLVED: unique symbol = Symbol('unresolved')
 /**
  * Split an HCL object/array body on top-level commas AND newlines. HCL
  * object literals use either (or both) as entry separators, so a pure
- * comma splitter (like `splitTopLevelArgs`) would miss newline-separated
+ * comma splitter (like `callArgs`) would miss newline-separated
  * entries — e.g. the multi-line `jsonencode({\n  Version = ...\n  Statement
  * = ...\n})` shape that hcl2json emits. Tracks `()`/`{}`/`[]` nesting and
  * quotes so commas/newlines inside nested structures or strings do not split.

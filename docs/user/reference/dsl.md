@@ -61,12 +61,27 @@ Grouped by what they check. The first argument is often a typed enum (`Port`, `A
 | `.mustBeSet(attr…)`             | attr is absent / null (any non-empty value passes).                                         |
 | `.denyWhenTrue(attr…)`          | attr is literally `true`.                                                                   |
 | `.mustEqual(attr, value)`       | attr ≠ `value` (absent violates).                                                           |
-| `.mustBeAtLeast(attr, min)`     | numeric attr < `min`.                                                                       |
-| `.mustBeAtMost(attr, max)`      | numeric attr > `max`.                                                                       |
+| `.mustBeAtLeast(attr, min)`     | numeric attr < `min` (absent violates).                                                     |
+| `.mustBeAtMost(attr, max)`      | numeric attr > `max` (absent violates).                                                     |
 | `.mustBeOneOf(attr, v1, v2, …)` | attr not in the allowlist (absent violates).                                                |
 | `.denyValue(attr, v1, v2, …)`   | attr in the denylist.                                                                       |
 | `.denyAcl(acl…)`                | S3 ACL is one of the denied values.                                                         |
 | `.denyLiteral(attr…)`           | attr is a literal value (a reference is the safe pattern — for hardcoded-secret detection). |
+
+`.couldNotEvaluateWhenLeftOut('reason')` applies to the last condition
+before it, which must be `.mustEqual`, `.mustBeOneOf`, `.mustBeAtLeast` or
+`.mustBeAtMost`: a left-out (or `null`) attribute is then could-not-evaluate,
+with `reason`, instead of a violation:
+for an attribute whose provider default changed across provider versions,
+where neither verdict is honest. A value that is set is judged as before.
+
+```ts
+rule()
+  .resource(AzureResource.MssqlServer)
+  .mustBeOneOf(AzureAttribute.MinimumTlsVersion, SqlTlsVersion.V12)
+  .couldNotEvaluateWhenLeftOut('azurerm 3.0+ defaults to 1.2; 2.x allows TLS 1.0')
+  .message('MSSQL servers must enforce TLS 1.2 minimum')
+```
 
 ### Tags
 

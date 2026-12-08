@@ -63,6 +63,23 @@ describe('normalize — toset() / tolist() resolution', () => {
     ])
   })
 
+  // Text after the call's closing parenthesis (an index, more template)
+  // changes the value: the call alone is not it.
+  it.each([
+    ['an index', '${tolist(["a", "b"])[0]}'],
+    ['a further template part', '${concat(["a"], ["b"])} ${var.x}'],
+  ])('does not resolve a call followed by %s', (_, expr) => {
+    expect(resolveListExpr(expr, new Map())).toBeUndefined()
+  })
+
+  // A parenthesis in a string or a comment is text, not the call's end.
+  it('reads a parenthesis inside a string as text', () => {
+    expect(resolveListExpr('${tolist([")", "b"])}', new Map())).toEqual([
+      ')',
+      'b',
+    ])
+  })
+
   it('resolves toset(var.envs) when the var default is a list', () => {
     const scope = scopeOf({ envs: ['dev', 'prd'] })
     expect(resolveListExpr('${toset(var.envs)}', scope)).toEqual(['dev', 'prd'])
@@ -124,6 +141,28 @@ describe('normalize — concat() resolution', () => {
   it('returns undefined when a concat arg is a non-list scalar', () => {
     const scope = scopeOf({ name: 'x' })
     expect(resolveListExpr('${concat(var.name, ["a"])}', scope)).toBeUndefined()
+  })
+})
+
+describe('normalize — an expanded argument', () => {
+  // `...` spreads a list into the call's arguments: the argument is not
+  // one list, so the call is not read.
+  it('does not read concat(local.a...) as one list', () => {
+    const scope = scopeOf({})
+    scope.set('local.a', ['x', 'y'])
+    expect(resolveListExpr('${concat(local.a...)}', scope)).toBeUndefined()
+  })
+})
+
+describe('normalize — a comment in a list function call', () => {
+  // A comment must not hide the comma between two arguments, whatever
+  // parenthesis it holds.
+  it.each([
+    ['/* ( */', 'concat(["a"] /* ( */, ["b"])'],
+    ['# (', 'concat(\n  ["a"] # primary (old\n  , ["b"]\n)'],
+    ['# )', 'concat(\n  ["a"], # note :)\n  ["b"]\n)'],
+  ])('keeps every list after %s', (_, expr) => {
+    expect(resolveListExpr(`\${${expr}}`, new Map())).toEqual(['a', 'b'])
   })
 })
 
@@ -304,6 +343,97 @@ describe('normalize — resolveMergeMap (generalized merge)', () => {
   // literals with ref VALUES keep key-presence (the partial-key semantic tags
   // rely on) while marking complete=false: `{ Ou = var.ou }` proves Ou is
   // present even though its value is unknowable.
+
+  describe('a parenthesis in a string or a comment', () => {
+    const base = scopeOf({})
+    base.set('local.base', { Owner: 'x' })
+
+    it('is text in a string', () => {
+      expect(
+        resolveMergeMap('${merge({ Note = ":)" }, { Owner = "x" })}', base),
+      ).toEqual({ map: { Note: ':)', Owner: 'x' }, complete: true })
+      expect(
+        resolveMergeMap('${merge(local.base, { Desc = "1) primary" })}', base)
+          ?.map,
+      ).toEqual({ Owner: 'x', Desc: '1) primary' })
+    })
+
+    it('is text after an escaped quote', () => {
+      expect(
+        Object.keys(
+          resolveMergeMap('${merge(local.base, { Q = "a\\")b" })}', base)
+            ?.map ?? {},
+        ),
+      ).toEqual(['Owner', 'Q'])
+    })
+
+    it('is text in a comment', () => {
+      const r = resolveMergeMap(
+        '${merge(local.base, {\n    # note :)\n    Team = "t"\n  })}',
+        base,
+      )
+      expect(r).toEqual({ map: { Owner: 'x', Team: 't' }, complete: true })
+    })
+
+    // A comment must not hide the comma between two arguments, whatever
+    // parenthesis it holds.
+    it.each([
+      ['#', '# owner (team\n'],
+      ['//', '// owner (team\n'],
+      ['/* */', '/* ( */'],
+    ])('keeps the argument after a %s comment holding "("', (_, comment) => {
+      expect(
+        resolveMergeMap(
+          `\${merge({\n  Owner = "x" ${comment}}, { Team = "t" })}`,
+          base,
+        ),
+      ).toEqual({ map: { Owner: 'x', Team: 't' }, complete: true })
+    })
+
+    // A key written in a comment is not set.
+    it.each([
+      ['#', '# Owner = "team-a"'],
+      ['//', '// Owner = "team-a"'],
+      ['/* */', '/* Owner = "team-a" */'],
+    ])('does not count a key in a %s comment', (_, comment) => {
+      const r = resolveMergeMap(
+        `\${merge({\n  Name = var.name\n  ${comment}\n})}`,
+        new Map(),
+      )
+      expect(Object.keys(r?.map ?? {})).toEqual(['Name'])
+    })
+
+    it('reads a / that starts no comment as code', () => {
+      expect(
+        Object.keys(
+          resolveMergeMap('${merge({ A = 4 / 2 }, { B = "x" })}', new Map())
+            ?.map ?? {},
+        ),
+      ).toEqual(['A', 'B'])
+    })
+
+    // A quote in a template's string or in a heredoc must not hide the text
+    // after the first call: the value is a conditional, not that call.
+    it.each([
+      [
+        'a template',
+        '${merge({ Owner = "${"\\""}" }) != {} ? {} : merge({\n  # "\n  Team = "t"\n})}',
+      ],
+      [
+        'a heredoc',
+        '${merge({ Owner = <<EOT\n"\nEOT\n}) != {} ? {} : merge({\n  # "\n  Team = "t"\n})}',
+      ],
+    ])('does not read a conditional as its first call (%s)', (_, value) => {
+      expect(resolveMergeMap(value, new Map())).toBeNull()
+    })
+
+    it.each([
+      ['string', '${merge({ A = "x }, { B = "y" })}'],
+      ['block comment', '${merge({ A = 1 } /* x, { B = 2 })}'],
+    ])('returns null for an unterminated %s', (_, value) => {
+      expect(resolveMergeMap(value, new Map())).toBeNull()
+    })
+  })
 
   it('merges two object literals (later wins on conflict)', () => {
     expect(

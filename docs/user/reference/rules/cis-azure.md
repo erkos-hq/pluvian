@@ -80,7 +80,7 @@ export const spec = [...coreSecurity, ...cisAzure]
 - **Severity:** ✗ block
 - **Resources:** `azurerm_mssql_server`
 - **Conditions:**
-  - Require minimum_tls_version to be one of [1.2]
+  - Require minimum_tls_version to be one of [1.2]; left out: could not evaluate (azurerm 3.0+ defaults to 1.2; 2.x allows TLS 1.0)
 - **Message:** MSSQL servers must enforce TLS 1.2 minimum
 - **Rationale:** CIS Azure §4.2 — enforce TLS
 - **Framework mapping (derived):** CIS Azure §4.2 — enforce TLS

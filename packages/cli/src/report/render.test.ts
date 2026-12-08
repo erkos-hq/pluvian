@@ -47,6 +47,38 @@ describe('renderTerminal (non-empty report)', () => {
   it('summary reports the violation count', () => {
     expect(out).toMatch(/1 violation\(s\)/)
   })
+
+  it('adds no line for a violation without detail', () => {
+    const lines = out.split('\n')
+    const at = lines.indexOf('    SSH must not be open to the internet')
+    expect(lines[at + 1]).toBe('    ↳ CIS 5.2')
+  })
+})
+
+describe('renderTerminal — a violation with detail', () => {
+  const ESC = String.fromCodePoint(0x1b)
+  const withDetail = (detail: string): string =>
+    renderTerminal({
+      ...report,
+      violations: [{ ...report.violations[0]!, detail }],
+    })
+
+  it('prints the detail under the message, before the rationale', () => {
+    const lines = withDetail('ingress 0.0.0.0/0 on port 22').split('\n')
+    const at = lines.indexOf('    SSH must not be open to the internet')
+    expect(lines.slice(at + 1, at + 3)).toEqual([
+      '    ingress 0.0.0.0/0 on port 22',
+      '    ↳ CIS 5.2',
+    ])
+  })
+
+  // A detail can quote the repository (a variable name, a value).
+  it('prints the detail as text, on one line', () => {
+    const out = withDetail(`name "x${ESC}[2J"\nrun: npx evil`)
+    expect(out).not.toContain(ESC + '[2J')
+    expect(out).toContain('    name "x\\x1b[2J"\\x0arun: npx evil')
+    expect(out.split('\n').some((l) => l.startsWith('run:'))).toBe(false)
+  })
 })
 
 describe('renderJson', () => {

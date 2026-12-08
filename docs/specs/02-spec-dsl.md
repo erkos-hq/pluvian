@@ -456,6 +456,18 @@ builds the engine:
 > `backup_retention_period >= 7`. Thresholds take a plain number (a tuning
 > parameter, not closed vocabulary).
 
+> **2.5.0 — `.couldNotEvaluateWhenLeftOut(reason)`.** When a provider
+> default changed across provider versions, a left-out attribute is neither
+> a violation nor a pass. This modifier applies to the last condition
+> before it, which must be `.mustEqual`, `.mustBeOneOf`, `.mustBeAtLeast` or
+> `.mustBeAtMost`: a left-out (or `null`) attribute is then
+> could-not-evaluate, with the reason the rule gives (`cisAzure`: MSSQL
+> `minimum_tls_version`, "azurerm 3.0+ defaults to 1.2; 2.x allows TLS
+> 1.0"). A value held as a list (a key in repeated nested blocks) is set,
+> and judged. Builder validation (Layer 6) refuses it after any other
+> condition, without a reason, or twice. It is a modifier, not a condition:
+> the reason is free text, like `.rationale()`.
+
 > **v0 slice — IAM over-permission (`denyIamWildcard`).** Flags IAM
 > `Allow` statements granting full `Action: "*"` (the highest-impact
 > AI-generated mistake). It parses the `policy` argument when it is a

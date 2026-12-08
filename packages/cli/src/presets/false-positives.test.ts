@@ -239,6 +239,57 @@ describe('absent attributes with a safe default (fix 4)', () => {
     const r = await check([legacyAbac()], gke('  enable_legacy_abac = true\n'))
     expect(verdict(r)).toBe('violation')
   })
+
+  // The default depends on the provider version: neither verdict is honest.
+  const mssqlTls = lazy(cisAzure, 'MSSQL servers must enforce TLS 1.2 minimum')
+  const mssql = (attr = '') => ({
+    'env/main.tf': `resource "azurerm_mssql_server" "s" {\n  name = "s"\n${attr}}\n`,
+  })
+
+  it.each([
+    ['leaves minimum_tls_version out', ''],
+    ['sets it to null', '  minimum_tls_version = null\n'],
+  ])(
+    'cannot evaluate an MSSQL server that %s, and says why',
+    async (_, attr) => {
+      const r = await check([mssqlTls()], mssql(attr))
+      expect(verdict(r)).toBe('could-not-evaluate')
+      expect(r.couldNotEvaluate.map((u) => u.reason)).toEqual([
+        'minimum_tls_version is left out: azurerm 3.0+ defaults to 1.2; 2.x allows TLS 1.0',
+      ])
+    },
+  )
+
+  // An indexed list call is one element, not the list: pluvian does not
+  // index, so it cannot say which. Neither left out nor a pass.
+  it('cannot evaluate an indexed list call, and does not call it left out', async () => {
+    const tls = await check(
+      [mssqlTls()],
+      mssql('  minimum_tls_version = tolist(["1.0"])[0]\n'),
+    )
+    expect(verdict(tls)).toBe('could-not-evaluate')
+    expect(tls.couldNotEvaluate.map((u) => u.reason)).toEqual([
+      'minimum_tls_version is an unresolved reference',
+    ])
+    const admin = await check(
+      [acrAdmin()],
+      acr('  admin_enabled = tolist([true])[0]\n'),
+    )
+    expect(verdict(admin)).toBe('could-not-evaluate')
+  })
+
+  it('flags minimum_tls_version = "1.0" and passes "1.2"', async () => {
+    const weak = await check(
+      [mssqlTls()],
+      mssql('  minimum_tls_version = "1.0"\n'),
+    )
+    expect(verdict(weak)).toBe('violation')
+    const strong = await check(
+      [mssqlTls()],
+      mssql('  minimum_tls_version = "1.2"\n'),
+    )
+    expect(verdict(strong)).toBe('pass')
+  })
 })
 
 // ── 5. cisGcp: Shielded GKE Nodes reads the provider's attribute ───────────
@@ -648,5 +699,101 @@ describe('coreSecurity — DynamoDB encryption message', () => {
       'DynamoDB tables must use a KMS key for encryption at rest',
     )
     expect(r.rationale).toContain('AWS-owned key')
+  })
+})
+
+// ── Function calls read from the .tf files (2.5.0, step 8e2) ──────────────
+// What hcl2json hands back for a call is source text, comments and heredocs
+// included; these run it through the parser, not hand-written strings.
+describe('coreSecurity — function calls read from the .tf files', () => {
+  const tags = lazy(
+    coreSecurity,
+    'Required tags: team, cost_center, environment',
+  )
+  const password = lazy(
+    coreSecurity,
+    'RDS passwords must be a reference, not a literal',
+  )
+  const bucket = (tagsValue: string, eol = '\n') => ({
+    'env/main.tf':
+      `resource "aws_s3_bucket" "b" {\n  bucket = "b"\n  tags = ${tagsValue}\n}\n`.replace(
+        /\n/g,
+        eol,
+      ),
+  })
+
+  it.each([
+    ['LF', '\n'],
+    ['CRLF', '\r\n'],
+  ])('keeps the argument after a comment holding "(" (%s)', async (_, eol) => {
+    const r = await check(
+      [tags()],
+      bucket(
+        'merge({\n    team = "t" # owner (old team\n  }, { cost_center = "c", environment = "e" })',
+        eol,
+      ),
+    )
+    expect(verdict(r)).toBe('pass')
+  })
+
+  it('does not count a key written in a comment', async () => {
+    const r = await check(
+      [tags()],
+      bucket(
+        'merge({\n    team        = var.team\n    environment = "e"\n    # cost_center = "c"\n  })',
+      ),
+    )
+    expect(r.violations.map((v) => v.detail)).toEqual([
+      'missing tags: cost_center',
+    ])
+  })
+
+  it('reads a heredoc holding ")" as one value', async () => {
+    const r = await check(
+      [tags()],
+      bucket(
+        'merge({\n    team = <<EOT\n)\nEOT\n  }, { cost_center = "c", environment = "e" })',
+      ),
+    )
+    expect(verdict(r)).toBe('pass')
+  })
+
+  // A marker line inside an interpolation, or one HCL does not trim to the
+  // marker, does not end the heredoc: the text after it is still its body,
+  // not more arguments.
+  it('does not end a heredoc at a marker line inside an interpolation', async () => {
+    const r = await check(
+      [tags()],
+      bucket(
+        'merge({\n    environment = "e"\n    team = <<true\n${\ntrue\n}\n, { "cost_center" = "c" }, {\ntrue\n  })',
+      ),
+    )
+    expect(r.violations.map((v) => v.detail)).toEqual([
+      'missing tags: cost_center',
+    ])
+  })
+
+  it('does not end a heredoc at a marker line HCL does not trim to it', async () => {
+    const r = await check(
+      [tags()],
+      bucket(
+        'merge({\n    environment = "e"\n    team = <<EOT\n\ufeffEOT\n}, { cost_center = "c" }, {\nEOT\n  })',
+      ),
+    )
+    expect(verdict(r)).not.toBe('pass')
+  })
+
+  // An indexed call is one element; pluvian does not index, so it cannot
+  // say which: could-not-evaluate, where 2.4 read the call's list.
+  it('cannot evaluate a password read from an indexed list call', async () => {
+    const db = (value: string) => ({
+      'env/main.tf': `resource "aws_db_instance" "d" {\n  password = ${value}\n}\n`,
+    })
+    expect(verdict(await check([password()], db('"hunter2"')))).toBe(
+      'violation',
+    )
+    expect(
+      verdict(await check([password()], db('tolist(["hunter2"])[0]'))),
+    ).toBe('could-not-evaluate')
   })
 })

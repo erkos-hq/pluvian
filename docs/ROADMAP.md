@@ -1225,9 +1225,10 @@ own-the-WASM future mitigation.
   4. An attribute left out whose provider default is the safe value failed
      (4). ✅ Container registry `admin_enabled` and GKE `enable_legacy_abac`
      default to `false` in every provider version: the rules use
-     `denyWhenTrue`. **DECIDED (step 8e2):** MSSQL `minimum_tls_version`
-     defaults to `1.2` only from azurerm 3.0 (2.x sets none), so leaving it
-     out cannot pass (2): it becomes could-not-evaluate, with that reason.
+     `denyWhenTrue`. ✅ (step 8e2) MSSQL `minimum_tls_version` defaults to
+     `1.2` only from azurerm 3.0 (2.x sets none), so leaving it out cannot
+     pass (2): left out (or `null`), it is could-not-evaluate, with that
+     reason, through the new DSL modifier `.couldNotEvaluateWhenLeftOut()`.
   5. ✅ `GcpAttribute.ShieldedNodesEnabled` was `shielded_nodes.enabled`,
      not an attribute; it is now the provider's `enable_shielded_nodes` (1).
      The `cis-gcp-smoke` fixture had encoded the wrong block. Leaving it out
@@ -1316,13 +1317,49 @@ own-the-WASM future mitigation.
   security round). The cheaper half fixes these as well (both users
   could-not-evaluate); so would leaving these prefixes out in
   `refAtBottom`. Decided: 2.6.0, with this entry.
-- **The terminal and SARIF reports show no violation's detail** — DECIDED:
-  the terminal prints it in 2.5.0 (step 8e2). A violation's `detail` (the secret word a variable
-  name matched, the CIDR and port of an ingress rule, the missing
-  association) is in `--format json` and the VS Code extension's
-  diagnostics; the terminal prints the message and rationale only, and the
-  SARIF result's text is the message. Printing it adds a line to every
-  terminal finding.
+- ✅ **The terminal report shows no violation's detail** — DONE in 2.5.0
+  (step 8e2). A violation's `detail` (the secret word a variable name
+  matched, the CIDR and port of an ingress rule, the missing association)
+  was in `--format json` and the VS Code extension's diagnostics only; the
+  terminal now prints it under the message. The outputs, settings and
+  module-call checks had dropped their evaluator's detail: it now reaches
+  the violation (`requireResource` has none). The ingress/egress detail
+  now names the ports each open rule opens (every such rule, once), not
+  every port the condition asks about.
+- **The SARIF report shows no violation's detail** — OPEN, not decided. The
+  SARIF result's text is the message only.
+- **Override files are not merged** — OPEN, pre-existing (found by step
+  8e2's security gate). Terraform merges a block in `override.tf` or
+  `*_override.tf` into the block with the same address; pluvian checks the
+  override block as a resource of its own, and the original without the
+  override's attributes. A weak value set only in the override is still
+  flagged, on the override's entry, but the original reads as if the
+  attribute were left out (under `.couldNotEvaluateWhenLeftOut`, its reason
+  says so). Fix: merge override blocks into their originals before
+  normalizing.
+- **SARIF and JSON output keep control characters** — OPEN, pre-existing
+  (step 8e2's security gate). `JSON.stringify` escapes only C0 characters;
+  C1, DEL, bidirectional controls, U+2028 and tag characters in a resource
+  address, a reason or a detail reach the `.sarif` file and the
+  `--format json` output raw, where a viewer may show them. Fix: escape
+  them as the terminal report does (`sanitize.ts`).
+- **A value held as a list always fails `mustEqual`, `mustBeOneOf`,
+  `mustBeAtLeast` and `mustBeAtMost`** — OPEN, pre-existing (step 8e2's
+  quality gate). These checks read only `attributes`; a key in repeated
+  nested blocks is held in `lists`, so two `setting { value = "enabled" }`
+  blocks fail `mustEqual(setting.value, "enabled")` whatever they hold.
+  Presets checking a nested key this way: `setting.value` on
+  `aws_ecs_cluster`, `site_config.minimum_tls_version`,
+  `network_rules.default_action`, `settings.ip_configuration.ssl_mode`.
+  Only repeated blocks trigger it; one block is the usual shape. Fix: pass
+  when every element passes, fail when one fails, could-not-evaluate when
+  one is unresolved.
+- **`npm run context` builds a shell command from a tag name** — OPEN,
+  pre-existing, dev-only (step 8e2's security gate; Semgrep
+  `detect-child-process`). `scripts/session-context.ts` runs `git log` through
+  a shell with the last tag in the command; a tag such as `v1$(id)` is a
+  valid ref name and would run. Not shipped (`files` is `dist` and `bin`).
+  Fix: `execFileSync('git', [...])`.
 
 **Open — low priority:**
 
@@ -2330,7 +2367,38 @@ How to read them on `main`:
   `OBJECT_KEY` fallback scans the whole argument text, so `merge({ A =
   var.x, B = "x C = y" }, …)` passes `mustHaveTags('C')`. Fix: match keys on
   the code mask (strings and heredocs blanked) at the object's top level
-  only — one fix with "`merge(…)` drops a quoted key" above.
+  only — one fix with "`merge(…)` drops a quoted key" above. The code mask
+  exists since 2.5.0 step 8e2 (`hcl/code-mask.ts`, used to split a call's
+  arguments); the key fallback does not read it yet, so a key-like line in
+  a heredoc body counts too (8e2's security gate, round 4), and so does a
+  nested object's key: `merge({ team = var.team, meta = { cost_center =
+  "c" } })` has `cost_center` (8e2's quality gate, round 5).
+- ✅ **`merge(…)` counts a key written in a comment** — FIXED in 2.5.0
+  (step 8e2; found by its security gate, round 3; pre-existing on `main`).
+  hcl2json hands an unconverted expression back with its comments, and the
+  `OBJECT_KEY` fallback read them: `merge({ Name = var.name\n # Owner =
+  "a" })` passed `mustHaveTags('Owner')`. A call's arguments now come back
+  with their comments blanked (`code-mask.ts`).
+- **A list or object literal in a function argument ignores text after
+  it** — OPEN, pre-existing (step 8e2's quality gate, round 3).
+  `resolveArrayLiteral` and the object parse read the first literal and
+  drop the rest of the argument: `toset(["a"] == ["b"] ? ["x"] : ["y"])`
+  resolves to `["a"]`. The same "the call must be the whole value" rule
+  step 8e2 gave calls, one level down. Fix: an argument whose literal is
+  followed by more code is unresolved.
+- **An array literal's elements are split without the code mask** — OPEN,
+  LOW, pre-existing (step 8e2's security gate, round 5).
+  `resolveArrayLiteral` and `splitTopLevelEntries` track quotes on their
+  own and do not see heredocs: `tolist(["${<<EOT\nx", "api", "y\nEOT\n}"])`
+  is one element for Terraform, three for pluvian, so `listMustInclude`
+  can pass. Fix: split elements on the code mask (`code-mask.ts`), with
+  the key fallback's fix.
+- **A quoted value keeps its escape backslashes** — OPEN, INFO,
+  pre-existing (step 8e2's quality gate, round 3). `parseHclScalar` returns
+  `a\")b` for `"a\")b"`; Terraform reads `a")b`. It reads a conditional's
+  operands and the elements of a list in a function call
+  (`tolist(["a\")b"])`); an object in `merge(…)` is decoded. Fix: decode
+  HCL's escapes there too.
 - **A multi-megabyte expression read by many resources is up to ~12× slower
   per reader than 2.4.4** — OPEN, LOW, performance only (7c security gate
   rounds 7–8). The

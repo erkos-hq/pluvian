@@ -12,12 +12,13 @@ npx @erkos/pluvian@2 check --format sarif       # SARIF 2.1.0 for security dashb
 
 ### Terminal (default)
 
-Color when on a TTY (honors `NO_COLOR`), grouped by severity:
+Color when on a TTY (honors `NO_COLOR`), grouped by severity. Under a violation's message, when the check gives them: the specifics (the open port and CIDR, the missing tags, the path to an internet gateway); then the rule's rationale (`↳`):
 
 ```
 ── BLOCKING ──
 ✗ aws_security_group.web  (terraform/main.tf:2)
     SSH and RDP must not be open to the internet
+    port 22 open to 0.0.0.0/0
     ↳ CIS AWS Foundations Benchmark v1.4, control 5.2
 
 ── COULD NOT EVALUATE ──
@@ -33,7 +34,7 @@ Use it for: local runs, pre-commit, human review.
 
 ### JSON
 
-Stable schema (`schemaVersion: 1`) for CI artifacts, custom dashboards, wrapping tools. Top-level fields: `schemaVersion`, `violations`, `passed`, `couldNotEvaluate`, `ungoverned`, `requiresApproval`. Each violation carries `ruleId`, `message`, `rationale`, `effect`, `resource`, `file`, `line`, and optional `approvers`. See `report/report.ts` for the frozen shape.
+Stable schema (`schemaVersion: 1`) for CI artifacts, custom dashboards, wrapping tools. Top-level fields: `schemaVersion`, `violations`, `passed`, `couldNotEvaluate`, `ungoverned`, `requiresApproval`. Each violation carries `ruleId`, `message`, `rationale`, `effect`, `resource`, `file`, `line`, and optional `approvers` and `detail`. See `report/report.ts` for the frozen shape.
 
 Use it for: building a custom dashboard, post-processing in a script, storing as a CI artifact.
 
