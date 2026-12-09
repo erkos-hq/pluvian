@@ -625,6 +625,22 @@ function hiddenCharacters(source: string): string[] {
     .filter((s) => HIDDEN_CHARACTERS.test(s))
     .map((s) => JSON.stringify(s))
 }
+
+/**
+ * A workflow without a top-level `permissions` mapping. Without one, a job
+ * that sets none gets the repository's default token permissions, which a
+ * settings change can widen to read-write with no diff here; `write-all`,
+ * `read-all` and an expression are refused too, so each grant is named.
+ */
+function missingPermissions(source: string): Finding[] {
+  const permissions = record(parse(source)).permissions
+  const isMapping =
+    permissions !== null &&
+    typeof permissions === 'object' &&
+    !Array.isArray(permissions)
+  return isMapping ? [] : [{ where: 'permissions', value: permissions }]
+}
+
 describe('workflow checks', () => {
   const steps = (body: string) =>
     `on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n${body}`
@@ -1268,6 +1284,33 @@ describe('workflow checks', () => {
     expect(hiddenCharacters(source)).not.toEqual([])
   })
 
+  it.each([
+    ['none', '', ''],
+    ['write-all', 'permissions: write-all\n', ''],
+    ['read-all', 'permissions: read-all\n', ''],
+    ['an expression', 'permissions: ${{ fromJSON(vars.p) }}\n', ''],
+    [
+      'permissions on the job only',
+      '',
+      '    permissions:\n      contents: read\n',
+    ],
+  ])(
+    'finds a workflow without a top-level permissions mapping: %s',
+    (_name, top, job) => {
+      const source =
+        `on: push\n${top}jobs:\n  j:\n    runs-on: ubuntu-latest\n${job}` +
+        '    steps:\n      - run: "true"\n'
+      expect(missingPermissions(source)).not.toEqual([])
+    },
+  )
+
+  it('accepts a top-level permissions mapping', () => {
+    const source =
+      'on: push\npermissions:\n  contents: read\n' +
+      'jobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n'
+    expect(missingPermissions(source)).toEqual([])
+  })
+
   it('accepts LF and CRLF line ends', () => {
     expect(HIDDEN_CHARACTERS.test('a: 1\nb: 2\r\nc: 3\n')).toBe(false)
   })
@@ -1339,9 +1382,61 @@ describe('GitHub workflows', () => {
   )
 
   it.each(files)(
+    '%s sets a top-level permissions mapping (a job that sets none gets the repository default otherwise)',
+    (file) => {
+      expect(missingPermissions(source(file)), file).toEqual([])
+    },
+  )
+
+  it.each(files)(
     '%s puts no ${{ … }} expression into script text (pass values through env: and quote the variable)',
     (file) => {
       expect(injectionPoints(source(file)), file).toEqual([])
     },
   )
+})
+
+// The core gate principle (doc 07): CI's `semgrep` job runs the security-scan
+// subagent's command, so local and CI never disagree, and that command reads
+// the workflows with `p/github-actions` (DECISIONS 2026-12-09 — ci,
+// permissions + Semgrep for workflows).
+describe("CI's semgrep job", () => {
+  // A continuation joins its lines; any other line break stays, so a lost
+  // backslash (two commands where there was one) is a difference.
+  const normalize = (command: string) =>
+    command
+      .replace(/\\\r?\n/g, ' ')
+      .replace(/[ \t]*\r?\n[ \t]*/g, '\n')
+      .replace(/[ \t]+/g, ' ')
+      .trim()
+  const ci = (() => {
+    const workflow = parse(
+      fs.readFileSync(path.join(WORKFLOWS, 'ci.yml'), 'utf8'),
+    )
+    const job = record(record(record(workflow).jobs).semgrep)
+    const run = list(job.steps)
+      .map((step) => record(step).run)
+      .find((r) => typeof r === 'string' && r.includes('semgrep scan'))
+    return typeof run === 'string' ? normalize(run) : undefined
+  })()
+  const agent = (() => {
+    const md = fs.readFileSync(
+      path.join(REPO_ROOT, '.claude', 'agents', 'security-scan.md'),
+      'utf8',
+    )
+    const block = [...md.matchAll(/```bash\r?\n([\s\S]*?)```/g)]
+      .map((m) => m[1] ?? '')
+      .find((b) => b.includes('semgrep scan'))
+    return block === undefined ? undefined : normalize(block)
+  })()
+
+  it("runs the security-scan subagent's command", () => {
+    expect(ci).toBeDefined()
+    expect(ci).toBe(agent)
+  })
+
+  it('runs p/github-actions over the workflows', () => {
+    expect(ci).toMatch(/(?:^|\s)--config p\/github-actions(?:\s|$)/)
+    expect(ci?.split(/\s/)).toContain('.github/workflows')
+  })
 })

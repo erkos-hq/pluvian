@@ -28,13 +28,16 @@ fine:
    ```bash
    semgrep scan --metrics=off --disable-version-check --error \
      --config p/default --config p/javascript --config p/typescript --config p/security-audit \
+     --config p/github-actions \
      --exclude-rule javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal \
      --exclude-rule javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp \
-     packages/cli/src packages/vscode/src
+     packages/cli/src packages/vscode/src .github/workflows
    ```
    The two excluded rules are false positives for a local
    file-processing CLI and match `.github/workflows/ci.yml` (see its
-   header comment for the rationale). In a directory scan Semgrep
+   header comment for the rationale). `p/github-actions` reads the
+   workflows; `tests/integration/repo-hygiene.test.ts` fails if CI's
+   command and this one differ. In a directory scan Semgrep
    skips files git ignores; to scan one, name it explicitly (or pass
    `--no-git-ignore`), and check `paths.scanned` in `--json` output. A rule that
    times out is not a pass: re-run that file with `--timeout 0`. Focus

@@ -145,6 +145,8 @@ on:
   push: { branches: [main] }   # NOT on tags — release.yml owns those
   pull_request:
 
+permissions: { contents: read }   # every job: a read-only token
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -175,7 +177,7 @@ jobs:
   # if/when parity is wanted. Currently Linux-only.
 
   audit:    { runs-on: ubuntu-latest, steps: [checkout, setup-node, npm install, npm audit --audit-level=high] }   # abridged
-  semgrep:  { runs-on: ubuntu-latest, steps: [checkout, pipx install semgrep==1.188.0, semgrep scan --metrics=off --error <4 packs> packages/cli/src packages/vscode/src] }  # abridged
+  semgrep:  { runs-on: ubuntu-latest, steps: [checkout, pipx install semgrep==1.188.0, semgrep scan --metrics=off --error <5 packs> packages/cli/src packages/vscode/src .github/workflows] }  # abridged
   gitleaks: { runs-on: ubuntu-latest, steps: [checkout (fetch-depth 0), direct checksum-pinned gitleaks binary] }  # abridged — the
             # gitleaks-action requires a per-org license since the erkos-hq transfer
 ```
