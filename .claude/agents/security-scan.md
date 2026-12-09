@@ -14,19 +14,36 @@ remediate. See `/docs/specs/07-development-workflow.md`.
 
 ## What to run
 
-From the repository root. These tools are dev/CI tooling (not shipped in
-the npm package), so installing/invoking native ones is fine:
+From the repository root unless a step says otherwise. These tools are
+dev/CI tooling (not shipped in the npm package), so invoking native ones is
+fine:
 
-1. **SAST** — `semgrep scan --config auto --error` over `packages/cli/src`,
-   matching `.github/workflows/ci.yml`: exclude the two rules that are false positives
-   for a local file-processing CLI —
-   `--exclude-rule javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal`
-   and
-   `--exclude-rule javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp`
-   (see the `semgrep` job comment for the rationale). Focus new findings on
-   injection and unsafe `child_process`/`execSync` usage.
-2. **Secrets** — `gitleaks detect --no-banner` over the working tree.
-3. **Supply chain** — `npm audit --audit-level=high`. (osv-scanner is
+1. **SAST** — Semgrep (installed locally with pipx), with explicit rule
+   packs and metrics off. **Never `--config auto` locally**: it needs
+   metrics on and reports project metadata to semgrep.dev. CI runs `auto`;
+   locally the user chose explicit packs:
+   ```bash
+   semgrep scan --metrics=off --disable-version-check --error \
+     --config p/default --config p/javascript --config p/typescript --config p/security-audit \
+     --exclude-rule javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal \
+     --exclude-rule javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp \
+     packages/cli/src packages/vscode/src
+   ```
+   The two excluded rules are false positives for a local
+   file-processing CLI and match `.github/workflows/ci.yml` (see the
+   `semgrep` job comment for the rationale). In a directory scan Semgrep
+   skips files git ignores; to scan one, name it explicitly (or pass
+   `--no-git-ignore`), and check `paths.scanned` in `--json` output. A rule that
+   times out is not a pass: re-run that file with `--timeout 0`. Focus
+   new findings on injection and unsafe `child_process`/`execSync` usage.
+2. **Secrets** — gitleaks with the repo config, as CI runs it
+   (`gitleaks detect --no-banner --redact --source . --config .gitleaks.toml`,
+   which scans the history), plus the uncommitted change
+   (`git diff HEAD | gitleaks stdin --no-banner --redact --config .gitleaks.toml`)
+   and any new untracked files. Keep `--redact` so a real hit never
+   prints the secret into the report.
+3. **Supply chain** — `npm audit --audit-level=high`, in `packages/cli`
+   and in `packages/vscode`. (osv-scanner is
    intentionally not part of pluvian's gate: pluvian is npm-only, so npm
    audit + Renovate cover it — see `/docs/specs/07-development-workflow.md`.
    Re-add osv-scanner if the repo becomes polyglot.)

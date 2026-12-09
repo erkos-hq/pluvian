@@ -13,8 +13,8 @@ this gate enforces.
 
 ## What to run
 
-From the repository root (each command is Node-based and cross-platform;
-they always exist once the package is scaffolded):
+From `packages/cli` (the repository root has no `package.json`; CI runs
+these there too). Each command is Node-based and cross-platform:
 
 1. `npm test` — the Vitest unit suite (result combinators, `RuleBuilder`
    validation, condition evaluators, `normalize`, version enforcement).
@@ -22,6 +22,12 @@ they always exist once the package is scaffolded):
    built `check` command against the `.tf` fixtures (each rule condition
    has a violating fixture and a passing fixture).
 3. `npm run coverage` — coverage with the configured threshold gate.
+4. When the change touches `packages/vscode`, a version number or the
+   engine API the extension imports: `npm run build` in `packages/cli`
+   first (the extension's tests import the engine from its `dist/`, and a
+   stale `dist/` can pass them falsely), then `npm test` in
+   `packages/vscode`. It includes the CLI/extension version-lockstep test,
+   which no `packages/cli` command runs (CI's `vscode` job does).
 
 If a script does not exist yet (early scaffolding), say so explicitly
 rather than inventing a substitute.

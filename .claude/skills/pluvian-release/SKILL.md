@@ -26,12 +26,26 @@ package (which blocks consumers).
    still reflects the current `RuleBuilder` API shape (no `.build()`,
    current enum names) — stale examples in the docs are worse than no
    examples.
-3. **Bump `packages/cli/package.json` `version`.** Per the CHANGELOG
+3. **Bump the version — four files, in lockstep.** Per the CHANGELOG
    header convention: new spec DSL vocabulary (resource types,
-   attributes, conditions, enums) = a feature bump (`0.X.0`), not a
-   patch, even when backward-compatible. Bug fixes / engine internals =
-   patch.
-4. **Add a CHANGELOG entry** under a new `## <version>` heading. Cover:
+   attributes, conditions, enums, builder modifiers) = a feature bump
+   (`X.Y.0`), not a patch, even when backward-compatible. Bug fixes /
+   engine internals = patch. The CLI and the extension share one version
+   (`packages/vscode/src/version-lockstep.test.ts`), and both lockfiles
+   carry it:
+   ```bash
+   cd packages/cli
+   npm version <version> --no-git-tag-version
+   cd ../vscode
+   npm version <version> --no-git-tag-version
+   npm install --package-lock-only --ignore-scripts
+   ```
+   The last command refreshes the `../cli` entry in the extension's
+   lockfile. The diff is both `package.json` files and both lockfiles,
+   the same shape as the 2.4.4 release commit (`50f4d1a`).
+4. **Add a CHANGELOG entry** under a `## <version>` heading. If the
+   CHANGELOG already has a `## <version> (unreleased)` section, rename
+   that heading; never add a second one. Cover:
    Added / Changed / Migration notes for spec authors. Be specific about
    which resources/attributes/enums were added and which engine
    behaviors changed (call out any case where a previously
@@ -47,15 +61,61 @@ package (which blocks consumers).
    runs in:**
    ```bash
    cd packages/cli
-   npm run typecheck      # tsc --noEmit
-   npm run lint           # eslint .  (0 errors required; warnings are pre-existing)
-   npm run format:check   # prettier --check .   ← run from packages/cli, NOT repo root
-   npm test               # vitest run src       (unit)
-   npm run test:integration # vitest run tests  (end-to-end fixtures)
-   npm run build          # tsc -p tsconfig.build.json  (produces dist/)
-   npm pack --dry-run     # verify the tarball payload is dist/ + bin/ only
-   npm run check-docs     # rule-doc freshness: gen-docs output must match committed docs/user/reference/rules/
+   npm run typecheck
+   npm run lint
+   npm run format:check
+   npm test
+   npm run test:integration
+   npm run coverage
+   npm run test:corpus
+   npm run check-docs
+   rm -rf dist
+   npm run build
+   npm pack --dry-run --ignore-scripts
+   git status --short README.md
    ```
+   No trailing `# …` comments in this block on purpose: an interactive
+   zsh without `INTERACTIVE_COMMENTS` passes them to `npm run` as
+   arguments. What each line is: `tsc --noEmit`; ESLint (0 errors);
+   Prettier from `packages/cli`; the unit suite (`vitest run src`); the
+   end-to-end fixtures (`vitest run tests`); coverage with its thresholds
+   (the release workflow's gate runs it); the corpus tests (CI runs them,
+   the release gate does not); rule-catalog and README-stats freshness.
+   - **`rm -rf dist` before the build:** `build` is a bare `tsc`, which
+     never deletes old output, so a local `dist/` keeps files whose
+     sources are gone (e.g. `dist/hcl/imports.js`, `scalar.js`,
+     `template.js` and their `.d.ts` in 2.5.0 prep) and `npm pack` would
+     list them. The release workflow builds on a fresh checkout, so they
+     never ship, but the dry run must show the real payload: `dist/`,
+     `bin/pluvian.js`, `package.json`, `README.md`, `LICENSE` (84 files
+     at 2.5.0 prep).
+   - **`--ignore-scripts` on the pack:** `prepack` copies the root
+     `README.md` over the tracked `packages/cli/README.md`, which differs
+     from it. Without the flag the dry run rewrites that file: the
+     next `check-docs` then fails with "STALE … run `npm run gen-docs`
+     and commit the result", which is the wrong fix, and `format:check`
+     fails, flagging `README.md`.
+     If `git status` shows `packages/cli/README.md` modified anyway,
+     `git restore` it; do not regenerate or commit it.
+
+   Then the extension, from `packages/vscode/` (CI's `vscode` job; the
+   release workflow packages and smoke-tests it again before publishing):
+   ```bash
+   cd ../vscode
+   npm run typecheck
+   npm run lint
+   npm run format:check
+   npm test
+   npm run package
+   npm run smoke
+   ```
+   `npm test` includes the CLI/extension version-lockstep test, which
+   no `packages/cli` command runs (CI's `vscode` job does). The
+   extension's tests import the engine from `packages/cli/dist`, so they
+   come after the CLI build above. `npm run package` overwrites the ignored
+   `pluvian-<version>.vsix`; never run `npm run publish` locally (it
+   uploads to the Marketplace).
+
    The `format:check` step is the one that bit the v0.2.0 release:
    running `prettier --check` from the repo root (or on a hand-picked
    file list) can report clean while CI — which `cd packages/cli` first
@@ -141,48 +201,86 @@ package (which blocks consumers).
    - **Commit** `dogfood/baseline.json` (counts only) with the release
      prep. `dogfood/results/` holds the per-finding detail about other
      people's code and is never committed.
-8. **Commit the release prep** (version bump + CHANGELOG + ROADMAP +
-   dogfood baseline + any formatting fixes). If formatting fixes land in
-   a *separate* commit on top of the feature commit (as happened in
-   v0.2.0), that is fine — the tag points at the tip.
-9. **Tag `v<version>`** matching `package.json` exactly (`git tag v0.2.0`).
-   The tag is what triggers the `publish` CI job. Never publish from an
-   untagged or dirty tree.
-10. **Never publish with the npm `latest` dist-tag as an accident of
-    default `npm publish` behavior without confirming that's intended.**
-    Every publish goes to a specific version; `latest` dist-tag placement
-    is a separate, deliberate decision. See
+8. **Commit the release prep on a branch and land it as a PR** (version
+   bump + CHANGELOG + ROADMAP + dogfood baseline + any formatting fixes),
+   only when the user asks. Stage files by name, never `git add -A`.
+   Direct pushes to `main` are declined (ruleset `require-ci-on-main`:
+   required checks `test`, `audit`, `semgrep`, `gitleaks`, `vscode`;
+   linear history), so every release lands as a squash-merged PR (#36,
+   #44, #48, #67). The squash commit on `main` is the release commit;
+   the branch's own commits never reach `main`.
+9. **Tag `v<version>` on the squash commit**, matching both
+   `package.json` files exactly, and only after asking the user. The tag
+   triggers `release.yml`, which publishes to npm, the VS Code
+   Marketplace and Open VSX. Never tag a branch commit, and never publish
+   from an untagged or dirty tree. See "Pushing the release" for the
+   checks before the push.
+10. **Know where the `latest` dist-tag goes.** `release.yml` runs a
+    plain `npm publish`, so every tagged release becomes npm's `latest`.
+    That is intended for a stable `x.y.z` above every published version.
+    A prerelease (`x.y.z-rc.1`) or a backport below the highest published
+    version makes npm 11 refuse the publish (it requires `--tag` for
+    both), and that refusal comes after the tag is pushed, so the version
+    is spent. Add `--tag` to the workflow first, decided with the user
+    before tagging. See
     `/docs/specs/03-distribution-and-cli.md` §"Version pinning" for why
     `@latest` resolution is actively dangerous for a governance tool's
     consumers — do not make it easier to depend on accidentally.
 
 ## Pushing the release
 
+**A pushed `v*` tag can never be moved or deleted.** The ruleset
+`protect-release-tags` blocks update and deletion and has no bypass
+actors, so `--force` and delete-and-recreate both fail. Nothing in
+`release.yml` compares the tag with `package.json` either: a tag on the
+wrong commit spends the version number. Check everything first:
+
+1. The release PR is squash-merged: `git fetch origin`, then
+   `git log -1 --format='%h %s' origin/main` shows its squash commit
+   (this format prints no author name or address).
+2. Both `package.json` files at that commit say `<version>`:
+   `git show origin/main:packages/cli/package.json | grep '"version"'`,
+   and the same for `packages/vscode/package.json`.
+3. CI is green on that commit:
+   `gh run list --branch main --workflow ci --limit 1 --json headSha,conclusion`
+   shows its full SHA and `success`.
+4. The version is not on npm yet: `npm view @erkos/pluvian@<version> version`
+   fails with E404 (exit 1). A printed version means it is already
+   published: stop.
+5. The extension tokens still work: with the user's go-ahead, dispatch
+   `gh workflow run publisher-verify.yml`, then run
+   `gh run list --workflow publisher-verify.yml --limit 1 --json databaseId,createdAt,status,conclusion`
+   until it shows a run created after the dispatch (the previous run
+   shows first), and wait on that one with
+   `gh run watch <databaseId> --exit-status`. It checks `VSCE_PAT` and
+   `OVSX_PAT`, which the release's `publish-extension` job needs.
+6. The user has said to tag.
+
+Then tag that exact commit and push only the tag:
+
 ```bash
-git push origin main
+git tag v<version> <squash-sha>
 git push origin v<version>
 ```
 
-If the tag was already pushed and needs to move (e.g. you amended the
-release commit after pushing), `--force` the tag:
-
-```bash
-git push origin v<version> --force
-```
-
-Caveat: if `v*` is a **protected tag** in GitHub (Settings → Tags → tag
-protection rule), force-push/move is restricted. Either temporarily remove
-the protection rule, or delete + recreate the remote tag:
-```bash
-git push origin :refs/tags/v<version>   # delete remote
-git push origin v<version>              # recreate at the new commit
-```
-Then re-add the protection rule. (GitLab's old "protected tag" concept —
-`Settings → Repository → Protected tags` — no longer applies post-migration.)
+If the workflow's `gate` job fails on the tag, fix nothing by re-tagging:
+re-run the failed job (`gh run rerun <run-id> --failed`) when the failure
+is transient; otherwise the version number is spent, and the fix ships as
+the next patch version. The two publish jobs run in parallel after the
+gate, so an extension failure (an expired `VSCE_PAT` or `OVSX_PAT`) can
+leave npm published without the extension. A token failure does not
+spend the version: the verify steps fail before anything is published,
+so the user rotates the token, then `gh run rerun <run-id> --failed`
+re-runs only `publish-extension`. If `Publish to Open VSX` fails after
+`Publish to the Marketplace` succeeded, a re-run fails at the Marketplace
+step (the workflow's `vsce publish`, in
+`packages/vscode/scripts/package.mjs`, does not pass `--skip-duplicate`,
+and a re-run uses the tagged commit's workflow), and the VSIX is not on
+the GitHub release yet: stop and ask the user; never re-tag.
 
 ## The version-bump is also a documentation update
 
-Bumping `ENGINE_VERSION` in the package is not just a version-string
+Bumping the version in the package is not just a version-string
 change. Cross-check:
 - The example `pluvian.json` snippets across `/docs/specs/` — do they
   need updating to reflect a new minimum recommended version?
@@ -203,66 +301,27 @@ a native binary).
 
 The publish workflow uses **npm Trusted Publishing (OIDC)** — no stored
 `NPM_TOKEN`. npm exchanges the GitHub Actions OIDC token for a short-lived
-publish token at publish time. The current workflow in
-`.github/workflows/release.yml`:
+publish token at publish time. **`.github/workflows/release.yml` is the
+source of truth; read it, and never "sync" it to an older copy in this
+skill** (an earlier copy here said Node 24 and had no extension job). As of
+2.5.0 prep it has three jobs, all on Node 26, triggered by a `v*` tag:
 
-```yaml
-# .github/workflows/release.yml — release (actual current shape; keep in sync)
-name: release
-on:
-  push:
-    tags: ["v*"]                # only on vX.Y.Z tags
-permissions:
-  contents: read
-jobs:
-  # Correctness gate — mirrors ci.yml's `test` job. publish runs ONLY after
-  # this passes, so a tag pushed with a failing check does NOT ship to npm.
-  # (ci.yml does not fire on tags; security scans audit/semgrep/gitleaks ran
-  # on the PR/commit that became the tag, so they're not re-run here.)
-  gate:
-    runs-on: ubuntu-latest
-    defaults: { run: { working-directory: packages/cli } }
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with: { node-version: '24', cache: npm, cache-dependency-path: packages/cli/package-lock.json }
-      - run: npm install --no-audit --no-fund
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm run format:check
-      - run: npm test
-      - run: npm run test:integration
-      - run: npm run coverage
-      - run: npm run check-docs
+- **`gate`** (from `packages/cli`): `npm install`, typecheck, lint,
+  `format:check`, unit, integration, `coverage`, `check-docs`. Both publish
+  jobs wait for it. It does not run `test:corpus`, Semgrep, gitleaks or
+  `npm audit`: those ran in `ci.yml` on the commit being tagged.
+- **`publish`** (`permissions: id-token: write`): `npm install`,
+  `npm run build`, `npm publish --access public --provenance`.
+- **`publish-extension`**: verifies the Marketplace and Open VSX tokens
+  first (`VSCE_PAT`, `OVSX_PAT`; `ovsx` pinned exactly, `@vscode/vsce@4`),
+  builds the engine, packages and smoke-tests the VSIX
+  (`packages/vscode/scripts/package.mjs`, `smoke.mjs`), publishes it to the
+  Marketplace, publishes the same VSIX to Open VSX, then attaches it to the
+  GitHub release (`gh release create --generate-notes` when the release
+  does not exist yet; best-effort).
 
-  publish:
-    needs: [gate]               # publish waits for the gate — not parallel
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write           # REQUIRED for npm trusted publishing (OIDC)
-    defaults: { run: { working-directory: packages/cli } }
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          # Node 24 → npm 11.x. REQUIRED for trusted publishing: the OIDC →
-          # publish-token exchange needs npm CLI ≥ 11.5.1; Node 20 ships npm
-          # 10.x, which is too old (the exchange silently fails, the PUT goes
-          # anonymous, and npm returns 404 "not in this registry" — provenance
-          # signing still succeeds because sigstore uses the GitHub OIDC token
-          # directly, masking the publish-token failure).
-          node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
-          cache: npm
-          cache-dependency-path: packages/cli/package-lock.json
-      - run: npm install --no-audit --no-fund
-      - run: npm run build
-      # The repo is PUBLIC on GitHub → sigstore provenance works (was E422 on
-      # the old private GitLab repo). Keep --provenance so the npm page shows
-      # the attestation.
-      - run: npm publish --access public --provenance
-```
+Its `publish` job still carries a comment reading "Node 24 → npm 11.x"
+above `node-version: '26'`: the value is right, the comment is old.
 
 Notes (each is a real failure mode — do not relearn):
 - **Trusted Publisher must be configured on npmjs.com** (Package → Settings →
@@ -274,15 +333,16 @@ Notes (each is a real failure mode — do not relearn):
 - **`permissions: id-token: write` is mandatory.** Without it the OIDC token
   isn't issued and `npm publish` fails auth. The `contents: read` is for
   checkout. Do not broaden to `write-all`.
-- **Node 24 (npm 11.x), NOT Node 20.** Trusted publishing — the OIDC →
+- **Node 24 or later (npm 11.x), NOT Node 20; the workflow uses Node 26.**
+  Trusted publishing — the OIDC →
   publish-token exchange — requires npm CLI ≥ 11.5.1. Node 20 ships npm 10.x,
   which is too old: the exchange silently fails, the publish PUT goes
   anonymous, and npm returns **404 "not in this registry"** (the exact symptom
   that bit the v1.9.24 first-GitHub-publish). Provenance *signing* still
   succeeds on Node 20 (sigstore uses the GitHub OIDC token directly, not the
   npm publish token), which masks the failure — don't be fooled by a signed
-  provenance statement followed by a 404. Both the `gate` and `publish` jobs
-  use `node-version: '24'`.
+  provenance statement followed by a 404. Every job in `release.yml` uses
+  `node-version: '26'` (v2.4.4 published with Node 26.13.1 and npm 11.20.0).
 - **No `NPM_TOKEN` / `.npmrc` write.** The old stored-token path wrote
   `//registry.npmjs.org/:_authToken=${NPM_TOKEN}` to `~/.npmrc`. With
   trusted publishing there is no token variable — that line writes a blank
@@ -335,3 +395,27 @@ fixture (e.g. `serverless-functions/` for v0.2.0) and confirm the
 violation/passed counts match the integration test's expectations —
 this proves the published package and the local build produce the same
 verdicts.
+
+**The extension** (its ID is `erkos.pluvian-vscode`). Check that both
+stores list the new version: the Marketplace, with the vsce the
+extension's lockfile pins (`cd packages/vscode && npx --no vsce show
+erkos.pluvian-vscode`; `--no` makes it fail instead of fetching the old,
+unscoped `vsce` package when `node_modules` is missing), and Open VSX
+(`curl -fsS https://open-vsx.org/api/erkos/pluvian-vscode | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version'`).
+Then install that exact version from the Marketplace
+(`code --install-extension erkos.pluvian-vscode@<new-version> --force`),
+open `demo/`, and confirm the diagnostics appear. The VSIX smoke test in
+the workflow runs the bundled engine, not the installed extension.
+
+**The pin re-exec (2.5.0 onward).** It can only be exercised once the new
+version is on npm. In a new temporary directory, copy `demo/` and:
+1. Add `"version": "<previous-version>"` to its `pluvian.json`, run
+   `npx @erkos/pluvian@<new-version> check`, and expect a line starting
+   `pluvian <new-version>: pluvian.json pins <previous-version> — re-running with
+   @erkos/pluvian@<previous-version>`, then the previous version's verdicts.
+2. Set the pin to `<new-version>` and run
+   `npx @erkos/pluvian@<previous-version> check`. A version before 2.5.0
+   refuses and prints the exact `npx` command; run that command and
+   expect a normal check.
+3. With `PLUVIAN_NO_REEXEC=1` and a mismatched pin, expect the refusal
+   (exit 2) and no install.

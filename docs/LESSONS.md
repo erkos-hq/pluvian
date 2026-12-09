@@ -357,7 +357,7 @@ REST update verbs — the rulesets API is PUT-based.
   how-to put `# pluvian:ignore` INSIDE the block, but an own-line directive
   targets the NEXT block-start line — so the documented form suppresses the
   following, unrelated resource and leaves the intended one flagged
-  (reproduced 2026-12-03; open, see SESSION_HANDOFF).
+  (reproduced 2026-12-03; open, see SESSION_HANDOFF; decided 2026-12-09: the docs fix ships in the 2.5.0 release PR).
 - **AVOID:** recovering structured data by parsing a display string that embeds
   user-controlled text. The first module-ignore fix parsed the trace back
   into a file path; the security gate forged a match with a module label
@@ -392,7 +392,7 @@ REST update verbs — the rulesets API is PUT-based.
   local gates, because Semgrep is not installed locally. Write them as `\uXXXX`
   escape TEXT, and before pushing scan `packages/cli/src` for raw
   `[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]` (the local gate cannot
-  run Semgrep — a local check that cannot run counts as unchecked, not clean).
+  run Semgrep — a local check that cannot run counts as unchecked, not clean) (superseded 2026-12-09: Semgrep is installed locally; run it with explicit packs and metrics off as `.claude/agents/security-scan.md` says, never `--config auto` locally).
 - **KEEP:** feed the security gate the question "how could this suppress
   something it shouldn't?" for any change to suppression/ignore logic; it
   found what the green tests could not.
@@ -440,8 +440,8 @@ REST update verbs — the rulesets API is PUT-based.
   ran with `PATH=<fakes only>`, so `$(ls -A dir)` was empty and "the --prefix dir is empty"
   passed vacuously for rounds; builtins only (`[ -e ]`, `read`), and break the code on
   purpose (mutation) to prove each assertion can fail.
-- **KEEP:** run Semgrep locally with the CI command (`uvx semgrep scan --config auto --error
-  …`) before pushing any first-of-its-kind code (`child_process`): "Semgrep clean" was
+- **KEEP:** run Semgrep locally ~~with the CI command (`uvx semgrep scan --config auto --error
+  …`)~~ (superseded 2026-12-09: Semgrep is installed locally; run it with explicit packs and metrics off as `.claude/agents/security-scan.md` says, never `--config auto` locally) before pushing any first-of-its-kind code (`child_process`): "Semgrep clean" was
   asserted for three rounds and never measured; the `nosemgrep` comments live on the line
   BEFORE the match, one rule id each, with a one-line why.
 - **KEEP:** when a value from the repo reaches a package manager (`pluvian.json` →
