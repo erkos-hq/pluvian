@@ -325,10 +325,17 @@ skill** (an earlier copy here said Node 24 and had no extension job). As of
 - **`publish-extension`**: verifies the Marketplace and Open VSX tokens
   first (`VSCE_PAT`, `OVSX_PAT`; `@vscode/vsce` and `ovsx` pinned exactly),
   builds the engine, packages and smoke-tests the VSIX
-  (`packages/vscode/scripts/package.mjs`, `smoke.mjs`), publishes it to the
-  Marketplace, publishes the same VSIX to Open VSX, then attaches it to the
-  GitHub release (`gh release create --generate-notes` when the release
-  does not exist yet; best-effort).
+  (`packages/vscode/scripts/package.mjs`, `smoke.mjs`); `npm run publish`
+  then packages it again from the same commit and publishes that file to
+  the Marketplace; the next steps publish the file `npm run publish` built
+  to Open VSX and attach it to the GitHub release (`gh release create
+  --generate-notes` when the release does not exist yet; best-effort).
+  When the Marketplace step uploads, the Marketplace, Open VSX and the
+  release get the same file. On a re-run (`gh run rerun --failed`) after
+  the Marketplace step succeeded, `npm run publish` builds again and vsce
+  skips the version the Marketplace already has, so Open VSX and the
+  GitHub release get a fresh build of the same commit and closure, not
+  the Marketplace's bytes.
 
 Its `publish` job still carries a comment reading "Node 24 → npm 11.x"
 above `node-version: '26'`: the value is right, the comment is old.

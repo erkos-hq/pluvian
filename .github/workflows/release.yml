@@ -35,8 +35,8 @@ jobs:
       run:
         working-directory: packages/cli
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
           cache: npm
@@ -78,8 +78,8 @@ jobs:
       run:
         working-directory: packages/cli
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # Node 24 → npm 11.x. Trusted publishing (the OIDC → publish-token
           # exchange) REQUIRES npm CLI ≥ 11.5.1; Node 20 ships npm 10.x, which
@@ -109,8 +109,8 @@ jobs:
     permissions:
       contents: write # attach the VSIX to the GitHub release
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
           cache: npm
@@ -152,9 +152,12 @@ jobs:
         working-directory: packages/vscode
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-      # Open VSX (Cursor / Windsurf / VSCodium reach): publishes the SAME
-      # prebuilt VSIX — never a repackaged one (the --no-dependencies
-      # lesson). ovsx takes the file path directly.
+      # Open VSX (Cursor / Windsurf / VSCodium reach): publishes the file
+      # `npm run publish` just built from this commit, never one vsce
+      # repackages (the --no-dependencies lesson); ovsx takes the path. When
+      # the Marketplace step uploads, this is that file; on a re-run after it
+      # succeeded, vsce skips the version the Marketplace already has, so
+      # Open VSX gets a fresh build of the same commit and closure.
       - name: Publish to Open VSX
         run: |
           vsix="pluvian-$(node -p 'require("./package.json").version').vsix"

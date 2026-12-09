@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import * as fs from 'fs'
 import * as path from 'path'
+import { isScalar, parse as parseYaml, parseDocument, visit } from 'yaml'
 
 // Guards for repository configuration that fails SILENTLY when it is wrong: a
 // secret scanner that loads no rules reports "no leaks found" exactly like one
@@ -70,23 +71,1277 @@ describe('.gitleaks.toml', () => {
   })
 })
 
+// The workflow checks are a lint against drift and slips in this repo's own
+// workflows (an action left on a tag, an input pasted into a script, a tool
+// run outside the lockfile), not a sandbox against a determined author: shell
+// indirection gets past any word match, and review is the backstop. They read
+// the PARSED workflow, as GitHub does: anchors, aliases, tags, explicit and
+// escaped keys, flow style and escapes resolve before a value is checked (line
+// matching was tried first; the gates found one bypass after another), merge
+// keys are resolved too, and a syntax error or a duplicate key fails the
+// parse. Where Renovate reads the raw text (the `# vX.Y.Z` after a pinned SHA,
+// the `npx` pins its regex manager tracks), each value is checked against the
+// raw text of its own node, so a copy elsewhere cannot vouch for it. The
+// hidden-character check reads the raw text too.
+type Finding = { where: string; value: unknown }
+
+const record = (v: unknown): Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : {}
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
+const parse = (source: string): unknown => parseYaml(source, { merge: true })
+const jobsOf = (workflow: unknown) =>
+  Object.entries(record(record(workflow).jobs))
+
+// The keys GitHub's workflow schema defines (`@actions/workflow-parser` 0.3.62:
+// run, uses, wait, wait-all, cancel and parallel steps; job-factory and
+// workflow-job; container-mapping and service-container-mapping). Any other
+// key fails the test, so new syntax is reviewed before it is trusted: a check
+// that does not know a key cannot look inside it.
+const KNOWN_KEYS = {
+  step: [
+    'name',
+    'id',
+    'if',
+    'continue-on-error',
+    'timeout-minutes',
+    'env',
+    'run',
+    'working-directory',
+    'shell',
+    'uses',
+    'with',
+    'background',
+    'wait',
+    'wait-all',
+    'cancel',
+    'parallel',
+  ],
+  job: [
+    'name',
+    'needs',
+    'if',
+    'strategy',
+    'runs-on',
+    'timeout-minutes',
+    'cancel-timeout-minutes',
+    'continue-on-error',
+    'container',
+    'services',
+    'env',
+    'environment',
+    'permissions',
+    'concurrency',
+    'outputs',
+    'defaults',
+    'steps',
+    'snapshot',
+    'uses',
+    'with',
+    'secrets',
+  ],
+  container: ['image', 'options', 'env', 'ports', 'volumes', 'credentials'],
+  service: [
+    'image',
+    'options',
+    'env',
+    'ports',
+    'volumes',
+    'credentials',
+    'entrypoint',
+    'command',
+  ],
+}
+
+type Step = { where: string; step: Record<string, unknown> }
+
+/** Each step, the steps of a `parallel` group included. */
+function steps(workflow: unknown): Step[] {
+  const flatten = (items: unknown[], where: string): Step[] =>
+    items.flatMap((item, i) => {
+      const step = record(item)
+      const at = `${where}[${i}]`
+      return [
+        { where: at, step },
+        ...flatten(list(step.parallel), `${at}.parallel`),
+      ]
+    })
+  return jobsOf(workflow).flatMap(([id, job]) =>
+    flatten(list(record(job).steps), `jobs.${id}.steps`),
+  )
+}
+
+/** Each key that holds a `${{ … }}`, anywhere in the workflow. */
+function expressionKeys(value: unknown, where = ''): Finding[] {
+  if (Array.isArray(value)) {
+    return value.flatMap((item, i) => expressionKeys(item, `${where}[${i}]`))
+  }
+  if (value === null || typeof value !== 'object') return []
+  return Object.entries(value).flatMap(([key, item]) => [
+    ...(key.includes('${{') ? [{ where, value: key }] : []),
+    ...expressionKeys(item, where === '' ? key : `${where}.${key}`),
+  ])
+}
+
+/**
+ * Where the workflow leaves the shape the checks read: a job, step, container,
+ * service or `defaults` key the workflow schema does not define, a key that
+ * holds a `${{ … }}`, or a `${{ … }}` (any scalar) standing where `defaults`,
+ * `defaults.run`, `services`, an `env` (workflow, job, step, container or
+ * service) or a step's `with` must be a mapping. GitHub expands those at run
+ * time, so a check reading the mapping would see nothing.
+ */
+function unknownKeys(source: string): Finding[] {
+  const workflow = parse(source)
+  const extra = (where: string, value: unknown, known: string[]) =>
+    Object.keys(record(value))
+      .filter((key) => !known.includes(key))
+      .map((key) => ({ where, value: key }))
+  const isMapping = (value: unknown) =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+  const notMapping = (where: string, value: unknown): Finding[] =>
+    value === undefined || isMapping(value) ? [] : [{ where, value }]
+  const defaults = (where: string, owner: unknown): Finding[] => {
+    const value = record(owner).defaults
+    const run = record(value).run
+    return [
+      ...notMapping(`${where}defaults`, value),
+      ...extra(`${where}defaults`, value, ['run']),
+      ...(value === undefined ? [] : notMapping(`${where}defaults.run`, run)),
+      ...extra(`${where}defaults.run`, run, ['shell', 'working-directory']),
+    ]
+  }
+  const env = (where: string, owner: unknown) =>
+    notMapping(`${where}env`, record(owner).env)
+  return [
+    ...expressionKeys(workflow),
+    ...defaults('', workflow),
+    ...env('', workflow),
+    ...jobsOf(workflow).flatMap(([id, job]) => [
+      ...extra(`jobs.${id}`, job, KNOWN_KEYS.job),
+      ...defaults(`jobs.${id}.`, job),
+      ...env(`jobs.${id}.`, job),
+      ...extra(
+        `jobs.${id}.container`,
+        record(job).container,
+        KNOWN_KEYS.container,
+      ),
+      ...env(`jobs.${id}.container.`, record(job).container),
+      ...notMapping(`jobs.${id}.services`, record(job).services),
+      ...Object.entries(record(record(job).services)).flatMap(([name, svc]) => [
+        ...extra(`jobs.${id}.services.${name}`, svc, KNOWN_KEYS.service),
+        ...env(`jobs.${id}.services.${name}.`, svc),
+      ]),
+    ]),
+    ...steps(workflow).flatMap(({ where, step }) => [
+      ...extra(where, step, KNOWN_KEYS.step),
+      ...env(`${where}.`, step),
+      ...notMapping(`${where}.with`, step.with),
+    ]),
+  ]
+}
+
+/** Every `uses`: each step's, and a job's that calls a reusable workflow. */
+function usesValues(workflow: unknown): Finding[] {
+  const jobs = jobsOf(workflow)
+    .filter(([, job]) => 'uses' in record(job))
+    .map(([id, job]) => ({ where: `jobs.${id}`, value: record(job).uses }))
+  const stepUses = steps(workflow)
+    .filter(({ step }) => 'uses' in step)
+    .map(({ where, step }) => ({ where, value: step.uses }))
+  return [...jobs, ...stepUses]
+}
+
+// The parts of a job's container or of a service that reach `docker create`
+// as text (a container given as a string is its image; one given as anything
+// else but a mapping is returned whole, so the non-string check refuses it).
+const DOCKER_TEXT = [
+  'image',
+  'options',
+  'ports',
+  'volumes',
+  'entrypoint',
+  'command',
+]
+
+function dockerTexts(where: string, container: unknown): Finding[] {
+  if (container === undefined) return []
+  const isMapping =
+    container !== null &&
+    typeof container === 'object' &&
+    !Array.isArray(container)
+  if (!isMapping) return [{ where, value: container }]
+  const fields = record(container)
+  return DOCKER_TEXT.flatMap((key) =>
+    (Array.isArray(fields[key]) ? (fields[key] as unknown[]) : [fields[key]])
+      .filter((item) => item !== undefined)
+      .map((item) => ({
+        where: `${where}.${key}`,
+        value: typeof item === 'number' ? String(item) : item,
+      })),
+  )
+}
+
+// Environment variables whose value bash or Node runs as code: bash sources
+// BASH_ENV (expanding `$(…)` in it) before a step's script, and Node reads
+// NODE_OPTIONS (`--import=data:…`) in every node, npm and npx it starts. Any
+// case: Windows runners read environment names case-insensitively.
+const EXECUTED_ENV = ['BASH_ENV', 'NODE_OPTIONS']
+
+const executedEnv = (where: string, owner: unknown): Finding[] =>
+  Object.entries(record(record(owner).env))
+    .filter(([name]) => EXECUTED_ENV.includes(name.toUpperCase()))
+    .map(([name, value]) => ({ where: `${where}env.${name}`, value }))
+
+/**
+ * Text GitHub hands to a shell, to JavaScript or to `docker` after expanding
+ * `${{ … }}` in it: a step's `run` and `shell` (in a `parallel` group too),
+ * github-script's `script`, the `shell` of `defaults.run` (workflow and job),
+ * the EXECUTED_ENV variables (workflow, job, step, container and service), and
+ * a job's container and services (see DOCKER_TEXT).
+ */
+function scriptTexts(workflow: unknown): Finding[] {
+  const fromSteps = steps(workflow).flatMap(({ where, step }) => [
+    { where: `${where}.run`, value: step.run },
+    { where: `${where}.shell`, value: step.shell },
+    // GitHub upper-cases input names (INPUT_SCRIPT), so `Script`, `SCRIPT`
+    // and any other key that upper-cases to SCRIPT reach github-script too.
+    ...Object.entries(record(step.with))
+      .filter(([key]) => key.toUpperCase() === 'SCRIPT')
+      .map(([key, value]) => ({ where: `${where}.with.${key}`, value })),
+    ...executedEnv(`${where}.`, step),
+  ])
+  const defaultsShell = (where: string, owner: unknown) => ({
+    where: `${where}defaults.run.shell`,
+    value: record(record(record(owner).defaults).run).shell,
+  })
+  const fromJobs = jobsOf(workflow).flatMap(([id, job]) => [
+    defaultsShell(`jobs.${id}.`, job),
+    ...executedEnv(`jobs.${id}.`, job),
+    ...dockerTexts(`jobs.${id}.container`, record(job).container),
+    ...executedEnv(`jobs.${id}.container.`, record(job).container),
+    ...Object.entries(record(record(job).services)).flatMap(([name, svc]) => [
+      ...dockerTexts(`jobs.${id}.services.${name}`, svc),
+      ...executedEnv(`jobs.${id}.services.${name}.`, svc),
+    ]),
+  ])
+  return [
+    defaultsShell('', workflow),
+    ...executedEnv('', workflow),
+    ...fromSteps,
+    ...fromJobs,
+  ].filter(({ value }) => value !== undefined)
+}
+
+const PINNED_USES = /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+
+/**
+ * A `uses` that is neither `owner/repo[/path]@<40 hex>` (with no `.`, `..` or
+ * empty path segment) nor a local `./` action.
+ */
+function unpinnedUses(source: string): Finding[] {
+  return usesValues(parse(source)).filter(
+    ({ value }) =>
+      typeof value !== 'string' ||
+      (value.startsWith('./')
+        ? false
+        : !PINNED_USES.test(value) ||
+          value
+            .slice(0, value.lastIndexOf('@'))
+            .split('/')
+            .some((s) => s === '' || s === '.' || s === '..')),
+  )
+}
+
+/**
+ * A local `./` action: the checks read workflows, not an `action.yml`, so none
+ * is used until they do (extend them before adding one).
+ */
+function localActions(source: string): Finding[] {
+  return usesValues(parse(source)).filter(
+    ({ value }) =>
+      typeof value === 'string' &&
+      value.startsWith('./') &&
+      // a local reusable workflow is one of the files these checks read
+      !/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/.test(value),
+  )
+}
+
+/** The line of `source` that holds offset `at`, without its line end. */
+function lineAt(source: string, at: number): string {
+  const end = source.indexOf('\n', at)
+  return source
+    .slice(source.lastIndexOf('\n', at - 1) + 1, end === -1 ? undefined : end)
+    .replace(/\r$/, '')
+}
+
+/**
+ * A pinned SHA Renovate cannot keep up to date: one written anywhere without
+ * `# vX.Y.Z` after it on its line, or a `uses` node holding a pinned SHA that
+ * is not written plainly on its own line as `uses: <value> # vX.Y.Z` (an
+ * escape, an alias or a line break would hide it from Renovate, which reads
+ * the text, not the parsed value; a quoted value is refused too, though
+ * Renovate reads through quotes).
+ */
+function uncommentedPins(source: string): string[] {
+  const bare = [...source.matchAll(/@[0-9a-f]{40}\b.*$/gm)]
+    .map((m) => m[0])
+    .filter((rest) => !/^@[0-9a-f]{40}\s+#\s*v\d+\.\d+\.\d+\s*$/.test(rest))
+  const hidden: string[] = []
+  visit(parseDocument(source, { merge: true }), {
+    Pair(_, pair) {
+      if (!isScalar(pair.key) || pair.key.value !== 'uses') return
+      const node = pair.value
+      const value = isScalar(node) ? node.value : undefined
+      if (typeof value === 'string' && !PINNED_USES.test(value)) return
+      const plain =
+        isScalar(node) &&
+        typeof value === 'string' &&
+        node.range !== undefined &&
+        node.range !== null &&
+        new RegExp(
+          `^\\s*(?:-\\s+)?uses:\\s*${escapeRegExp(value)}\\s+#\\s*v\\d+\\.\\d+\\.\\d+\\s*$`,
+        ).test(lineAt(source, node.range[0]))
+      if (!plain) hidden.push(String(node))
+    },
+  })
+  return [...bare, ...hidden]
+}
+
+/**
+ * Script text holding any `${{ … }}` (GitHub pastes it in before the shell,
+ * JavaScript or docker parses it), or a script value that is not a string at
+ * all (a `!!binary` tag, say), which no check could read.
+ */
+function injectionPoints(source: string): Finding[] {
+  return scriptTexts(parse(source)).filter(
+    ({ value }) => typeof value !== 'string' || value.includes('${{'),
+  )
+}
+
+// The form renovate.json's custom manager tracks, read from renovate.json so
+// the two cannot drift: `npx --yes <package>@<x.y.z>` and white space.
+const RENOVATE_NPX = (() => {
+  const config = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, 'renovate.json'), 'utf8'),
+  ) as { customManagers?: { matchStrings?: string[] }[] }
+  const matchString = (config.customManagers ?? [])
+    .flatMap((m) => m.matchStrings ?? [])
+    .find((m) => m.startsWith('npx --yes '))
+  if (matchString === undefined) {
+    throw new Error('renovate.json has no `npx --yes` custom manager')
+  }
+  return new RegExp(matchString, 'g')
+})()
+const PINNED_NPX =
+  /\bnpx --yes ((?:@[a-z0-9-]+\/)?[a-z0-9.-]+@\d+\.\d+\.\d+)(?=\s|$)/g
+const joinContinuations = (text: string) => text.replace(/\\\r?\n/g, '')
+
+// npm, pnpm, yarn and bun under their usual names (and `corepack <tool>@…`),
+// matched in any case on the last part of a path, and their entry scripts
+// (`npm-cli.js`, `pnpm.cjs`, `yarn.js`, `yarn-<version>.cjs`).
+const RUNNERS =
+  /^(?:npm|pnpm|pn|yarn|yarnpkg|bun)(?:@\S*)?$|^(?:npm-cli|pnpm|yarn(?:-[\w.-]+)?)\.c?js$/
+// Tools that download and run a package by themselves (npx is counted apart).
+const RUNNER_TOOLS = ['pnpx', 'pnx', 'bunx']
+// The words that make a runner download and run a package: exec (npm also
+// takes `exe` and `x`), dlx, and init/create, which run `create-<name>`,
+// with every start of them npm accepts (it runs any unambiguous prefix of a
+// command name), and bun's `c`.
+const RUN_VERBS = [
+  'exec',
+  'exe',
+  'x',
+  'dlx',
+  'init',
+  'ini',
+  'innit',
+  'inni',
+  'inn',
+  'create',
+  'creat',
+  'crea',
+  'cre',
+  'cr',
+  'c',
+]
+// The words that install or fetch packages (npm's `link`, `ln` and `lin`
+// install a missing package globally; `a` is bun's `add`; an update or `pack`
+// naming a package fetches it, and `pack` of a git spec runs its prepare
+// script); followed by a package name, or with a global flag, they install a
+// version outside the lockfile and run its install scripts.
+const INSTALL_VERBS = [
+  'install',
+  'instal',
+  'insta',
+  'inst',
+  'ins',
+  'in',
+  'i',
+  'isntall',
+  'isntal',
+  'isnta',
+  'isnt',
+  'add',
+  'a',
+  'it',
+  'link',
+  'lin',
+  'ln',
+  'update',
+  'udpate',
+  'up',
+  'upgrade',
+  'pack',
+]
+// npm takes its install commands (`install`, `install-test`,
+// `install-ci-test`) under any start of their names and in camelCase
+// (`install-t`, `installTest`); every word starting with `install` or the
+// misspelling npm also accepts, `isntall`, is counted, erring toward refusing.
+const isInstallWord = (word: string) =>
+  INSTALL_VERBS.includes(word) || /^(?:install|isntall)/.test(word)
+const GLOBAL_FLAGS = ['-g', '--global', 'global']
+const baseName = (word: string) =>
+  word.slice(word.lastIndexOf('/') + 1).replace(/\.(?:cmd|exe|ps1)$/, '')
+
+// The commands in a script: split at `;`, `&`, `|` and line ends, but not at
+// one a plain regex sees inside quotes or after a backslash (`npm --x=';' i y`
+// stays one command). It is not a shell parser: it does not know comments,
+// heredocs, escaped quotes, redirections such as `>&2` or substitutions, so a
+// stray quote or a `&` in a redirection can still split a command.
+const commands = (text: string) =>
+  text
+    .replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, (quoted) =>
+      quoted.replace(/[;&|\n]/g, ' '),
+    )
+    .replace(/\\[;&|]/g, ' ')
+    .split(/[;&|\n]+/)
+
+/**
+ * A script that runs a package tool other than in the tracked, exact npx form,
+ * after joining backslash-continued lines as the shell does: an `npx` that is
+ * not (wherever it stands, quoted or not); a command naming a runner (see
+ * RUNNERS) with a word from RUN_VERBS or GLOBAL_FLAGS anywhere in it, run
+ * through `xargs`, or with an install word followed by anything but flags (a
+ * name given by `$(…)` counts: commands are split at `;`, `&`, `|` and line
+ * ends only, see `commands`); `pnpx`, `pnx`, `bunx`; or an `npm:` or `jsr:`
+ * specifier (`deno run npm:…`). Names are matched in any case: macOS and
+ * Windows runners find `NPX` and `npm.CMD`.
+ */
+function loosePackageRuns(source: string): Finding[] {
+  return scriptTexts(parse(source)).filter(({ value }) => {
+    if (typeof value !== 'string') return true
+    const joined = joinContinuations(value)
+    const npx = (joined.match(/\bnpx\b/gi) ?? []).length
+    const pinned = (joined.match(PINNED_NPX) ?? []).length
+    const other = commands(joined).some((command) => {
+      const words: string[] = command.toLowerCase().match(/[\w.@/:-]+/g) ?? []
+      const runner = words.some((w) => RUNNERS.test(baseName(w)))
+      const installsByName = words.some(
+        (w, k) =>
+          isInstallWord(w) &&
+          words.slice(k + 1).some((next) => !next.startsWith('-')),
+      )
+      return (
+        words.some((w) => RUNNER_TOOLS.includes(baseName(w))) ||
+        words.some((w) => w.startsWith('npm:') || w.startsWith('jsr:')) ||
+        (runner &&
+          (installsByName ||
+            words.includes('xargs') ||
+            words.some(
+              (w) => RUN_VERBS.includes(w) || GLOBAL_FLAGS.includes(w),
+            )))
+      )
+    })
+    return npx !== pinned || other
+  })
+}
+
+/**
+ * Each exact `npx` pin that renovate.json's regex does not find in the raw
+ * text of the node holding it (quoted with the version last, written with an
+ * escape, split by a backslash): it would pass the check above and never be
+ * bumped. Each pin is counted, and only its own node's text vouches for it.
+ */
+function untrackedNpxPins(source: string): string[] {
+  const untracked: string[] = []
+  visit(parseDocument(source, { merge: true }), {
+    Scalar(_, node) {
+      if (typeof node.value !== 'string' || !node.range) return
+      const tracked = [
+        ...source
+          .slice(node.range[0], node.range[1] + 1)
+          .matchAll(RENOVATE_NPX),
+      ].map((m) => `${m.groups?.depName ?? ''}@${m.groups?.currentValue ?? ''}`)
+      for (const m of joinContinuations(node.value).matchAll(PINNED_NPX)) {
+        const i = tracked.indexOf(m[1] ?? '')
+        if (i === -1) untracked.push(m[1] ?? '')
+        else tracked.splice(i, 1)
+      }
+    },
+  })
+  return untracked
+}
+
+/** Every string the parsed workflow holds, keys included. */
+function strings(value: unknown): string[] {
+  if (typeof value === 'string') return [value]
+  if (Array.isArray(value)) return value.flatMap(strings)
+  if (value === null || typeof value !== 'object') return []
+  return Object.entries(value).flatMap(([key, item]) => [key, ...strings(item)])
+}
+
+/** A tool at `@latest` in any string the parsed workflow holds (comments aside). */
+function latestTools(source: string): string[] {
+  return strings(parse(source)).filter((s) => /@["']?latest\b/.test(s))
+}
+
+/**
+ * Characters that make a reader, or another YAML parser, see different text
+ * than this one: every control character except tab, LF and CRLF (a lone CR
+ * and NEL break lines in YAML 1.1 parsers such as libyaml, where the `yaml`
+ * package's YAML 1.2 does not; GitHub's own parser not tried), every format
+ * character and default-ignorable code point (zero-width, bidirectional, tag
+ * and variation-selector characters, and the fillers that print as nothing:
+ * an invisible JavaScript identifier in a github-script `script`), and the
+ * line and paragraph separators. Stricter than the CLI's terminal sanitizer
+ * (src/report/sanitize.ts), which keeps U+FE0F for emoji.
+ */
+const HIDDEN_CHARACTERS =
+  /(?![\t\n\r])\p{Cc}|\r(?!\n)|[\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u
+
+/**
+ * Hidden characters in the raw text, or in any string the parsed workflow
+ * holds: a YAML escape (`\0`, `\u200b`) writes one there, and bash drops a NUL
+ * that joins `n` and `px` into `npx`.
+ */
+function hiddenCharacters(source: string): string[] {
+  // A lone CR or NEL can hide a line from the `yaml` package's parse, so the
+  // raw text is checked first and on its own.
+  if (HIDDEN_CHARACTERS.test(source)) return ['the raw text']
+  return strings(parse(source))
+    .filter((s) => HIDDEN_CHARACTERS.test(s))
+    .map((s) => JSON.stringify(s))
+}
+describe('workflow checks', () => {
+  const steps = (body: string) =>
+    `on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n${body}`
+  const SHA = '3d3c42e5aac5ba805825da76410c181273ba90b1'
+
+  it.each([
+    ['an input in a one-line run', '      - run: echo ${{ inputs.x }}\n'],
+    ['run as a later key', '      - name: x\n        run: ${{ inputs.cmd }}\n'],
+    [
+      'github-script',
+      `      - uses: a/b@${SHA} # v1.0.0\n        with:\n          script: \${{ github.event.comment.body }}\n`,
+    ],
+    [
+      'shell',
+      '      - name: x\n        shell: ${{ inputs.shell }}\n        run: "true"\n',
+    ],
+    [
+      'a key-shaped line inside a run block',
+      '      - run: |\n          cat <<EOF\n          version: ${{ inputs.tag }}\n          EOF\n',
+    ],
+    [
+      'a shell comment inside a run block',
+      '      - run: |\n          # echo ${{ inputs.tag }}\n          true\n',
+    ],
+    ['env. in a run', '      - run: echo "${{ env.TAG }}"\n'],
+    ["inputs['x']", "      - run: echo ${{ inputs['tag'] }}\n"],
+    ['a flow mapping', '      - { run: "echo ${{ inputs.x }}" }\n'],
+    [
+      'a flow mapping over two lines',
+      '      - { name: x, run: "echo hi;\n          echo ${{ inputs.x }}" }\n',
+    ],
+    ['an escaped quoted key', '      - "r\\x75n": echo ${{ inputs.x }}\n'],
+    [
+      'an anchor on the key',
+      '      - &k run: |\n          echo ${{ inputs.x }}\n',
+    ],
+    [
+      'a tag on the key',
+      '      - !!str run: |\n          echo ${{ inputs.x }}\n',
+    ],
+    ['an explicit key', '      - ? run\n        : echo ${{ inputs.x }}\n'],
+    [
+      'an alias',
+      '      - env:\n          T: &t echo ${{ inputs.x }}\n        run: *t\n',
+    ],
+    [
+      'a merge key',
+      '      - <<: { run: "echo ${{ inputs.x }}" }\n        name: x\n',
+    ],
+    ['an escaped dollar sign', '      - run: "echo \\u0024{{ inputs.x }}"\n'],
+    [
+      'an escaped line break',
+      '      - run: "echo $\\\n          {{ inputs.x }}"\n',
+    ],
+    [
+      "a job's defaults.run.shell",
+      '      - run: "true"\n    defaults:\n      run:\n        shell: ${{ inputs.sh }}\n',
+    ],
+    [
+      'container options',
+      '      - run: "true"\n    container:\n      image: node:26\n      options: ${{ inputs.opts }}\n',
+    ],
+    [
+      'service options',
+      '      - run: "true"\n    services:\n      db:\n        image: postgres\n        options: ${{ inputs.opts }}\n',
+    ],
+    [
+      'a value that is not a string',
+      '      - run: !!binary ZWNobyAke3sgaW5wdXRzLnggfX0=\n',
+    ],
+    ['a mapping', '      - run:\n          a: ${{ inputs.x }}\n'],
+    [
+      'a container written as true',
+      '      - run: "true"\n    container: true\n',
+    ],
+    ['a container left empty', '      - run: "true"\n    container:\n'],
+    [
+      'a container written as a list',
+      '      - run: "true"\n    container: ["${{ inputs.x }}"]\n',
+    ],
+    [
+      'a service written as true',
+      '      - run: "true"\n    services:\n      db: true\n',
+    ],
+    [
+      'a step in a parallel group',
+      '      - parallel:\n          - run: echo ${{ inputs.x }}\n',
+    ],
+    [
+      'service ports',
+      '      - run: "true"\n    services:\n      db:\n        image: postgres\n        ports:\n          - ${{ inputs.port }}\n',
+    ],
+    [
+      'a service entrypoint',
+      '      - run: "true"\n    services:\n      db:\n        image: postgres\n        entrypoint: ${{ inputs.e }}\n',
+    ],
+    [
+      'a service command',
+      '      - run: "true"\n    services:\n      db:\n        image: postgres\n        command: ${{ inputs.c }}\n',
+    ],
+    [
+      'a container image',
+      '      - run: "true"\n    container: ${{ inputs.image }}\n',
+    ],
+    [
+      'a github-script input written in capitals',
+      `      - uses: a/b@${SHA} # v1.0.0\n        with:\n          SCRIPT: console.log("\${{ inputs.x }}")\n`,
+    ],
+    [
+      'a github-script input written Script',
+      `      - uses: a/b@${SHA} # v1.0.0\n        with:\n          Script: console.log("\${{ inputs.x }}")\n`,
+    ],
+    [
+      'BASH_ENV in a step env',
+      '      - run: "true"\n        env:\n          BASH_ENV: ${{ inputs.x }}\n',
+    ],
+    [
+      'NODE_OPTIONS in a job env',
+      '      - run: "true"\n    env:\n      NODE_OPTIONS: ${{ inputs.x }}\n',
+    ],
+    [
+      'BASH_ENV in a container env',
+      '      - run: "true"\n    container:\n      image: node\n      env:\n        BASH_ENV: ${{ inputs.x }}\n',
+    ],
+    [
+      'NODE_OPTIONS in a service env',
+      '      - run: "true"\n    services:\n      db:\n        image: postgres\n        env:\n          NODE_OPTIONS: ${{ inputs.x }}\n',
+    ],
+    [
+      'NODE_OPTIONS named in lower case',
+      '      - run: "true"\n        env:\n          node_options: ${{ inputs.x }}\n',
+    ],
+    [
+      'a github-script input written with a long s',
+      `      - uses: a/b@${SHA} # v1.0.0\n        with:\n          \u017Fcript: console.log("\${{ inputs.x }}")\n`,
+    ],
+  ])('finds an expression in script text: %s', (_name, body) => {
+    expect(injectionPoints(steps(body))).not.toEqual([])
+  })
+
+  // libyaml (and so, likely, GitHub) accepts a double-quoted value whose next
+  // line starts at or left of its key; YAML 1.2 does not, so the parse throws
+  // and the workflow test fails: closed, not open.
+  it.each([
+    ['at its key column', '        echo'],
+    ['at column 0', 'echo'],
+  ])('refuses a quoted run continued %s', (_name, line) => {
+    const body = `      - name: x\n        run: "echo start;\n${line} \${{ inputs.x }}"\n`
+    expect(() => injectionPoints(steps(body))).toThrow()
+  })
+
+  it('finds an expression in the workflow-level defaults.run.shell', () => {
+    const source =
+      'on: push\ndefaults:\n  run:\n    shell: ${{ inputs.sh }}\n' +
+      'jobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n'
+    expect(injectionPoints(source)).not.toEqual([])
+  })
+
+  it('finds an expression in a workflow-level BASH_ENV', () => {
+    const source =
+      'on: push\nenv:\n  BASH_ENV: ${{ inputs.x }}\n' +
+      'jobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n'
+    expect(injectionPoints(source)).not.toEqual([])
+  })
+
+  it('finds an expression an alias carries in from the top-level env', () => {
+    const source =
+      'on: push\nenv:\n  B: &b npm run build -- --tag ${{ inputs.x }}\n' +
+      'jobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: *b\n'
+    expect(injectionPoints(source)).not.toEqual([])
+  })
+
+  it.each([
+    [
+      'env, then a run that uses the variable',
+      '      - run: gh release download "$TAG"\n        env:\n          TAG: ${{ inputs.tag }}\n',
+    ],
+    [
+      'with: on an action',
+      `      - uses: a/b@${SHA} # v1.0.0\n        with:\n          node-version: \${{ matrix.node }}\n`,
+    ],
+    ['a YAML comment', '      # run: ${{ inputs.x }}\n      - run: "true"\n'],
+    [
+      'defaults.run',
+      '      - run: "true"\n    defaults:\n      run:\n        working-directory: ${{ inputs.dir }}\n',
+    ],
+    [
+      'a service port written as a number',
+      '      - run: "true"\n    services:\n      db:\n        image: postgres\n        ports:\n          - 5432\n          - 6379:6379\n',
+    ],
+  ])('finds no expression in script text: %s', (_name, body) => {
+    expect(injectionPoints(steps(body))).toEqual([])
+  })
+
+  it.each([
+    ['a major tag', '      - uses: actions/checkout@v7\n'],
+    ['a quoted key', '      - "uses": actions/checkout@v7\n'],
+    ['an escaped key', '      - "u\\x73es": evil/act@main\n'],
+    ['a Unicode-escaped key', '      - "\\u0075ses": evil/act@main\n'],
+    ['an explicit key', '      - ? uses\n        : evil/act@main\n'],
+    ['a flow mapping', '      - { uses: actions/checkout@v7 }\n'],
+    [
+      'a pinned form in a trailing comment',
+      `      - uses: evil/act@main # was: actions/checkout@${SHA} # v7.0.1\n`,
+    ],
+    ['a branch', '      - uses: actions/checkout@main\n'],
+    ['a short SHA', '      - uses: actions/checkout@3d3c42e\n'],
+    [
+      'in a parallel group',
+      '      - parallel:\n          - uses: evil/act@main\n',
+    ],
+    [
+      'a .. path segment',
+      `      - uses: actions/checkout/../../evil/act@${SHA} # v7.0.1\n`,
+    ],
+    ['a . path segment', `      - uses: actions/./checkout@${SHA} # v7.0.1\n`],
+    [
+      'an empty path segment',
+      `      - uses: actions//checkout@${SHA} # v7.0.1\n`,
+    ],
+  ])('finds an unpinned action: %s', (_name, body) => {
+    expect(unpinnedUses(steps(body))).not.toEqual([])
+  })
+
+  it.each(['run', 'script', 'shell'])(
+    'finds an unpinned action in a job named %s',
+    (job) => {
+      const source = `on: push\njobs:\n  ${job}:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n`
+      expect(unpinnedUses(source)).not.toEqual([])
+    },
+  )
+
+  it('finds a local action', () => {
+    expect(
+      localActions(steps('      - uses: ./.github/actions/setup\n')),
+    ).not.toEqual([])
+  })
+
+  it('accepts a local reusable workflow (the checks read it)', () => {
+    expect(
+      localActions(
+        'on: push\njobs:\n  j:\n    uses: ./.github/workflows/w.yml\n',
+      ),
+    ).toEqual([])
+  })
+
+  it('finds an unpinned reusable workflow', () => {
+    expect(
+      unpinnedUses(
+        'on: push\njobs:\n  j:\n    uses: o/r/.github/workflows/w.yml@main\n',
+      ),
+    ).not.toEqual([])
+  })
+
+  it.each([
+    ['a SHA', `      - uses: actions/checkout@${SHA} # v7.0.1\n`],
+    ['a local action', '      - uses: ./.github/actions/setup\n'],
+    [
+      '"uses:" written inside a run block',
+      '      - run: |\n          echo "uses: actions/checkout@v7"\n',
+    ],
+  ])('accepts %s', (_name, body) => {
+    expect(unpinnedUses(steps(body))).toEqual([])
+  })
+
+  it('finds a SHA without its version comment', () => {
+    expect(
+      uncommentedPins(steps(`      - uses: actions/checkout@${SHA}\n`)),
+    ).not.toEqual([])
+    expect(
+      uncommentedPins(
+        steps(`      - uses: actions/checkout@${SHA} # v7.0.1\n`),
+      ),
+    ).toEqual([])
+  })
+
+  it.each([
+    [
+      'an escaped SHA',
+      `      - uses: "actions/checkout@\\x33${SHA.slice(1)}" # v7.0.1\n`,
+    ],
+    [
+      'an alias',
+      `      - uses: &a actions/checkout@${SHA} # v7.0.1\n      - uses: *a\n`,
+    ],
+    [
+      'an escaped copy beside a plain one',
+      `      - uses: actions/checkout@${SHA} # v7.0.1\n      - uses: "actions/checkout@\\x33${SHA.slice(1)}" # v7.0.1\n`,
+    ],
+    [
+      'a SHA outside uses',
+      `      - uses: actions/checkout@${SHA} # v7.0.1\n        with:\n          ref: o/r@${SHA}\n`,
+    ],
+    [
+      'in a parallel group, without its comment',
+      `      - parallel:\n          - uses: actions/checkout@${SHA}\n`,
+    ],
+  ])('finds a pinned SHA Renovate cannot read: %s', (_name, body) => {
+    expect(uncommentedPins(steps(body))).not.toEqual([])
+  })
+
+  it.each([
+    [
+      'a second, unpinned npx',
+      '      - run: npx --yes ovsx@1.4.0 verify-pat erkos && npx ovsx@1 publish\n',
+    ],
+    ['npx without --yes', '      - run: npx ovsx@1.4.0 publish\n'],
+    [
+      'a major-only version',
+      '      - run: npx --yes @vscode/vsce@4 verify-pat erkos\n',
+    ],
+    [
+      'npm exec',
+      '      - run: npm exec --yes -- @vscode/vsce@4.1.1 verify-pat\n',
+    ],
+    ['npm x', '      - run: npm x --yes -- evil@1\n'],
+    ['npm --yes exec', '      - run: npm --yes exec -- evil@1\n'],
+    ['pnpx', '      - run: pnpx evil@1 publish\n'],
+    ['bunx', '      - run: bunx ovsx@1.4.0 publish\n'],
+    ['bun x', '      - run: bun x evil@1 publish\n'],
+    ['pnpm --silent dlx', '      - run: pnpm --silent dlx evil@1\n'],
+    ['yarn --silent dlx', '      - run: yarn --silent dlx evil@1\n'],
+    ['in a subshell', '      - run: (npx evil@1)\n'],
+    ['in quotes', '      - run: eval "npx evil@1"\n'],
+    ['a variable before npm exec', '      - run: FOO=1 npm exec -- evil@1\n'],
+    [
+      'npx in a step shell',
+      '      - shell: npx --yes evil {0}\n        run: "true"\n',
+    ],
+    [
+      'a backslash-continued npm exec',
+      '      - run: |\n          npm \\\n            exec --yes -- evil@1\n',
+    ],
+    [
+      'a backslash-continued pnpm dlx',
+      '      - run: |\n          pnpm --silent \\\n            dlx evil@1\n',
+    ],
+    [
+      'npx split by a backslash',
+      '      - run: |\n          np\\\n          x evil@1\n',
+    ],
+    ['npm exe', '      - run: npm exe -- evil@1\n'],
+    ['npm init <pkg>', '      - run: npm init evil\n'],
+    ['npm innit <pkg>', '      - run: npm innit evil\n'],
+    ['npm create', '      - run: npm create evil@latest\n'],
+    ['yarn create', '      - run: yarn create evil\n'],
+    ['bun create', '      - run: bun create evil\n'],
+    ['a global install', '      - run: npm i -g evil && evil\n'],
+    ['yarn global add', '      - run: yarn global add evil\n'],
+    ['npm update -g', '      - run: npm update -g\n'],
+    ['corepack', '      - run: corepack pnpm@9.0.0 dlx evil\n'],
+    ['deno run npm:', '      - run: deno run npm:evil\n'],
+    ['a value that is not a string', '      - run: !!binary bnB4IGV2aWw=\n'],
+    ['npm cre', '      - run: npm cre evil\n'],
+    ['npm ini', '      - run: npm ini evil\n'],
+    ['bun c', '      - run: bun c evil\n'],
+    ['npm by path', '      - run: /usr/local/bin/npm exec -- evil@1\n'],
+    ['npm.cmd', '      - run: npm.cmd exec -- evil@1\n'],
+    [
+      "npm's entry script",
+      '      - run: node /opt/node/lib/node_modules/npm/bin/npm-cli.js exec -- evil@1\n',
+    ],
+    ['yarnpkg create', '      - run: yarnpkg create evil\n'],
+    ['pnx', '      - run: pnx evil@1\n'],
+    ['pn dlx', '      - run: pn dlx evil@1\n'],
+    ['npm i <name>', '      - run: npm i evil\n'],
+    [
+      'npm install --no-save <name>',
+      '      - run: npm install --no-save evil@1 && ./node_modules/.bin/evil\n',
+    ],
+    ['npm it <name>', '      - run: npm it evil\n'],
+    ['yarn add', '      - run: yarn add evil\n'],
+    ['pnpm add', '      - run: pnpm add evil\n'],
+    ['bun add', '      - run: bun add evil\n'],
+    ['in a parallel group', '      - parallel:\n          - run: npx evil@1\n'],
+    ['npm install-t <name>', '      - run: npm install-t evil\n'],
+    ['npm installTest <name>', '      - run: npm installTest evil\n'],
+    ['npm link <name>', '      - run: npm link evil\n'],
+    ['npm ln <name>', '      - run: npm ln evil\n'],
+    ['bun a', '      - run: bun a evil\n'],
+    [
+      'a name from command substitution',
+      "      - run: npm install $(jq -r '.tools[]' tools.json)\n",
+    ],
+    ['xargs', '      - run: echo evil | xargs npm i\n'],
+    [
+      'npm found by command -v',
+      '      - run: |\n          "$(command -v npm)" exec -- evil@1\n',
+    ],
+    ['a quoted ; in a flag', "      - run: npm --heading=';' i evil\n"],
+    ['an escaped ;', '      - run: npm --heading=\\; i evil\n'],
+    [
+      'a line break inside double quotes',
+      '      - run: |\n          npm "--heading=a\n          b" i evil\n',
+    ],
+    ['NPX', '      - run: NPX evil\n'],
+    ['Npm i', '      - run: Npm i evil\n'],
+    ['npm.CMD', '      - run: npm.CMD i evil\n'],
+    ["yarn's entry script", '      - run: node /x/yarn/bin/yarn.js add evil\n'],
+    [
+      "pnpm's entry script",
+      '      - run: node /x/pnpm/bin/pnpm.cjs dlx evil\n',
+    ],
+    [
+      'a yarn release',
+      '      - run: node .yarn/releases/yarn-4.5.0.cjs dlx evil\n',
+    ],
+    ['yarn up <name>', '      - run: yarn up evil\n'],
+    ['npm update <name>', '      - run: npm update evil\n'],
+    ['yarn upgrade <name>', '      - run: yarn upgrade evil\n'],
+    ['npm pack <spec>', '      - run: npm pack github:evil/x\n'],
+    ['a jsr: specifier', '      - run: deno run -A jsr:@evil/x\n'],
+  ])('finds a loose package run: %s', (_name, body) => {
+    expect(loosePackageRuns(steps(body))).not.toEqual([])
+  })
+
+  it.each([
+    [
+      'an exact, tracked npx',
+      '      - run: npx --yes @vscode/vsce@4.1.1 verify-pat erkos\n',
+    ],
+    [
+      'npm run, install and publish',
+      '      - run: |\n          npm install --no-audit\n          npm run package\n          npm publish --access public\n',
+    ],
+    [
+      'a separate command that says init',
+      '      - run: npm ci && echo init done\n',
+    ],
+    [
+      'npm install with flags only',
+      '      - run: npm install --no-audit --no-fund\n',
+    ],
+    ['pipx install', '      - run: pipx install semgrep==1.188.0\n'],
+  ])('accepts %s', (_name, body) => {
+    expect(loosePackageRuns(steps(body))).toEqual([])
+  })
+
+  it.each([
+    ['quoted, with the version last', '      - run: "npx --yes evil@1.0.0"\n'],
+    ['an escaped digit', '      - run: "npx --yes evil@1.0.\\x30 publish"\n'],
+    [
+      'a copy in the step name',
+      '      - name: npx --yes evil@1.0.0 x\n        run: "npx --yes evil@1.0.\\x30 publish"\n',
+    ],
+    [
+      'a copy in a YAML comment',
+      '      # npx --yes evil@1.0.0 x\n      - run: "npx --yes evil@1.0.\\x30 publish"\n',
+    ],
+    [
+      'a pin split by a backslash',
+      '      - run: |\n          npx --yes \\\n          evil@1.0.0 publish\n',
+    ],
+    [
+      'a second, escaped copy of the same pin',
+      '      - run: "npx --yes evil@1.0.0 x; npx --yes evil@1.0.\\x30 y"\n',
+    ],
+  ])('finds an npx pin renovate.json does not track: %s', (_name, body) => {
+    expect(untrackedNpxPins(steps(body))).not.toEqual([])
+  })
+
+  it('accepts an npx pin renovate.json tracks', () => {
+    expect(
+      untrackedNpxPins(steps('      - run: npx --yes ovsx@1.4.0 publish\n')),
+    ).toEqual([])
+  })
+
+  it.each([
+    ['in a script', '      - run: npx --yes evil@latest\n'],
+    ['quoted', '      - run: go install example.com/x@"latest"\n'],
+    ['escaped', '      - run: "go install example.com/x@l\\x61test"\n'],
+    [
+      'an action input',
+      `      - uses: a/b@${SHA} # v1.0.0\n        with:\n          tool: x@latest\n`,
+    ],
+    [
+      'an escaped @latest in an action input',
+      `      - uses: a/b@${SHA} # v1.0.0\n        with:\n          tool: "x@l\\x61test"\n`,
+    ],
+  ])('finds a tool at @latest: %s', (_name, body) => {
+    expect(latestTools(steps(body))).not.toEqual([])
+  })
+
+  it('accepts @latest in a YAML comment', () => {
+    expect(
+      latestTools(steps('      # never x@latest here\n      - run: "true"\n')),
+    ).toEqual([])
+  })
+
+  it.each([
+    ['a capitalised step key', '      - Run: echo hi\n'],
+    ['a misspelt step key', '      - runs: echo hi\n'],
+    ['an unknown job key', '      - run: "true"\n    runs_on: ubuntu-latest\n'],
+    [
+      'an unknown container key',
+      '      - run: "true"\n    container:\n      image: node:26\n      entry: sh\n',
+    ],
+    [
+      'an unknown service key',
+      '      - run: "true"\n    services:\n      db:\n        image: postgres\n        cmd: sh\n',
+    ],
+    [
+      'a key in a parallel group',
+      '      - parallel:\n          - Uses: evil/act@main\n',
+    ],
+    [
+      'a job defaults.run replaced by an expression',
+      '      - run: "true"\n    defaults:\n      run: ${{ fromJSON(inputs.x) }}\n',
+    ],
+    [
+      'an expression as a defaults.run key',
+      '      - run: "true"\n    defaults:\n      run:\n        "${{ \'shell\' }}": ${{ inputs.x }}\n',
+    ],
+    [
+      'an unknown defaults.run key',
+      '      - run: "true"\n    defaults:\n      run:\n        sh: bash\n',
+    ],
+    [
+      'a step with: replaced by an expression',
+      `      - uses: a/b@${SHA} # v1.0.0\n        with: \${{ fromJSON(inputs.x) }}\n`,
+    ],
+    [
+      'an expression as a with: key',
+      `      - uses: a/b@${SHA} # v1.0.0\n        with:\n          "\${{ 'script' }}": console.log(1)\n`,
+    ],
+    [
+      'services replaced by an expression',
+      '      - run: "true"\n    services: ${{ fromJSON(inputs.s) }}\n',
+    ],
+    [
+      'a step env replaced by an expression',
+      '      - run: "true"\n        env: ${{ fromJSON(inputs.e) }}\n',
+    ],
+    [
+      'a job env replaced by an expression',
+      '      - run: "true"\n    env: ${{ fromJSON(inputs.e) }}\n',
+    ],
+    [
+      'a container env replaced by an expression',
+      '      - run: "true"\n    container:\n      image: node\n      env: ${{ fromJSON(inputs.e) }}\n',
+    ],
+    [
+      'a service env replaced by an expression',
+      '      - run: "true"\n    services:\n      db:\n        image: postgres\n        env: ${{ fromJSON(inputs.e) }}\n',
+    ],
+    [
+      'an unknown defaults key',
+      '      - run: "true"\n    defaults:\n      shel: bash\n',
+    ],
+  ])('finds a key the workflow schema does not define: %s', (_name, body) => {
+    expect(unknownKeys(steps(body))).not.toEqual([])
+  })
+
+  it('finds a workflow-level env replaced by an expression', () => {
+    const source =
+      'on: push\nenv: ${{ fromJSON(vars.e) }}\n' +
+      'jobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n'
+    expect(unknownKeys(source)).not.toEqual([])
+  })
+
+  it('finds a workflow-level defaults replaced by an expression', () => {
+    const source =
+      'on: push\ndefaults: ${{ fromJSON(inputs.d) }}\n' +
+      'jobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n'
+    expect(unknownKeys(source)).not.toEqual([])
+  })
+
+  it('refuses a duplicate key (the parse fails)', () => {
+    expect(() =>
+      unknownKeys(steps('      - run: a\n        run: b\n')),
+    ).toThrow()
+  })
+
+  it('accepts the keys the workflow schema defines', () => {
+    const body =
+      `      - name: x\n        id: x\n        if: always()\n        uses: a/b@${SHA} # v1.0.0\n` +
+      '        with:\n          a: 1\n        env:\n          A: 1\n' +
+      '        continue-on-error: true\n        timeout-minutes: 5\n' +
+      '      - run: "true"\n        shell: bash\n        working-directory: x\n        background: true\n' +
+      '      - wait: x\n      - wait-all:\n      - cancel: x\n' +
+      '      - parallel:\n          - run: "true"\n' +
+      '    container:\n      image: node:26\n      options: --cpus 1\n' +
+      '    services:\n      db:\n        image: postgres\n        command: postgres\n' +
+      '    defaults:\n      run:\n        shell: bash\n        working-directory: x\n'
+    expect(unknownKeys(steps(body))).toEqual([])
+  })
+
+  it.each([
+    ['a lone CR', '\r'],
+    ['NEL', '\u0085'],
+    ['the line separator', '\u2028'],
+    ['the paragraph separator', '\u2029'],
+    ['a right-to-left override', '\u202E'],
+    ['a left-to-right isolate', '\u2066'],
+    ['a form feed', '\f'],
+    ['a vertical tab', '\v'],
+    ['NUL', '\x00'],
+    ['a zero-width space', '\u200B'],
+    ['a right-to-left mark', '\u200F'],
+    ['the Arabic letter mark', '\u061C'],
+    ['a word joiner', '\u2060'],
+    ['a byte order mark', '\uFEFF'],
+    ['ESC', '\x1B'],
+    ['a soft hyphen', '\u00AD'],
+    ['the Mongolian vowel separator', '\u180E'],
+    ['inhibit symmetric swapping', '\u206A'],
+    ['an interlinear annotation anchor', '\uFFF9'],
+    ['a tag character', '\u{E0041}'],
+    ['a variation selector', '\uFE0F'],
+    ['the combining grapheme joiner', '\u034F'],
+    ['the Hangul filler', '\u3164'],
+    ['a Mongolian free variation selector', '\u180B'],
+    ['a Khmer inherent vowel', '\u17B4'],
+  ])('finds a hidden character: %s', (_name, c) => {
+    expect(HIDDEN_CHARACTERS.test(`      # note${c}      - run: x\n`)).toBe(
+      true,
+    )
+  })
+
+  it('finds a hidden character a YAML escape writes into a parsed string', () => {
+    expect(
+      hiddenCharacters(steps('      - run: "echo ok\\nn\\0px evil"\n')),
+    ).not.toEqual([])
+  })
+
+  it('finds a hidden character a YAML escape writes into a key', () => {
+    expect(
+      hiddenCharacters(
+        steps('      - run: "true"\n        env:\n          "A\\u200bB": x\n'),
+      ),
+    ).not.toEqual([])
+  })
+
+  it.each([
+    ['a lone CR', '\r'],
+    ['NEL', '\u0085'],
+  ])('finds %s that hides a line from the parse', (_name, c) => {
+    const source = steps(
+      `      # note${c}      - run: npx evil@1\n      - run: "true"\n`,
+    )
+    expect(hiddenCharacters(source)).not.toEqual([])
+  })
+
+  it('accepts LF and CRLF line ends', () => {
+    expect(HIDDEN_CHARACTERS.test('a: 1\nb: 2\r\nc: 3\n')).toBe(false)
+  })
+})
+
 describe('GitHub workflows', () => {
   const files = fs.readdirSync(WORKFLOWS).filter((f) => /\.ya?ml$/.test(f))
+  const source = (file: string) =>
+    fs.readFileSync(path.join(WORKFLOWS, file), 'utf8')
 
   it('has workflows to check', () => {
     expect(files.length).toBeGreaterThan(0)
   })
 
   it.each(files)(
+    '%s has no hidden or invisible character (every check, and every reader, must see the same text)',
+    (file) => {
+      expect(hiddenCharacters(source(file)), file).toEqual([])
+    },
+  )
+
+  it.each(files)(
     '%s runs no tool at @latest (an unpinned tool changes under a pipeline that holds publish tokens)',
     (file) => {
-      const lines = fs
-        .readFileSync(path.join(WORKFLOWS, file), 'utf8')
-        .split(/\r?\n/)
-        .map((text, i) => ({ text, n: i + 1 }))
-        .filter(({ text }) => !text.trim().startsWith('#'))
-        .filter(({ text }) => /@latest\b/.test(text))
-      expect(lines, `${file}: ${JSON.stringify(lines)}`).toEqual([])
+      expect(latestTools(source(file)), file).toEqual([])
+    },
+  )
+
+  it.each(files)(
+    '%s uses only keys the workflow schema defines (a key the checks do not know, they cannot look inside)',
+    (file) => {
+      expect(unknownKeys(source(file)), file).toEqual([])
+    },
+  )
+
+  it.each(files)(
+    '%s uses no local action (the checks do not read an action.yml; extend them before adding one)',
+    (file) => {
+      expect(localActions(source(file)), file).toEqual([])
+    },
+  )
+
+  it.each(files)(
+    '%s pins every action to a commit SHA (a tag can be moved to other code)',
+    (file) => {
+      expect(unpinnedUses(source(file)), file).toEqual([])
+    },
+  )
+
+  it.each(files)(
+    '%s writes each pinned SHA with its version in a comment (the form Renovate keeps up to date)',
+    (file) => {
+      expect(uncommentedPins(source(file)), file).toEqual([])
+    },
+  )
+
+  it.each(files)(
+    '%s runs every package tool in its script text as an exact npx x.y.z, in the form renovate.json tracks',
+    (file) => {
+      expect(loosePackageRuns(source(file)), file).toEqual([])
+    },
+  )
+
+  it.each(files)(
+    "%s writes every npx pin where renovate.json's manager finds it (so it is bumped)",
+    (file) => {
+      expect(untrackedNpxPins(source(file)), file).toEqual([])
+    },
+  )
+
+  it.each(files)(
+    '%s puts no ${{ … }} expression into script text (pass values through env: and quote the variable)',
+    (file) => {
+      expect(injectionPoints(source(file)), file).toEqual([])
     },
   )
 })
