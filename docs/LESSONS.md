@@ -231,10 +231,10 @@ REST update verbs — the rulesets API is PUT-based.
 
 **KEEP** (do again):
 - The on-disk Extension Host log had the answer from the FIRST report: `~/Library/Application Support/Code/logs/<session>/window*/exthost/exthost.log` — "Activating extension failed: Cannot find module '@erkos/pluvian'". Diagnose from logs on disk before theorizing.
-- Verify the SHIPPED artifact, not its sibling: our smoke gate tested `npm run package`'s VSIX while `--publish` repackaged separately — the Marketplace served a build nothing had verified. Post-publish, install from the Marketplace and inspect (`code --install-extension` + `ls node_modules`).
+- Verify the SHIPPED artifact, not its sibling: our smoke gate tested `npm run package`'s VSIX while `--publish` repackaged separately — the Marketplace served a build nothing had verified. Post-publish, install from the Marketplace and inspect (`code --install-extension` + `ls node_modules`). (Still the release flow as of 2026-12-09: the smoke test and the publish build the same closure separately; uploading the smoke-tested bytes was raised, not decided — DECISIONS 2026-12-09 — ci, follow-ups.)
 
 **AVOID** (don't repeat):
-- `vsce publish --no-dependencies` does NOT mean "skip npm-list validation" — it EXCLUDES node_modules from the package entirely (the flag assumes a self-contained bundle). For staged-closure VSIXs, publish via `--packagePath <file>`: ship byte-for-byte what was smoke-tested. Cost of the misreading: 2.2.2 and 2.2.3 shipped engine-less; activation crashed; my 2.2.3 "dormancy" fix addressed a secondary bug while the primary one (module crash) stayed.
+- `vsce publish --no-dependencies` does NOT mean "skip npm-list validation" — it EXCLUDES node_modules from the package entirely (the flag assumes a self-contained bundle). For staged-closure VSIXs, publish via `--packagePath <file>`: ship byte-for-byte what was smoke-tested. (corrected 2026-12-09: in the release job, `npm run publish` builds the staged-closure VSIX again from the same commit and uploads that file; the smoke test ran on the `npm run package` build just before it, so what ships is the same closure, not the same bytes) Cost of the misreading: 2.2.2 and 2.2.3 shipped engine-less; activation crashed; my 2.2.3 "dormancy" fix addressed a secondary bug while the primary one (module crash) stayed.
 
 ## 2026-11-23 — process — pipes swallow test failures
 

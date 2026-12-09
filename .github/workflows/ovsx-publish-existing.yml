@@ -17,21 +17,31 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
+      # The tag reaches the shell as an environment variable, never pasted
+      # into the script (`${{ inputs.tag }}` in `run:` would let the input
+      # run commands, and a later step holds OVSX_PAT), and must be vX.Y.Z.
       - name: Download VSIX from release
         run: |
-          gh release download ${{ inputs.tag }} --repo erkos-hq/pluvian --pattern '*.vsix' --dir /tmp
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::the tag input must be vX.Y.Z"
+            exit 1
+          fi
+          gh release download "$TAG" --repo erkos-hq/pluvian --pattern '*.vsix' --dir /tmp
           ls -la /tmp/*.vsix
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
       # ovsx is pinned exactly: this step runs with the Open VSX token.
       # Renovate bumps it (renovate.json customManagers), as in release.yml.
+      # ovsx reads OVSX_PAT from the environment (as in release.yml), so the
+      # token is not passed on the command line.
       - name: Publish to Open VSX
         run: |
           for vsix in /tmp/*.vsix; do
-            npx --yes ovsx@1.4.0 publish "$vsix" -p "$OVSX_PAT"
+            npx --yes ovsx@1.4.0 publish "$vsix"
           done
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}

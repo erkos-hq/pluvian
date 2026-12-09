@@ -150,8 +150,9 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: packages/cli } }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      # every Action pinned to a commit SHA, its version in the comment
+      - uses: actions/checkout@<sha> # v7.0.1
+      - uses: actions/setup-node@<sha> # v7.2.0
         with: { node-version: '26', cache: npm, cache-dependency-path: packages/cli/package-lock.json }
       - run: npm install --no-audit --no-fund
       - run: npm run typecheck
@@ -187,7 +188,7 @@ than in a lockfile generated on another OS, which makes `npm ci` reject an
 otherwise-valid lock. `npm install` honors the committed lockfile (still the
 source of truth, still committed) but tolerates that per-platform optional
 resolution; the prod deps (`@cdktf/hcl2json`, `jiti`) are unaffected either
-way. **Actions should be digest-pinned** — a governance tool should not float
+way. **Actions are digest-pinned** — a governance tool should not float
 its own CI on mutable tags, mirroring the `pluvian.json` no-`@latest` principle.
 `renovate.json` is configured (`config:recommended`; npm + `github-actions`
 managers, grouped; majors wait for dashboard approval) to bump the Actions and
@@ -200,8 +201,12 @@ bumps the CLIs the workflows run with `npx --yes <package>@<x.y.z>` while a
 publish token is set (`@vscode/vsce`, `ovsx`, both pinned exactly). Weekly
 lock file maintenance (Mondays before 4 am UTC) refreshes the lockfiles within
 the declared ranges, so a fix in a transitive dependency (such as ESLint's own
-`minimatch`) arrives without a direct bump. The Actions are not digest-pinned
-yet: they float on major tags (DECISIONS, 2026-12-04 — ci).
+`minimatch`) arrives without a direct bump. Every Action is pinned to a commit
+SHA with its version in a comment (`uses: actions/checkout@<sha> # v7.0.1`);
+Renovate (`helpers:pinGitHubActionDigests`) bumps the two together, and
+`tests/integration/repo-hygiene.test.ts` fails a workflow whose `uses:` is not
+in that form (a local reusable workflow aside, as the test reads it)
+(DECISIONS 2026-12-09 — ci, follow-ups).
 
 > **GitHub-native alternative (not used).** GitHub's code-scanning +
 > secret-scanning features wrap semgrep + gitleaks — the *same* tools this
