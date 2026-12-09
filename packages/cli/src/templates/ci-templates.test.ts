@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import * as fs from 'fs'
 import * as path from 'path'
+import { parse } from 'yaml'
 import {
   GITHUB_ACTIONS,
   GITLAB_CI,
@@ -20,8 +21,22 @@ describe('CI templates (#23)', () => {
     expect(GITHUB_ACTIONS).toMatch(
       /actions\/checkout@[0-9a-f]{40} # v\d+\.\d+\.\d+\n/,
     )
-    expect(GITHUB_ACTIONS).toContain('PLUVIAN_ENV_FILE')
     expect(GITHUB_ACTIONS).toContain('pull_request')
+  })
+
+  // pluvian appends PLUVIAN_REQUIRES_APPROVAL to $GITHUB_ENV itself (src/cli/
+  // main.ts); a step that copies a workspace file there would copy one a pull
+  // request committed whenever pluvian stops before writing its own.
+  it('GitHub Actions template leaves the approval signal to pluvian: no step copies a file into $GITHUB_ENV', () => {
+    const jobs = Object.values(
+      (parse(GITHUB_ACTIONS) as { jobs: Record<string, unknown> }).jobs,
+    ) as { steps?: { run?: string; env?: Record<string, string> }[] }[]
+    const steps = jobs.flatMap((job) => job.steps ?? [])
+    expect(steps.length).toBeGreaterThan(0)
+    for (const step of steps) {
+      expect(step.run ?? '').not.toMatch(/GITHUB_ENV|pluvian\.env/)
+      expect(Object.keys(step.env ?? {})).not.toContain('PLUVIAN_ENV_FILE')
+    }
   })
 
   it('GitLab CI template is valid YAML-ish with the check job', () => {

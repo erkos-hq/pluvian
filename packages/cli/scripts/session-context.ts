@@ -14,16 +14,22 @@
  * Cheap, idempotent, no side effects. AGENTS.md instructs the agent to run
  * this at session start; output is small enough to inline in the first turn.
  */
-import { execSync } from 'child_process'
+import { execFileSync } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
 
 const repoRoot = path.join(__dirname, '..', '..', '..')
 const docsDir = path.join(repoRoot, 'docs')
 
-function sh(cmd: string): string {
+// An argument list, never a shell string: a tag name or a path can hold
+// `$(…)`, `;` or `|`. A command that fails (no tags, offline, no npm on PATH)
+// reads as empty.
+function run(file: string, args: string[]): string {
   try {
-    return execSync(cmd, { cwd: repoRoot, stdio: ['ignore', 'pipe', 'ignore'] })
+    return execFileSync(file, args, {
+      cwd: repoRoot,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
       .toString()
       .trim()
   } catch {
@@ -31,16 +37,20 @@ function sh(cmd: string): string {
   }
 }
 
-function shLines(cmd: string): string[] {
-  const out = sh(cmd)
+function runLines(file: string, args: string[]): string[] {
+  const out = run(file, args)
   return out ? out.split('\n') : []
 }
 
-const lastTag = sh('git describe --tags --abbrev=0') || '(no tags)'
-const commitsSinceTag = shLines(`git log --oneline ${lastTag}..HEAD`)
-const localHead = sh('git rev-parse --short HEAD')
-const remoteHead = sh('git rev-parse --short origin/main 2>/dev/null')
-const branch = sh('git rev-parse --abbrev-ref HEAD')
+const tag = run('git', ['describe', '--tags', '--abbrev=0'])
+const lastTag = tag || '(no tags)'
+// refs/tags/ in front: the range never reads as an option.
+const commitsSinceTag = tag
+  ? runLines('git', ['log', '--oneline', `refs/tags/${tag}..HEAD`])
+  : []
+const localHead = run('git', ['rev-parse', '--short', 'HEAD'])
+const remoteHead = run('git', ['rev-parse', '--short', 'origin/main'])
+const branch = run('git', ['rev-parse', '--abbrev-ref', 'HEAD'])
 
 const engineVersion = (() => {
   const pkg = JSON.parse(
@@ -50,7 +60,7 @@ const engineVersion = (() => {
 })()
 
 const npmLatest =
-  sh('npm view @erkos/pluvian version 2>/dev/null') ||
+  run('npm', ['view', '@erkos/pluvian', 'version']) ||
   '(unpublished or offline)'
 
 const lessonsEntries = (() => {
@@ -63,7 +73,13 @@ const lessonsEntries = (() => {
 const handoffFresh = (() => {
   const f = path.join(docsDir, 'SESSION_HANDOFF.md')
   if (!fs.existsSync(f)) return 'missing'
-  const head = sh(`git log -1 --format=%cs -- ${path.relative(repoRoot, f)}`)
+  const head = run('git', [
+    'log',
+    '-1',
+    '--format=%cs',
+    '--',
+    path.relative(repoRoot, f),
+  ])
   return head || 'uncommitted'
 })()
 

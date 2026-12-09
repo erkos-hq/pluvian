@@ -152,7 +152,7 @@
 
 ## 2026-09-03 — ci — repo-ruleset writes need admin authorization the gh token lacks
 
-~~**KEEP**/​**AVOID** as written below~~ — **superseded same day**: the 404 was NOT
+~~**KEEP**/**AVOID** as written below~~ — **superseded same day**: the 404 was NOT
 authorization. Ruleset updates use **PUT**, not PATCH — GitHub returns 404 for
 an unregistered method on a valid path, so PATCH failed even after
 `gh auth refresh -s admin:org`. KEEP: check `source_type` on

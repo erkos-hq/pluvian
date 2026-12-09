@@ -11,7 +11,7 @@ whether re-reading their spec is warranted.
 
 ## 2.5.1 (unreleased)
 
-### Fixed — the CI examples pin each GitHub Action, use a read-only token and run Node 26
+### Fixed — the CI examples pin each GitHub Action, limit the job's token and run Node 26
 
 - **Actions are pinned by commit SHA.** The GitHub Actions workflow in the
   tutorial (§9), the SARIF example in _read the output_ and the reference
@@ -28,6 +28,18 @@ whether re-reading their spec is warranted.
   codeql-action needs in a private or internal repository; the reference template lists
   both as comments in its `permissions:` block, and its commented-out SARIF
   steps say to uncomment them. The READMEs no longer name `upload-sarif@v3`.
+- **Checkout keeps no token.** Each example's `actions/checkout` step sets
+  `persist-credentials: false`. Otherwise checkout keeps the job's token for
+  later git commands, and every later step in the job (an install script, an
+  npx tool) can read it. No later step in the examples needs it for git.
+- **No copy into `$GITHUB_ENV`.** The reference template's "expose approval
+  signal" step copied `pluvian.env` into `$GITHUB_ENV`. pluvian appends
+  `PLUVIAN_REQUIRES_APPROVAL` there itself, so the step only repeated the
+  line, and when pluvian stopped before writing `pluvian.env` (a refused pin,
+  a crash) it copied one committed in the pull request instead, setting
+  whatever variables that file named for the job's later steps. The step and
+  its `PLUVIAN_ENV_FILE` are gone; GitLab still reads `pluvian.env` as its
+  dotenv artifact.
 - **Node 26.** The examples ran Node 20, which reached end of life in April
   2026; they now run Node 26, the version pluvian's own CI tests on (the GitLab
   examples use `node:26`).

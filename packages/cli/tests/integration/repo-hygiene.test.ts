@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { execFileSync } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
 import { isScalar, parse as parseYaml, parseDocument, visit } from 'yaml'
@@ -640,6 +641,29 @@ function missingPermissions(source: string): Finding[] {
     typeof permissions === 'object' &&
     !Array.isArray(permissions)
   return isMapping ? [] : [{ where: 'permissions', value: permissions }]
+}
+
+/**
+ * An `actions/checkout` step that leaves the job's token behind. Unless
+ * `persist-credentials` is false, checkout keeps the token for later git
+ * commands (since v6 in a file under $RUNNER_TEMP that the local git config
+ * points to, until post-job cleanup), where every later step in the job, an
+ * install script or an npx tool, can read it. No job here runs an
+ * authenticated git command.
+ */
+const isCheckout = ({ step }: Step) =>
+  String(step.uses ?? '')
+    .toLowerCase()
+    .startsWith('actions/checkout@')
+
+function credentialedCheckouts(source: string): Finding[] {
+  return steps(parse(source))
+    .filter(isCheckout)
+    .map(({ where, step }) => ({
+      where,
+      value: record(step.with)['persist-credentials'],
+    }))
+    .filter(({ value }) => value !== false && value !== 'false')
 }
 
 describe('workflow checks', () => {
@@ -1315,6 +1339,35 @@ describe('workflow checks', () => {
   it('accepts LF and CRLF line ends', () => {
     expect(HIDDEN_CHARACTERS.test('a: 1\nb: 2\r\nc: 3\n')).toBe(false)
   })
+
+  it.each([
+    ['no with:', `      - uses: actions/checkout@${SHA} # v7.0.1\n`],
+    [
+      'persist-credentials: true',
+      `      - uses: actions/checkout@${SHA} # v7.0.1\n        with:\n          persist-credentials: true\n`,
+    ],
+    [
+      'another input only',
+      `      - uses: actions/checkout@${SHA} # v7.0.1\n        with:\n          fetch-depth: 0\n`,
+    ],
+    [
+      'the owner in capitals',
+      `      - uses: Actions/Checkout@${SHA} # v7.0.1\n`,
+    ],
+  ])('finds a checkout that leaves the token behind: %s', (_name, body) => {
+    expect(credentialedCheckouts(steps(body))).not.toEqual([])
+  })
+
+  it.each([
+    ['false', 'false'],
+    ["'false'", "'false'"],
+  ])('accepts a checkout with persist-credentials: %s', (_name, value) => {
+    const body =
+      `      - uses: actions/checkout@${SHA} # v7.0.1\n` +
+      `        with:\n          persist-credentials: ${value}\n` +
+      `      - uses: actions/setup-node@${SHA} # v7.2.0\n`
+    expect(credentialedCheckouts(steps(body))).toEqual([])
+  })
 })
 
 describe('GitHub workflows', () => {
@@ -1386,6 +1439,13 @@ describe('GitHub workflows', () => {
     '%s sets a top-level permissions mapping (a job that sets none gets the repository default otherwise)',
     (file) => {
       expect(missingPermissions(source(file)), file).toEqual([])
+    },
+  )
+
+  it.each(files)(
+    '%s checks out with persist-credentials: false (later steps cannot read the token)',
+    (file) => {
+      expect(credentialedCheckouts(source(file)), file).toEqual([])
     },
   )
 
@@ -1656,6 +1716,18 @@ describe('CI examples users copy', () => {
     expect(wrong).toEqual([])
   })
 
+  it('checks out with persist-credentials: false in each GitHub Actions example', () => {
+    const left = actionsWorkflows.flatMap(({ file, yaml }) =>
+      credentialedCheckouts(yaml).map((finding) => ({ file, ...finding })),
+    )
+    // Parsed steps, so a commented-out checkout does not count.
+    const withoutCheckout = actionsWorkflows
+      .filter(({ yaml }) => !steps(parse(yaml)).some(isCheckout))
+      .map(({ file }) => file)
+    expect(withoutCheckout).toEqual([])
+    expect(left).toEqual([])
+  })
+
   // A job-level block replaces the top-level one for that job, so the check
   // above would not see what the job is granted.
   it('sets no job-level permissions in a GitHub Actions example', () => {
@@ -1679,5 +1751,67 @@ describe('CI examples users copy', () => {
       actionsWorkflows.some(({ yaml }) => yaml.includes('upload-sarif')),
     ).toBe(true)
     expect(missing).toEqual([])
+  })
+})
+
+// The dev scripts run git and npm with an argument list, never through a
+// shell: a tag name or a path can hold `$(…)`, `;` or `|`.
+describe('dev scripts', () => {
+  const dirs = [
+    path.join(REPO_ROOT, 'packages', 'cli', 'scripts'),
+    path.join(REPO_ROOT, 'packages', 'vscode', 'scripts'),
+  ]
+  const scripts = dirs.flatMap((dir) =>
+    fs
+      .readdirSync(dir)
+      .filter((f) => /\.[cm]?[jt]s$/.test(f))
+      .map((f) =>
+        path.relative(REPO_ROOT, path.join(dir, f)).split(path.sep).join('/'),
+      ),
+  )
+
+  it('finds the scripts', () => {
+    expect(scripts).toContain('packages/cli/scripts/session-context.ts')
+  })
+
+  it.each(scripts)(
+    '%s runs commands without a shell (no execSync or exec, no shell option)',
+    (file) => {
+      const text = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')
+      const shells = text.match(
+        /\bexecSync\b|(?<![.\w$])exec\s*\(|\bshell\s*:/g,
+      )
+      expect(shells ?? [], file).toEqual([])
+    },
+  )
+})
+
+// Characters that print as nothing: a reader of the diff or of the rendered
+// page cannot see them, and a search for the text across them misses it.
+describe('tracked Markdown', () => {
+  const files = execFileSync('git', ['ls-files', '-z', '--', '*.md'], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+  })
+    .split('\0')
+    .filter(Boolean)
+
+  it('has Markdown to check', () => {
+    expect(files).toContain('docs/LESSONS.md')
+  })
+
+  it('has no zero-width space, word joiner or byte-order mark', () => {
+    const found = files.flatMap((file) =>
+      fs
+        .readFileSync(path.join(REPO_ROOT, file), 'utf8')
+        .split('\n')
+        .flatMap((line, i) =>
+          [...line.matchAll(/[\u200B\u2060\uFEFF]/g)].map(
+            (m) =>
+              `${file}:${i + 1}: U+${(m[0].codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}`,
+          ),
+        ),
+    )
+    expect(found).toEqual([])
   })
 })
