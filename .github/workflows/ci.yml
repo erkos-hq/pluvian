@@ -27,6 +27,12 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Read-only token for every job: they check out and run tools, nothing else.
+# Without this block the token gets the repository's default permissions,
+# which a settings change can widen with no diff here.
+permissions:
+  contents: read
+
 jobs:
   # ── test + code-quality (mirrors the test-runner + code-quality agents) ──
   test:
@@ -129,15 +135,18 @@ jobs:
       # semgrep.dev choose the rule set. The packs are fetched at run time
       # too, so their rules can still change between runs; what is pinned
       # is the Semgrep version and the choice of packs. Bump the version
-      # here and in the subagent together.
+      # here and in the subagent together. p/github-actions reads
+      # .github/workflows (an unpinned action, `${{ github.event.* }}` or
+      # `${{ inputs.* }}` in a script), next to repo-hygiene.test.ts.
       - run: pipx install semgrep==1.188.0
       - name: semgrep scan
         run: |
           semgrep scan --metrics=off --disable-version-check --error \
             --config p/default --config p/javascript --config p/typescript --config p/security-audit \
+            --config p/github-actions \
             --exclude-rule javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal \
             --exclude-rule javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp \
-            packages/cli/src packages/vscode/src
+            packages/cli/src packages/vscode/src .github/workflows
 
   gitleaks:
     runs-on: ubuntu-latest
