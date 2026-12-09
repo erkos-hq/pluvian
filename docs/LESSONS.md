@@ -357,7 +357,10 @@ REST update verbs — the rulesets API is PUT-based.
   how-to put `# pluvian:ignore` INSIDE the block, but an own-line directive
   targets the NEXT block-start line — so the documented form suppresses the
   following, unrelated resource and leaves the intended one flagged
-  (reproduced 2026-12-03; open, see SESSION_HANDOFF; decided 2026-12-09: the docs fix ships in the 2.5.0 release PR).
+  (reproduced 2026-12-03; FIXED in the 2.5.0 release PR: the tutorial and the
+  how-to put the directive above the block, and the `ignore-docs-examples`
+  integration fixture runs their examples, so a page and the engine cannot
+  drift apart unnoticed).
 - **AVOID:** recovering structured data by parsing a display string that embeds
   user-controlled text. The first module-ignore fix parsed the trace back
   into a file path; the security gate forged a match with a module label

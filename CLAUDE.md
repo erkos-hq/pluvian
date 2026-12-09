@@ -265,7 +265,7 @@ pluvian/
 #    under packages/cli/examples/ai-generated/ instead.
 ```
 
-The engine in `packages/cli/` is shipped (v2.2.0), not a vertical slice:
+The engine in `packages/cli/` is shipped (v2.5.0), not a vertical slice:
 the full ROP pipeline (version → spec-load via jiti → parse via
 `@cdktf/hcl2json` WASM → normalize → evaluate → report) with **42+
 structurally different conditions** — including the v1.9.26–29 graph-layer

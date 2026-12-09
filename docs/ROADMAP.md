@@ -6,13 +6,13 @@
 
 ## Status at a glance
 
-*(refreshed 2026-12-08 — 2.5.0, not yet released)*
+*(refreshed 2026-12-09 — 2.5.0)*
 
 **145 rules across 8 presets** (`coreSecurity`, `cisAws`, `cisAzure`,
 `cisGcp`, `pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~1,100
 resource/data types** (1,106 measured 2026-12-04; the "~3,200" printed here
 until then was wrong — the README and resource index now generate it)
-recognized across AWS, Azure, and GCP · **1,400 unit + 208 integration
+recognized across AWS, Azure, and GCP · **1,472 unit + 209 integration
 tests** · **dogfood, measured 2026-12-08 on 2.5.0** (`coreSecurity` + the
 cloud's CIS preset): 455 violations on 26 public Terraform repos pinned to a
 commit (344 roots), every one classified — 256 real, 194 on resources the
@@ -2262,35 +2262,41 @@ How to read them on `main`:
   **As built on the archive tag:** a literal `true` or `false` condition picks its branch, and
   a condition in parentheses is read inside them (`(var.prod) ? …`,
   `(var.env == "a") ? …` are decided too).
-- **`denyLiteral` passes a function of constants** — OPEN, HIGH, **2.6.0**
+- **`denyLiteral` does not flag a function of constants** — OPEN, **2.6.0**
   (the user's decision, 2026-12-07; was step 7d, decided in 7c gate round 24,
-  F5; pre-existing on `main`). Its narrow case — a literal under a
-  secret-like key in `jsonencode({…})` — was a 2.5.0 candidate; it failed
-  the step 8c gate round and is **2.5.1** (see "The `%{` stopgap and the
-  narrow 7d"). The shipped
-  preset rule `no-hardcoded-secret-string` passes `secret_string =
-  jsonencode({ username = "admin", password = "S3cret" })` — the standard
-  way to write a Secrets Manager secret. So do `sensitive("S3cret")`,
-  `nonsensitive(…)`, `trimspace`, `format`, `join`, `tostring`,
-  `coalesce(var.pw, "S3cret")`, `try(var.pw, "S3cret")`, `lookup(m, k,
-  "S3cret")`, `element`, `one`, `["S3cret", var.pw][var.i]`, and the same
-  as a conditional's branch (`var.c ? sensitive("S3cret") : var.pw`). A
-  function is never read for its arguments. Fix: a function whose argument
+  F5; pre-existing on `main`; rated HIGH while it was a silent pass). **Since
+  2.5.0's `denyLiteral` flip (step 8b) every case below is
+  could-not-evaluate, no longer a pass** (each checked 2026-12-09 with the
+  built 2.5.0 CLI): the literal is shown as a gap, not caught. Its narrow
+  case — a literal under a secret-like key in `jsonencode({…})` — was a 2.5.0
+  candidate; it failed the step 8c gate round and is **2.5.1** (see "The
+  `%{` stopgap and the narrow 7d"). The shipped preset rule
+  `no-hardcoded-secret-string` does not flag `secret_string =
+  jsonencode({ username = "admin", password = "S3cret" })` (2.4 passed it) —
+  the standard way to write a Secrets Manager secret. Nor do the `denyLiteral`
+  rules flag `sensitive("S3cret")`, `nonsensitive(…)`, `trimspace`, `format`,
+  `join`, `tostring`, `coalesce(var.pw, "S3cret")`, `try(var.pw, "S3cret")`,
+  `lookup(m, k, "S3cret")`, `element`, `one`, `["S3cret", var.pw][var.i]`,
+  or the same as a conditional's branch (`var.c ? sensitive("S3cret") :
+  var.pw`). A function is never read for its arguments. Fix: a function whose argument
   is written in the file may be that constant — with an exclusion design
   for the functions whose value is not one: `uuid()`, `timestamp()`,
   `file(…)`, `templatefile(…)`, the hash and encoding functions of a
   reference.
-- **`denyLiteral` passes a part of a value written in the file** — OPEN,
-  MEDIUM (pre-existing on `main`; 7c gate round 24, F6, the user's decision
-  to record). `password = local.db.password` with `locals { db = { password
-  = "S3cret" } }`, `var.cfg.pw`, `local.lst[0]`, `var.t[0]`, a typed-object
-  module argument and an `optional(string, "S3cretOpt")` default all pass —
-  a part of a variable or local is never resolved, and `denyLiteral` reads
-  an unresolved value as a reference (elsewhere it is could-not-evaluate).
-  The same as a conditional's branch (`var.c ? local.db.password :
-  var.pw`), and a reference spliced into a branch's text (`var.c ?
-  "pw-${local.x}" : var.pw`), pass too: only a branch that is one whole
-  reference is read for what it holds. Fix: resolve a variable's parts (one
+- **`denyLiteral` does not read a part of a value written in the file** —
+  OPEN, MEDIUM (pre-existing on `main`; 7c gate round 24, F6, the user's
+  decision to record). A part of a variable or local is never resolved.
+  Until 2.5.0 `denyLiteral` read such an unresolved value as a reference and
+  passed it; since 2.5.0's flip (step 8b) it is could-not-evaluate (checked
+  2026-12-09 with the built 2.5.0 CLI): `password = local.db.password` with
+  `locals { db = { password = "S3cret" } }`, `var.cfg.pw`, `local.lst[0]`,
+  `var.t[0]`, a typed-object module argument, the same as a conditional's
+  branch (`var.c ? local.db.password : var.pw`), and a reference spliced
+  into a branch's text (`var.c ? "pw-${local.x}" : var.pw`). **One case
+  still passes silently:** an `optional(string, "S3cretOpt")` default in a
+  variable's type, with the attribute left out of the value (corpus
+  `gate24/c6/t1`, module `c_opt_default`); pluvian never reads `optional()`,
+  so the default it gives is not seen. Fix: resolve a variable's parts (one
   fix with "A value of an object, tuple or `any` type is compared as
   written" above).
 - **A `dynamic` block's custom `iterator`, or a part of its element, is not

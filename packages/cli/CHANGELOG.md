@@ -9,7 +9,77 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
-## 2.5.0 (unreleased)
+## 2.5.0
+
+A correctness release: verdicts move in both directions, so read **Migration**
+first. The spec DSL gains one modifier, `.couldNotEvaluateWhenLeftOut(reason)`.
+Every existing DSL call, the engine API (`check` and the report types) and the
+`--format json` `schemaVersion` (1) are unchanged. `cisAws` has one more rule
+(145 rules across 8 presets).
+
+### Migration
+
+Check these when you move a pin from 2.4.x:
+
+- **A pin mismatch runs the pinned version** instead of refusing with exit 2
+  (the first "Changed" section below). CI that must not reach a registry sets
+  `PLUVIAN_NO_REEXEC=1` and keeps the refusal.
+- **`pluvian.json` is shape-checked.** An empty `terraform` list checked
+  nothing and passed; it is now a `ConfigInvalid` error (exit 2), as are a
+  missing or non-string `spec` and a non-string `version`.
+- **Waivers that name a rule by its place.** A rule with no `.id()` is
+  `rule-<N>`, where `N` counts every rule before it in the spec. `cisAws` has
+  a new last rule, so an id-less rule listed after `cisAws` in a spec (a later
+  preset's or your own) is now `rule-<N+1>`: update each
+  `# pluvian:ignore rule-<N>` that names one. `cisAws`'s old S3 rule, "S3
+  buckets must block public ACLs" (`rule-6` when `cisAws` comes first), is
+  gone: a waiver naming it now names nothing, and a bucket with no public
+  access block is flagged as `s3-public-access-block`. Give a rule of your own
+  an `.id()` before you waive it.
+- **Findings that can newly fail a build.** Each was a silent pass in 2.4; the
+  sections below give the details:
+  - cross-resource rules (`denyIfReachable`, `denyIfAssociated`, …) between
+    resources in different `.tf` files of one module;
+  - a nested module call that reads `each.*`, and a caller's variable inside a
+    list or map passed to a module (`cidrs = [var.cidr]`);
+  - `denyIfAssociated` (`coreSecurity`'s inline-policy rules) through a
+    conditional the `.tf` files decide
+    (`user = local.first ? aws_iam_user.a.name : aws_iam_user.b.name`);
+  - `mustHaveTags` when a required key is written only in a comment, or only
+    inside a string, a heredoc or a nested object of a `merge(…)` argument;
+  - a rule of your own on `GcpAttribute.ShieldedNodesEnabled`, which now reads
+    the attribute Terraform has, `enable_shielded_nodes`.
+- **Findings that stop failing a build.** Six false positives from the
+  dogfood review are fixed. An MSSQL server that leaves out
+  `minimum_tls_version`, and an indexed call such as
+  `password = tolist(["x"])[0]`, are could-not-evaluate (shown, but not a
+  failure). A `# pluvian:ignore` in a followed module's file now suppresses.
+- **More could-not-evaluate.** `denyLiteral`, the presets' hardcoded-secret
+  rules included, passes only a value shown not to be written in the `.tf`
+  files; any other value it cannot read is could-not-evaluate where 2.4
+  passed it. This adds no violations.
+- **Changed text.** The DynamoDB encryption rule and `cisAws`'s S3 public-ACL
+  rule have new messages, and the ingress/egress detail names only the ports
+  that are open. A tool that matches on message or detail text needs
+  updating. Rule ids change only as the waiver note above says.
+
+### Added — `.couldNotEvaluateWhenLeftOut(reason)`
+
+A modifier for the condition right before it, which must be `mustEqual`,
+`mustBeOneOf`, `mustBeAtLeast` or `mustBeAtMost`. When the attribute is left
+out (or `null`), the rule reports could-not-evaluate, "`<attr>` is left out:
+`<reason>`", instead of a violation. Use it when the provider's default
+depends on the provider version. The builder refuses it after any other
+condition, without a reason, or twice. `cisAzure`'s MSSQL rule now uses it:
+
+```ts
+rule()
+  .resource(AzureResource.MssqlServer)
+  .mustBeOneOf(AzureAttribute.MinimumTlsVersion, SqlTlsVersion.V12)
+  .couldNotEvaluateWhenLeftOut(
+    'azurerm 3.0+ defaults to 1.2; 2.x allows TLS 1.0',
+  )
+```
 
 ### Changed — a pin mismatch re-runs the pinned version instead of refusing
 
@@ -51,11 +121,53 @@ Safety, because the pin is repo content and the result is executed:
   environment outranks the flag). If no registry is reachable that way it refuses as
   before, with a `note:` saying so.
 
-Offline, an unknown version, a non-exact pin, or **`PLUVIAN_NO_REEXEC=1`** (any
-affirmative value; for air-gapped CI) → today's `VersionMismatch` refusal, now with a
-`note:` line saying why. The VS Code extension is unchanged: it notifies and runs
+Offline, an unknown version or a non-exact pin → the `VersionMismatch` refusal of
+2.4, now with a `note:` line saying why. **`PLUVIAN_NO_REEXEC=1`** (any affirmative
+value; for air-gapped CI) → the same refusal with no `note:` line: the run was told
+not to re-run. The VS Code extension is unchanged: it notifies and runs
 in-process. New: `cli/reexec.ts`, unit tests, and an end-to-end test with a fake
 `npm` that plants hostile `node_modules/.bin` entries.
+
+### Changed — `denyLiteral` passes only a value shown not to be written in the `.tf` files
+
+`denyLiteral`, which the presets' hardcoded-secret rules use, passed every value
+it could not read, though such a value may be a constant. It now passes a value
+only when it is shown not to be written in the `.tf` files:
+
+- a reference to a resource or data source the module declares;
+- a root variable with no value (the value comes from outside: a `.tfvars`
+  file, `TF_VAR_…`);
+- a `var`, `local` or `each.*` whose own value is shown not to be written;
+- an expression built only from those.
+
+Any other value it cannot read is could-not-evaluate where 2.4 passed it, and a
+literal written in the file is a violation, as before. This adds no violations.
+On the 26 dogfood repositories, 3 secret attributes move from pass to
+could-not-evaluate, and each one hides a real literal. Known silent passes, all
+also in 2.4, are listed in `docs/ROADMAP.md`. For example, `.tf.json` files
+are not read, so a variable declared only in one, with a literal default, looks
+like a root variable with no value and passes; and a default given by
+`optional(…)` in a variable's type is not read.
+
+### Changed — the terminal prints a violation's detail
+
+Under each violation's message, the terminal now prints its detail
+(`port 22 open to 0.0.0.0/0`, `missing tags: owner`), shown inert like the
+message:
+
+```text
+✗ aws_security_group.web  (terraform/main.tf:2)
+    SSH and RDP must not be open to the internet
+    port 22 open to 0.0.0.0/0
+    ↳ CIS AWS Foundations Benchmark v1.4, control 5.2
+```
+
+Violations from the outputs, settings and module-call checks now carry their
+detail (it was dropped). The ingress/egress detail names the ports each open
+rule opens, once each, instead of every port the rule asks about
+(`port 22/3389` for a group that opens only 22). Both changes reach
+`--format json` and the VS Code extension; SARIF carries no detail and is
+unchanged.
 
 ### Fixed — `pluvian.json` problems and CI scaffolding
 
@@ -236,6 +348,81 @@ traces; the extension decodes them back), and the trace's label is stripped with
 plain string operations instead of a regex that took 23 s on a 160k-space hop.
 The "no `pluvian.json` here" message suggests `npx @erkos/pluvian@2 init` (the
 bundled engine's major), never an unversioned `npx`.
+
+### Fixed — the false positives the dogfood review found
+
+The 2.5.0 dogfood run (`coreSecurity` plus the cloud's CIS preset on 26 public
+Terraform repositories, 344 roots) classified every violation. These false
+positives are fixed:
+
+- **`cisAws` S3 public ACLs.** "S3 buckets must block public ACLs" checked
+  `block_public_acls` on `aws_s3_bucket`, which never has it, so every bucket
+  failed. Two rules replace it: `s3-block-public-acls` checks the attribute on
+  `aws_s3_bucket_public_access_block`, in the old rule's place, and
+  `s3-public-access-block` (new, last in `cisAws`) requires each bucket to
+  have an access block. A bucket with none still fails.
+- **Encrypted state backend** (`encrypted-state`): the `gcs`, `azurerm` and
+  `remote` backends pass, since they always encrypt state. Only the `s3`
+  backend's `encrypt` was read.
+- **Secret-looking variables must be marked sensitive:** a name ending in
+  `_version` (a write-only argument's version counter,
+  `secret_string_wo_version`) or `_special` (a set of characters,
+  `random_password_override_special`) is not taken for a secret; an
+  `ephemeral = true` variable passes; and the finding names the word that
+  matched and how to waive this rule only.
+- **Left out is the safe default** for the container registry admin user
+  (`cisAzure`) and GKE legacy ABAC (`cisGcp`): both rules are now
+  `denyWhenTrue`, so leaving the attribute out passes. It is off by default
+  in every provider version.
+- **`GcpAttribute.ShieldedNodesEnabled`** read `shielded_nodes.enabled`,
+  which no resource has; it now reads `enable_shielded_nodes`.
+- **A link through a conditional.** `mustHaveAssociated` missed a link
+  written through a conditional
+  (`repository = var.create ? aws_ecr_repository.this[0].name : var.repo`). A
+  plain true/false condition that the `.tf` files decide (a local, a module
+  variable's default, or a value written in the module call) now picks the
+  link. A comparison, or a root variable (a `.tfvars` file can override its
+  default), leaves it undecided: could-not-evaluate, never a pass or a
+  violation. `denyIfAssociated` follows the same links, so a decided link is
+  a violation where 2.4 passed.
+
+Also: the DynamoDB rule's message says what it checks, "DynamoDB tables must
+use a KMS key for encryption at rest" (a table is always encrypted, with an
+AWS-owned key by default).
+
+### Fixed — reading function calls and tag maps
+
+- **A call followed by more text is not the call.** `tolist(["x"])[0]` was
+  read as the list `["x"]`. A value that is a call with anything after it is
+  now unresolved, so `password = tolist(["x"])[0]` is could-not-evaluate
+  where 2.4 flagged it.
+- **A call's arguments are read past strings, templates, heredocs and
+  comments.** A parenthesis inside one no longer cuts the call short
+  (`merge({ Note = ":)" }, …)` resolves), and a key written only in a comment
+  inside the object (`# cost_center = "c"`) no longer counts as a tag: the
+  resource is missing `cost_center` (2.4 passed it).
+- **`merge(…)` reads an object argument's own keys.** The key fallback read
+  key-like text anywhere in the object, so
+  `{ Name = var.name, note = "cost_center = 1" }` counted `cost_center` as set
+  (a silent pass). It now reads only the keys at the start of the object's own
+  entries, and a quoted key (`"cost_center" = var.cc`), which 2.4 missed, is
+  read. A key it cannot read (a template, a reference, a `for` expression)
+  makes the set incomplete: a required tag that key could be is
+  could-not-evaluate, not missing. The known text of a template key still
+  bounds it: `"kubernetes.io/cluster/${var.name}"` can never be
+  `cost_center`, so a missing `cost_center` is still a violation.
+
+### Docs and packaging
+
+- The VSIX carries the MIT `LICENSE`.
+- The README counts are generated and checked by `npm run check-docs` (1,100+
+  recognized resource types, not "~3,200"), and "0 false positives across
+  35+ real-world module repos" is replaced by the measured dogfood numbers and
+  the method. Both reach the npm page with this release.
+- A `# pluvian:ignore` directive goes on its own line directly above the block
+  it waives, or at the end of the block's first line. The tutorial and the
+  "handle exceptions" how-to showed it inside the block, where it waives the
+  next block in the file instead and leaves the intended one flagged.
 
 ## 2.4.4
 

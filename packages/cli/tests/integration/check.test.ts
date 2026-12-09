@@ -598,6 +598,30 @@ describe('check (end-to-end)', () => {
     }
   })
 
+  it('the ignore examples in the user docs do what the docs say', async () => {
+    // The fixture holds the examples of docs/user/tutorial.md §8 and
+    // docs/user/how-to/handle-exceptions.md as printed there. Above the block,
+    // at the end of its first line, or rule-scoped: suppressed. Inside a
+    // block: it covers the NEXT block, so `in_block` stays flagged and `next`
+    // is silenced. Two stacked above one block: only the first counts. The
+    // controls (no directive) show the rules fire on those shapes.
+    const r = await check(fixture('ignore-docs-examples'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(
+      r.value.violations.map((v) => `${v.resource} ${v.ruleId}`).sort(),
+    ).toEqual([
+      'aws_db_instance.control_db require-storage-encryption',
+      'aws_db_instance.control_db required-tags',
+      'aws_db_instance.legacy required-tags',
+      'aws_db_instance.stacked required-tags',
+      'aws_s3_bucket.control_bucket no-public-acl',
+      'aws_security_group.control_sg no-public-ssh',
+      'aws_security_group.in_block no-public-ssh',
+    ])
+    expect(r.value.couldNotEvaluate).toEqual([])
+  })
+
   it('a pluvian:ignore in a followed MODULE file suppresses every call of that module', async () => {
     // The directive lives in modules/sg/main.tf, but findings carry the trace
     // `env/prd › modules/sg/main.tf (a|b)`. Matching used the FIRST trace
