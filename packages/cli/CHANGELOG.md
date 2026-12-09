@@ -11,7 +11,7 @@ whether re-reading their spec is warranted.
 
 ## 2.5.1 (unreleased)
 
-### Fixed — the CI examples pin each GitHub Action to a commit SHA and run Node 26
+### Fixed — the CI examples pin each GitHub Action, use a read-only token and run Node 26
 
 - **Actions are pinned by commit SHA.** The GitHub Actions workflow in the
   tutorial (§9), the SARIF example in _read the output_ and the reference
@@ -21,6 +21,13 @@ whether re-reading their spec is warranted.
   pluvian's own CI uses, with the version in a comment (checkout v7.0.1,
   setup-node v7.2.0, upload-sarif v4.39.6), the form Dependabot and Renovate
   keep up to date.
+- **A read-only token.** The GitHub Actions examples set no `permissions:`
+  block, so the job's token took the repository's default permissions, which
+  can be read-write. They now set `contents: read`. The SARIF example adds
+  `security-events: write` for the upload and `actions: read`, which
+  codeql-action needs in a private or internal repository; the reference template lists
+  both as comments in its `permissions:` block, and its commented-out SARIF
+  steps say to uncomment them. The READMEs no longer name `upload-sarif@v3`.
 - **Node 26.** The examples ran Node 20, which reached end of life in April
   2026; they now run Node 26, the version pluvian's own CI tests on (the GitLab
   examples use `node:26`).
