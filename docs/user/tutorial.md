@@ -162,6 +162,8 @@ That's the whole CI integration — pin the version, run `check`:
 ```yaml
 name: pluvian check
 on: [pull_request, push]
+permissions:
+  contents: read # a read-only token: check out and run the check
 jobs:
   check:
     runs-on: ubuntu-latest

@@ -305,7 +305,8 @@ npx @erkos/pluvian@2 check
 ```
 
 **4. Wire CI.** Add `npx @erkos/pluvian@2 check` as a GitHub Actions /
-GitLab CI step, or upload SARIF via `github/codeql-action/upload-sarif@v3`.
+GitLab CI step, or upload SARIF to code scanning with
+`github/codeql-action/upload-sarif`.
 
 ---
 

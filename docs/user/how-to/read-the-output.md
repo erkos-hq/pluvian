@@ -88,6 +88,10 @@ The highest-leverage integration: findings appear inline on PRs with file:line d
 # .github/workflows/pluvian.yml
 name: pluvian check
 on: [pull_request, push]
+permissions:
+  contents: read # check out the code (the upload needs it too in a private or internal repository)
+  security-events: write # upload the SARIF to Code Scanning
+  actions: read # codeql-action reads the workflow run (private or internal repositories)
 jobs:
   check:
     runs-on: ubuntu-latest

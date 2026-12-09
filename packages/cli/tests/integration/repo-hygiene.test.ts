@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import * as fs from 'fs'
 import * as path from 'path'
 import { isScalar, parse as parseYaml, parseDocument, visit } from 'yaml'
+import { GITHUB_ACTIONS } from '../../src/templates/ci-templates'
 
 // Guards for repository configuration that fails SILENTLY when it is wrong: a
 // secret scanner that loads no rules reports "no leaks found" exactly like one
@@ -1587,5 +1588,96 @@ describe('CI examples users copy', () => {
     )
     expect(versions.map((v) => v.file)).toContain('docs/user/tutorial.md')
     expect(versions.filter((v) => !tested.has(v.version))).toEqual([])
+  })
+
+  // The GitHub Actions workflows among the examples: the template, and each
+  // ```yaml block under docs/user with `jobs:` and `runs-on:` (the GitLab
+  // examples have neither).
+  const actionsWorkflows = [
+    {
+      file: 'packages/cli/src/templates/ci-templates.ts',
+      yaml: GITHUB_ACTIONS,
+    },
+    ...examples
+      .filter(({ file }) => file.endsWith('.md'))
+      .flatMap(({ file, text }) =>
+        [...text.matchAll(/```ya?ml\r?\n([\s\S]*?)```/g)]
+          .map((m) => m[1] ?? '')
+          .filter((yaml) => /^jobs:/m.test(yaml) && /runs-on:/.test(yaml))
+          .map((yaml) => ({ file, yaml })),
+      ),
+  ]
+  const uploadsSarif = (workflow: unknown) =>
+    jobsOf(workflow).some(([, job]) =>
+      list(record(job).steps).some((step) =>
+        String(record(step).uses ?? '').includes('/upload-sarif@'),
+      ),
+    )
+
+  it('finds the GitHub Actions examples', () => {
+    const files = actionsWorkflows.map(({ file }) => file)
+    expect(jobsOf(parse(GITHUB_ACTIONS)).length).toBeGreaterThan(0)
+    expect(files).toContain('docs/user/tutorial.md')
+    expect(files).toContain('docs/user/how-to/read-the-output.md')
+    expect(actionsWorkflows.some(({ yaml }) => uploadsSarif(parse(yaml)))).toBe(
+      true,
+    )
+    // A `runs-on:` outside the blocks read above (an unlabelled or indented
+    // fence) would be an example the checks below never see.
+    const runsOn = (text: string) => text.match(/^\s*runs-on:/gm)?.length ?? 0
+    const unread = examples
+      .filter(({ file }) => file.endsWith('.md'))
+      .map(({ file, text }) => ({
+        file,
+        inText: runsOn(text),
+        read: actionsWorkflows
+          .filter((w) => w.file === file)
+          .reduce((n, { yaml }) => n + runsOn(yaml), 0),
+      }))
+      .filter(({ inText, read }) => inText !== read)
+    expect(unread).toEqual([])
+  })
+
+  // contents: read for the checkout; a SARIF upload adds security-events:
+  // write and, as codeql-action reads the workflow run to name the analysis,
+  // actions: read (both needed in a private or internal repository).
+  it('gives each GitHub Actions example a read-only token, writing only the SARIF it uploads', () => {
+    const wrong = actionsWorkflows.flatMap(({ file, yaml }) => {
+      const workflow = parse(yaml)
+      const granted = record(record(workflow).permissions)
+      const wanted: Record<string, string> = uploadsSarif(workflow)
+        ? { actions: 'read', contents: 'read', 'security-events': 'write' }
+        : { contents: 'read' }
+      const same =
+        JSON.stringify(Object.entries(granted).sort()) ===
+        JSON.stringify(Object.entries(wanted).sort())
+      return same ? [] : [{ file, granted, wanted }]
+    })
+    expect(wrong).toEqual([])
+  })
+
+  // A job-level block replaces the top-level one for that job, so the check
+  // above would not see what the job is granted.
+  it('sets no job-level permissions in a GitHub Actions example', () => {
+    const jobLevel = actionsWorkflows.flatMap(({ file, yaml }) =>
+      jobsOf(parse(yaml))
+        .filter(([, job]) => 'permissions' in record(job))
+        .map(([name]) => ({ file, job: name })),
+    )
+    expect(jobLevel).toEqual([])
+  })
+
+  it('names what a SARIF upload needs wherever one is shown, in a comment too', () => {
+    const missing = actionsWorkflows
+      .filter(({ yaml }) => yaml.includes('upload-sarif'))
+      .flatMap(({ file, yaml }) =>
+        [/security-events:\s*write/, /actions:\s*read/, /contents:\s*read/]
+          .filter((grant) => !grant.test(yaml))
+          .map((grant) => ({ file, grant: grant.source })),
+      )
+    expect(
+      actionsWorkflows.some(({ yaml }) => yaml.includes('upload-sarif')),
+    ).toBe(true)
+    expect(missing).toEqual([])
   })
 })

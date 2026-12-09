@@ -30,6 +30,14 @@ on:
   push:
     branches: [main]
 
+# A read-only token: the job only checks out code and runs the check. Without
+# this block the token gets the repository's default permissions.
+permissions:
+  contents: read
+  # With the SARIF upload below, also:
+  # security-events: write # upload to Code Scanning
+  # actions: read # codeql-action reads the workflow run (private or internal repositories)
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -51,6 +59,7 @@ jobs:
 
       # Optional: surface findings in the GitHub Security tab (Code Scanning)
       # with file:line PR annotations. Emits SARIF 2.1.0 and uploads it.
+      # Uncomment the two SARIF grants in \`permissions:\` above as well.
       # - name: pluvian check (sarif for Security tab)
       #   run: ${CHECK_COMMAND} --format sarif > pluvian.sarif
       # - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
