@@ -85,7 +85,7 @@ the "stay pure-JS" *distribution* boundary in
 | Types | **`tsc --noEmit`** (strict) | any error blocks |
 | Lint | **ESLint** (typescript-eslint) | any error blocks |
 | Format | **Prettier** (`--check`) | drift blocks |
-| SAST | **Semgrep** (`--config auto`) + **CodeQL** (separate workflow) | high/error blocks |
+| SAST | **Semgrep** (explicit rule packs, pinned version, the local command) + **CodeQL** (separate workflow) | high/error blocks |
 | Secrets | **gitleaks** | any finding blocks |
 | Dependency / supply chain | **npm audit** (`--audit-level=high`) + **Renovate** | high/critical blocks |
 | Extension packaging | **esbuild + vsce** (staged VSIX) + bundled-engine smoke (`vscode` job) | any failure blocks |
@@ -174,7 +174,7 @@ jobs:
   # if/when parity is wanted. Currently Linux-only.
 
   audit:    { runs-on: ubuntu-latest, steps: [checkout, setup-node, npm install, npm audit --audit-level=high] }   # abridged
-  semgrep:  { runs-on: ubuntu-latest, steps: [checkout, pipx install semgrep, semgrep scan --config auto --error packages/cli/src] }  # abridged
+  semgrep:  { runs-on: ubuntu-latest, steps: [checkout, pipx install semgrep==1.188.0, semgrep scan --metrics=off --error <4 packs> packages/cli/src packages/vscode/src] }  # abridged
   gitleaks: { runs-on: ubuntu-latest, steps: [checkout (fetch-depth 0), direct checksum-pinned gitleaks binary] }  # abridged — the
             # gitleaks-action requires a per-org license since the erkos-hq transfer
 ```
@@ -191,11 +191,17 @@ way. **Actions should be digest-pinned** — a governance tool should not float
 its own CI on mutable tags, mirroring the `pluvian.json` no-`@latest` principle.
 `renovate.json` is configured (`config:recommended`; npm + `github-actions`
 managers, grouped; majors wait for dashboard approval) to bump the Actions and
-the dependencies of both packages. Weekly lock file maintenance (Mondays before
-4 am UTC) refreshes the lockfiles within the declared ranges, so a fix in a
-transitive dependency (such as ESLint's own `minimatch`) arrives without a
-direct bump. The Actions are not digest-pinned yet: they float on major tags
-(DECISIONS, 2026-12-04 — ci).
+the dependencies of both packages. A new npm version waits 3 days before
+Renovate proposes it as an update (security fixes do not wait), and the weekly
+lock file maintenance below has npm resolve only versions at least 3 days old
+(`--before`; if npm cannot resolve that way, Renovate retries without it and
+says so on the PR; DECISIONS 2026-12-09 — ci), and a regex custom manager
+bumps the CLIs the workflows run with `npx --yes <package>@<x.y.z>` while a
+publish token is set (`@vscode/vsce`, `ovsx`, both pinned exactly). Weekly
+lock file maintenance (Mondays before 4 am UTC) refreshes the lockfiles within
+the declared ranges, so a fix in a transitive dependency (such as ESLint's own
+`minimatch`) arrives without a direct bump. The Actions are not digest-pinned
+yet: they float on major tags (DECISIONS, 2026-12-04 — ci).
 
 > **GitHub-native alternative (not used).** GitHub's code-scanning +
 > secret-scanning features wrap semgrep + gitleaks — the *same* tools this

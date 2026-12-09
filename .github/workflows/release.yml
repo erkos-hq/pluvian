@@ -41,6 +41,18 @@ jobs:
           node-version: '26'
           cache: npm
           cache-dependency-path: packages/cli/package-lock.json
+      # The tag must name the version both packages carry. Without this, a
+      # tag on a commit whose version is already published lets the
+      # extension job skip both stores (--skip-duplicate) and attach that
+      # old version's VSIX to the new tag's GitHub release.
+      - name: The tag matches both package versions
+        run: |
+          cli="v$(node -p 'require("./package.json").version')"
+          ext="v$(node -p 'require("../vscode/package.json").version')"
+          if [ "$GITHUB_REF_NAME" != "$cli" ] || [ "$GITHUB_REF_NAME" != "$ext" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match packages/cli ($cli) and packages/vscode ($ext)"
+            exit 1
+          fi
       - run: npm install --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run lint
@@ -87,8 +99,10 @@ jobs:
   # VS Code Marketplace — the extension face of the same engine (spec 11
   # P3). Lockstep with the npm publish: same tag, same version, runs in
   # parallel (independent targets; both gated). The staged-closure VSIX
-  # (scripts/package.mjs) is packaged + smoke-tested here, then uploaded
-  # from inside the staged tree via `vsce publish --no-dependencies`.
+  # (scripts/package.mjs) is packaged + smoke-tested here; the publish step
+  # (`npm run publish`) packages it again from the same commit and uploads
+  # that file with `vsce publish --packagePath` (never `--no-dependencies`,
+  # which drops node_modules: see package.mjs).
   publish-extension:
     needs: [gate]
     runs-on: ubuntu-latest
@@ -105,13 +119,16 @@ jobs:
             packages/vscode/package-lock.json
       # Fail fast on credential problems (rotation, deprecation) before
       # any heavy work — org-scoped-vs-global PAT verdict lands here too.
+      # vsce and ovsx are pinned exactly: these steps run with the publish
+      # tokens, and a floating version would run whatever was published
+      # last. Renovate bumps every `npx --yes <package>@<x.y.z>` here
+      # (renovate.json customManagers, after its 3-day npm wait), vsce in
+      # one group with packages/vscode's own vsce, which publishes.
       - name: Verify marketplace credentials
-        run: npx --yes @vscode/vsce@4 verify-pat erkos
+        run: npx --yes @vscode/vsce@4.1.1 verify-pat erkos
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
       - name: Verify Open VSX credentials
-        # ovsx is pinned exactly: these steps run with the Open VSX token, and
-        # `npx` cannot be tracked by Renovate — bump it deliberately.
         run: npx --yes ovsx@1.4.0 verify-pat erkos
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
@@ -127,6 +144,9 @@ jobs:
           npm run package
           npm run smoke
         working-directory: packages/vscode
+      # Both publish steps pass --skip-duplicate: when a later step fails,
+      # `gh run rerun <run-id> --failed` skips a store that already has this
+      # version and goes on, instead of failing on it.
       - name: Publish to the Marketplace
         run: npm run publish
         working-directory: packages/vscode
@@ -138,7 +158,7 @@ jobs:
       - name: Publish to Open VSX
         run: |
           vsix="pluvian-$(node -p 'require("./package.json").version').vsix"
-          npx --yes ovsx@1.4.0 publish "$vsix"
+          npx --yes ovsx@1.4.0 publish "$vsix" --skip-duplicate
         working-directory: packages/vscode
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}

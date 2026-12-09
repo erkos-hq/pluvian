@@ -18,10 +18,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
-      - run: npx --yes @vscode/vsce@4 verify-pat erkos
+      # vsce and ovsx are pinned exactly: this job runs with the publish
+      # tokens. Renovate bumps them (renovate.json customManagers), as in
+      # release.yml.
+      - run: npx --yes @vscode/vsce@4.1.1 verify-pat erkos
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-      # ovsx is pinned exactly: this job runs with the Open VSX token. Bump it deliberately.
       - run: npx --yes ovsx@1.4.0 verify-pat erkos
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}

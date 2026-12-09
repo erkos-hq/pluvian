@@ -122,16 +122,22 @@ if (r.status !== 0) die(`vsce package failed (exit ${r.status})`)
 // let vsce repackage. `vsce publish --no-dependencies` EXCLUDES node_modules
 // entirely (the flag assumes you bundled everything yourself), which shipped
 // engine-less builds to the Marketplace in 2.2.2/2.2.3 — activation died on
-// `require('@erkos/pluvian')`. `--packagePath` uploads the artifact we just
-// built and the caller smoke-tested. vsce reads VSCE_PAT from the env.
+// `require('@erkos/pluvian')`. `--packagePath` uploads the artifact this run
+// just built (in CI, `npm run publish` builds it again from the commit whose
+// `npm run package` build was smoke-tested). vsce reads VSCE_PAT from the env.
+// `--skip-duplicate`: a re-run of the release job after a later step failed
+// (Open VSX, say) skips a version the Marketplace already has, instead of
+// failing on it before the later step can run again.
 if (process.argv.includes('--publish')) {
   const p = spawnSync(
     vsce,
-    ['publish', '--packagePath', path.join(pkgRoot, out)],
+    ['publish', '--packagePath', path.join(pkgRoot, out), '--skip-duplicate'],
     { cwd: pkgRoot, stdio: 'inherit' },
   )
   if (p.status !== 0) die(`vsce publish failed (exit ${p.status})`)
-  console.log(`published erkos.${pkg.name}@${pkg.version} to the Marketplace`)
+  console.log(
+    `erkos.${pkg.name}@${pkg.version} is on the Marketplace (published now or before)`,
+  )
 }
 
 rmSync(pack, { recursive: true, force: true })
