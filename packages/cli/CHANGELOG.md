@@ -9,6 +9,25 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.5.1 (unreleased)
+
+### Fixed — the CI examples pin each GitHub Action to a commit SHA and run Node 26
+
+- **Actions are pinned by commit SHA.** The GitHub Actions workflow in the
+  tutorial (§9), the SARIF example in _read the output_ and the reference
+  template in `src/templates/ci-templates.ts` used `actions/checkout@v4`,
+  `actions/setup-node@v4` and `github/codeql-action/upload-sarif@v3`: older
+  major tags, which can be moved to other code. They now name the commits
+  pluvian's own CI uses, with the version in a comment (checkout v7.0.1,
+  setup-node v7.2.0, upload-sarif v4.39.6), the form Dependabot and Renovate
+  keep up to date.
+- **Node 26.** The examples ran Node 20, which reached end of life in April
+  2026; they now run Node 26, the version pluvian's own CI tests on (the GitLab
+  examples use `node:26`).
+
+If you copied an earlier example, update it the same way. The engine, the CLI
+and their output are unchanged.
+
 ## 2.5.0
 
 A correctness release: verdicts move in both directions, so read **Migration**

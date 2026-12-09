@@ -17,7 +17,9 @@ const major = (
 describe('CI templates (#23)', () => {
   it('GitHub Actions template is valid YAML-ish with the check step', () => {
     expect(GITHUB_ACTIONS).toContain(`npx @erkos/pluvian@${major} check`)
-    expect(GITHUB_ACTIONS).toContain('actions/checkout@v4')
+    expect(GITHUB_ACTIONS).toMatch(
+      /actions\/checkout@[0-9a-f]{40} # v\d+\.\d+\.\d+\n/,
+    )
     expect(GITHUB_ACTIONS).toContain('PLUVIAN_ENV_FILE')
     expect(GITHUB_ACTIONS).toContain('pull_request')
   })

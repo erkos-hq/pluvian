@@ -23,6 +23,19 @@
         "npx --yes (?<depName>(?:@[a-z0-9-]+/)?[a-z0-9.-]+)@(?<currentValue>\\d+\\.\\d+\\.\\d+)\\s"
       ],
       "datasourceTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "description": "The GitHub Actions in the CI examples users copy (docs/user and the reference templates in ci-templates.ts), pinned like the workflows: `uses: <owner>/<repo>[/<path>]@<sha> # vX.Y.Z`. Grouped with the workflows' Actions and given the same wait (packageRules), and versioned as the github-actions manager versions them, so both move in one PR to the same version and repo-hygiene.test.ts keeps them equal",
+      "managerFilePatterns": [
+        "/^docs/user/.+\\.md$/",
+        "/^packages/cli/src/templates/ci-templates\\.ts$/"
+      ],
+      "matchStrings": [
+        "uses: (?<depName>[\\w.-]+/[\\w.-]+)(?:/[\\w./-]+)?@(?<currentDigest>[0-9a-f]{40}) # (?<currentValue>v\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "github-tags",
+      "versioningTemplate": "github-actions"
     }
   ],
   "packageRules": [
@@ -33,7 +46,7 @@
     },
     {
       "description": "The same 3-day wait for a new GitHub Action release (the github-tags datasource, which Renovate dates by the later of the tag's date and its GitHub release's publish date). Scoped to Actions: a container image without a release date would otherwise wait forever under the default `timestamp-required`. A version tag moved to other code is dated by its new target, so it waits too, unless that commit or tag carries an old date (the pusher sets it): question a PR that keeps the version and changes the SHA.",
-      "matchManagers": ["github-actions"],
+      "matchManagers": ["github-actions", "custom.regex"],
       "matchDatasources": ["github-tags"],
       "minimumReleaseAge": "3 days"
     },
@@ -57,6 +70,13 @@
     },
     {
       "matchManagers": ["github-actions"],
+      "groupName": "ci actions + images",
+      "commitMessagePrefix": "ci:"
+    },
+    {
+      "description": "The Actions pinned in the CI examples users copy (the github-tags custom manager) move in the same PR as the workflows' own",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["github-tags"],
       "groupName": "ci actions + images",
       "commitMessagePrefix": "ci:"
     },

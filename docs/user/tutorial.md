@@ -166,9 +166,10 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: "20" }
+      # each action pinned to a commit SHA, its version in the comment
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "26" }
       - run: npx @erkos/pluvian@2 check
 ```
 
@@ -177,7 +178,7 @@ jobs:
 ```yaml
 pluvian:check:
   stage: test
-  image: node:20
+  image: node:26
   script: [npx @erkos/pluvian@2 check]
 ```
 

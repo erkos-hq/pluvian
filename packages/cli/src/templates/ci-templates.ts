@@ -21,6 +21,8 @@ export const CI_DOCS_URL =
 export const GITHUB_ACTIONS = `# pluvian governance check — runs on every PR / push to main.
 # No local install needed: npx pulls the pinned version. The approval signal
 # (PLUVIAN_REQUIRES_APPROVAL) is exposed as an env var for downstream gates.
+# Each action is pinned to a commit SHA with its version in a comment (a tag
+# can be moved to other code); Dependabot and Renovate update both.
 name: pluvian check
 
 on:
@@ -32,10 +34,10 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '20'
+          node-version: '26'
       - name: pluvian check
         run: ${CHECK_COMMAND}
         env:
@@ -51,7 +53,7 @@ jobs:
       # with file:line PR annotations. Emits SARIF 2.1.0 and uploads it.
       # - name: pluvian check (sarif for Security tab)
       #   run: ${CHECK_COMMAND} --format sarif > pluvian.sarif
-      # - uses: github/codeql-action/upload-sarif@v3
+      # - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
       #   if: always()
       #   with:
       #     sarif_file: pluvian.sarif
@@ -64,7 +66,7 @@ export const GITLAB_CI = `# pluvian governance check — runs on every MR / push
 # artifact so a downstream manual-approval job can gate on it.
 pluvian:check:
   stage: test
-  image: node:20
+  image: node:26
   script:
     - ${CHECK_COMMAND}
   artifacts:
