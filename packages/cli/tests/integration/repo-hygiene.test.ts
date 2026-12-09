@@ -1440,3 +1440,152 @@ describe("CI's semgrep job", () => {
     expect(ci?.split(/\s/)).toContain('.github/workflows')
   })
 })
+
+// The CI examples users copy: the tutorial and the how-tos under docs/user,
+// and the reference templates in src/templates/ci-templates.ts. They pin each
+// action as the workflows do, at the commit the workflows use, where
+// renovate.json's manager for them finds it, and run the Node version CI
+// tests on (DECISIONS 2026-12-09 — ci templates).
+describe('CI examples users copy', () => {
+  const markdown = (dir: string): string[] =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const at = path.join(dir, entry.name)
+      if (entry.isDirectory()) return markdown(at)
+      return entry.name.endsWith('.md') ? [at] : []
+    })
+  const examples = [
+    path.join(
+      REPO_ROOT,
+      'packages',
+      'cli',
+      'src',
+      'templates',
+      'ci-templates.ts',
+    ),
+    ...markdown(path.join(REPO_ROOT, 'docs', 'user')),
+  ].map((file) => ({
+    file: path.relative(REPO_ROOT, file).split(path.sep).join('/'),
+    text: fs.readFileSync(file, 'utf8'),
+  }))
+  // A `uses:` line, in a YAML comment too (a step the user uncomments).
+  const USES = /^[ \t]*(?:#[ \t]*)?(?:-[ \t]+)?uses:[ \t]*(\S+)(.*)$/gm
+  const pins = examples.flatMap(({ file, text }) =>
+    [...text.matchAll(USES)].map((m) => ({
+      file,
+      uses: m[1] ?? '',
+      rest: m[2] ?? '',
+    })),
+  )
+
+  // What the workflows pin, by owner/repo: `<sha> # vX.Y.Z`.
+  const vetted = new Map<string, Set<string>>()
+  for (const file of fs.readdirSync(WORKFLOWS)) {
+    if (!/\.ya?ml$/.test(file)) continue
+    const text = fs.readFileSync(path.join(WORKFLOWS, file), 'utf8')
+    for (const m of text.matchAll(
+      /uses:\s*([\w.-]+\/[\w.-]+)(?:\/[\w./-]+)?@([0-9a-f]{40})\s+#\s*(v\d+\.\d+\.\d+)/g,
+    )) {
+      const repo = m[1] ?? ''
+      vetted.set(repo, (vetted.get(repo) ?? new Set()).add(`${m[2]} # ${m[3]}`))
+    }
+  }
+
+  it('finds the examples the tutorial and the SARIF how-to show', () => {
+    const files = new Set(pins.map((p) => p.file))
+    expect(files).toContain('packages/cli/src/templates/ci-templates.ts')
+    expect(files).toContain('docs/user/tutorial.md')
+    expect(files).toContain('docs/user/how-to/read-the-output.md')
+  })
+
+  it('pins every action to a commit SHA with its version in a comment', () => {
+    const loose = pins.filter(
+      ({ uses, rest }) =>
+        !PINNED_USES.test(uses) || !/^\s+#\s*v\d+\.\d+\.\d+\s*$/.test(rest),
+    )
+    expect(loose).toEqual([])
+  })
+
+  it('pins each action at the commit and version the workflows use', () => {
+    const differing = pins.filter(({ uses, rest }) => {
+      const [repo = '', sha = ''] = uses.split('@')
+      const ownerRepo = repo.split('/').slice(0, 2).join('/')
+      const version = /v\d+\.\d+\.\d+/.exec(rest)?.[0] ?? ''
+      return !vetted.get(ownerRepo)?.has(`${sha} # ${version}`)
+    })
+    expect(differing).toEqual([])
+  })
+
+  it("writes every pin where renovate.json's manager for them finds it (so it is bumped)", () => {
+    const config = JSON.parse(
+      fs.readFileSync(path.join(REPO_ROOT, 'renovate.json'), 'utf8'),
+    ) as {
+      customManagers?: {
+        managerFilePatterns?: string[]
+        matchStrings?: string[]
+        datasourceTemplate?: string
+      }[]
+    }
+    const managers = (config.customManagers ?? []).filter(
+      (m) => m.datasourceTemplate === 'github-tags',
+    )
+    expect(managers.length).toBeGreaterThan(0)
+    // What Renovate would read from each file: the repository, commit and
+    // version it captures, so a manager that matches a pin's line but not
+    // its SHA (and would leave it behind on a bump) is a failure too.
+    const captured = (file: string, text: string) =>
+      managers
+        .filter((m) =>
+          (m.managerFilePatterns ?? []).some((p) =>
+            new RegExp(p.slice(1, -1)).test(file),
+          ),
+        )
+        .flatMap((m) => m.matchStrings ?? [])
+        .flatMap((s) => [...text.matchAll(new RegExp(s, 'g'))])
+        .map(
+          ({ groups }) =>
+            `${groups?.depName ?? ''}@${groups?.currentDigest ?? ''} # ${groups?.currentValue ?? ''}`,
+        )
+    const mismatched = examples.flatMap(({ file, text }) => {
+      const tracked = captured(file, text)
+      const untracked = pins
+        .filter((p) => p.file === file)
+        .map(({ uses, rest }) => {
+          const [repo = '', sha = ''] = uses.split('@')
+          const version = /v\d+\.\d+\.\d+/.exec(rest)?.[0] ?? ''
+          return `${repo.split('/').slice(0, 2).join('/')}@${sha} # ${version}`
+        })
+        .filter((pin) => {
+          const i = tracked.indexOf(pin)
+          if (i !== -1) tracked.splice(i, 1)
+          return i === -1
+        })
+      // Left over: a match that is no pin the checks read.
+      return untracked.length + tracked.length === 0
+        ? []
+        : [{ file, untracked, extra: tracked }]
+    })
+    expect(mismatched).toEqual([])
+  })
+
+  it('runs the Node version CI tests on', () => {
+    const ci = parse(fs.readFileSync(path.join(WORKFLOWS, 'ci.yml'), 'utf8'))
+    const tested = new Set(
+      jobsOf(ci).flatMap(([, job]) =>
+        list(record(job).steps)
+          .map((step) => record(record(step).with)['node-version'])
+          .filter((v) => v !== undefined)
+          .map(String),
+      ),
+    )
+    expect(tested.size).toBe(1)
+    const versions = examples.flatMap(({ file, text }) =>
+      [
+        ...text.matchAll(
+          /node-version:\s*['"]?([^\s'"},]+)|(?:image|name):\s*['"]?(?:[\w.-]+\/)*node:([^\s'"},]+)/g,
+        ),
+      ].map((m) => ({ file, version: m[1] ?? m[2] ?? '' })),
+    )
+    expect(versions.map((v) => v.file)).toContain('docs/user/tutorial.md')
+    expect(versions.filter((v) => !tested.has(v.version))).toEqual([])
+  })
+})

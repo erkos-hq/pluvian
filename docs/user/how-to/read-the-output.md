@@ -92,11 +92,11 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: "20" }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "26" }
       - run: npx @erkos/pluvian@2 check --format sarif > pluvian.sarif
-      - uses: github/codeql-action/upload-sarif@v3
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: always()
         with:
           sarif_file: pluvian.sarif
@@ -109,7 +109,7 @@ GitLab's native security dashboard uses a different JSON shape; SARIF is stored 
 
 ```yaml
 pluvian:check:
-  image: node:20
+  image: node:26
   script:
     - npx @erkos/pluvian@2 check
     - npx @erkos/pluvian@2 check --format sarif > pluvian.sarif

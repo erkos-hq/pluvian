@@ -201,12 +201,15 @@ below has npm resolve only versions at least 3 days old
 (`--before`; if npm cannot resolve that way, Renovate retries without it and
 says so on the PR; DECISIONS 2026-12-09 — ci), and a regex custom manager
 bumps the CLIs the workflows run with `npx --yes <package>@<x.y.z>` while a
-publish token is set (`@vscode/vsce`, `ovsx`, both pinned exactly). Weekly
-lock file maintenance (Mondays before 4 am UTC) refreshes the lockfiles within
-the declared ranges, so a fix in a transitive dependency (such as ESLint's own
-`minimatch`) arrives without a direct bump. Every Action is pinned to a commit
-SHA with its version in a comment (`uses: actions/checkout@<sha> # v7.0.1`);
-Renovate (`helpers:pinGitHubActionDigests`) bumps the two together, and
+publish token is set (`@vscode/vsce`, `ovsx`, both pinned exactly); another
+bumps the Actions pinned in the CI examples users copy (`docs/user` and
+`ci-templates.ts`) in the same PR as the workflows' own (DECISIONS 2026-12-09
+— ci templates). Weekly lock file maintenance (Mondays before 4 am UTC)
+refreshes the lockfiles within the declared ranges, so a fix in a transitive
+dependency (such as ESLint's own `minimatch`) arrives without a direct bump.
+Every Action is pinned to a commit SHA with its version in a comment
+(`uses: actions/checkout@<sha> # v7.0.1`); Renovate
+(`helpers:pinGitHubActionDigests`) bumps the two together, and
 `tests/integration/repo-hygiene.test.ts` fails a workflow whose `uses:` is not
 in that form (a local reusable workflow aside, as the test reads it)
 (DECISIONS 2026-12-09 — ci, follow-ups).
