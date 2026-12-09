@@ -47,14 +47,14 @@ This creates two files:
 npx @erkos/pluvian@2 check
 ```
 
-You'll see output from the bundled `coreSecurity` rules. The bucket above is likely clean against the starter (no public ACL, etc.) — but it's missing your org's tags. Time to add a rule for that.
+You'll see output from the bundled `coreSecurity` rules, and the bucket already fails one of them: `coreSecurity` requires `team`, `cost_center` and `environment` tags. Your org has tags of its own too — time to add a rule for those.
 
 ## 4. Add a custom rule (the bit that matters)
 
-Open `.pluvian/spec.ts`. Add this rule to the `spec` array — require the tags your org mandates:
+Open `.pluvian/spec.ts` and add this rule to the `spec` array, after `...coreSecurity` — require the tags your org mandates. The whole file:
 
 ```ts
-import { rule, AwsResource, Tag } from "@erkos/pluvian";
+import { coreSecurity, rule, AwsResource } from "@erkos/pluvian";
 
 // Your org's tag taxonomy — a TypeScript enum gives you autocomplete +
 // typo-proofing in your editor (run `npm i -D @erkos/pluvian` for the types).
@@ -65,6 +65,7 @@ enum OrgTag {
 }
 
 export const spec = [
+  ...coreSecurity,
   rule()
     .resource(AwsResource.S3Bucket)
     .mustHaveTags(OrgTag.Owner, OrgTag.CostCenter, OrgTag.DataClassification)
@@ -89,28 +90,34 @@ Output:
 
 ```
 ── BLOCKING ──
-✗ aws_s3_bucket.data  (terraform/main.tf:2)
+✗ aws_s3_bucket.data  (terraform/main.tf:1)
+    Required tags: team, cost_center, environment
+    missing tags: team, cost_center, environment
+    ↳ Common control: ownership + cost allocation — SOC CC5.2, NIST AC-2
+✗ aws_s3_bucket.data  (terraform/main.tf:1)
     S3 buckets must carry owner, cost_center, and data_classification tags
     missing tags: owner, cost_center, data_classification
     ↳ Org policy FIN-117 — cost allocation + data-handling audit trail
 
-✗ 1 violation(s), 0 passed, 0 could not be evaluated
+✗ 2 violation(s), 4 passed, 0 could not be evaluated
 ```
 
-The exit code is **1** (blocking violation) — CI would fail here. That's the whole point.
+Your rule fires next to `coreSecurity`'s. The exit code is **1** (blocking violation) — CI would fail here. That's the whole point.
 
 ## 6. Fix the Terraform
 
-Edit `terraform/main.tf` to add the missing tags:
+Edit `terraform/main.tf` to add the tags both rules require:
 
 ```hcl
 resource "aws_s3_bucket" "data" {
   bucket = "my-data-bucket"
 
   tags = {
-    Name              = "data"
-    owner             = "team-data"
-    cost_center       = "1234"
+    Name                = "data"
+    team                = "data-platform"
+    cost_center         = "1234"
+    environment         = "prod"
+    owner               = "team-data"
     data_classification = "internal"
   }
 }
@@ -123,28 +130,28 @@ npx @erkos/pluvian@2 check
 ```
 
 ```
-✓ passed (1 checks)
+✓ passed (6 checks)
 ```
 
 Exit code **0**. CI passes.
 
 ## 8. Handle an honest exception (optional)
 
-Some resources legitimately violate a rule — a bastion host needs public SSH, a public CDN bucket shouldn't block all public access. Suppress the finding **with a reason**, on the block, so it's auditable:
+Some resources legitimately violate a rule — a bastion host needs public SSH, a public CDN bucket shouldn't block all public access. Suppress the finding **with a reason**, in a comment on its own line directly above the block, so it's auditable:
 
 ```hcl
+# pluvian:ignore: bastion host — public SSH is intentional (key-only, session-logged)
 resource "aws_security_group" "bastion" {
-  # pluvian:ignore: bastion host — SSH is intentionally public behind a CIDR allowlist
   ingress {
     from_port   = 22
     to_port     = 22
     protocol    = "tcp"
-    cidr_blocks = ["10.0.0.0/8"]  # corp VPN only, not 0.0.0.0/0
+    cidr_blocks = ["0.0.0.0/0"]
   }
 }
 ```
 
-The directive suppresses findings on that block; the reason is right there in the diff for review. See [handle exceptions](./how-to/handle-exceptions.md) for the full syntax (suppress by rule id, scope, etc.).
+Without the directive, `coreSecurity` flags this group twice (SSH open to the internet, missing tags); with it, the check passes. The directive suppresses findings on the block below it; the reason is right there in the diff for review. Keep it above the block (or at the end of the block's first line): written inside the block, it does not cover that block and waives the next one in the file instead. See [handle exceptions](./how-to/handle-exceptions.md) for the full syntax (suppress one rule by its id, what a directive covers).
 
 ## 9. Wire it to CI
 

@@ -1,43 +1,53 @@
 # How to handle exceptions (suppress findings)
 
-> **Audience:** spec authors, security reviewers. When a rule legitimately shouldn't apply to a specific resource — suppress it **with a reason**, on the block, so the exception is auditable in the diff.
+> **Audience:** spec authors, security reviewers. When a rule legitimately shouldn't apply to a specific resource — suppress it **with a reason**, directly above the block, so the exception is auditable in the diff.
 
 ## The principle: auditable, never silent
 
-pluvian never provides a backdoor flag that silently skips the engine. Suppression is a **comment directive placed directly on the Terraform block** that violates, with a mandatory-or-recommended reason. When a reviewer reads the diff, they see _exactly_ what was suppressed and why — the suppression is code-reviewed alongside the change.
+pluvian never provides a backdoor flag that silently skips the engine. Suppression is a **comment directive placed directly above the Terraform block** that violates, with a mandatory-or-recommended reason. When a reviewer reads the diff, they see _exactly_ what was suppressed and why — the suppression is code-reviewed alongside the change.
 
 ```hcl
+# pluvian:ignore: bastion host — public SSH is intentional (key-only, session-logged)
 resource "aws_security_group" "bastion" {
-  # pluvian:ignore: bastion host — SSH is intentionally public behind a corp-VPN CIDR
   ingress {
     from_port   = 22
     to_port     = 22
     protocol    = "tcp"
-    cidr_blocks = ["10.0.0.0/8"]
+    cidr_blocks = ["0.0.0.0/0"]
   }
 }
 ```
 
 ## Syntax
 
-The directive is a comment starting with `pluvian:ignore`. It suppresses findings **on the block it's placed in** (a `resource`, an `ingress` block, etc.).
+The directive is a comment (`#` or `//`) starting with `pluvian:ignore`. Put it **on its own line directly above a top-level block** (`resource`, `data`, `module`, `output`, `variable`, `provider`, `terraform` or `locals`), or at the end of the block's first line:
 
-| Form                                 | Scope                                                                                |
-| ------------------------------------ | ------------------------------------------------------------------------------------ |
-| `# pluvian:ignore`                    | Suppresses all findings on this block. Reason omitted (allowed but discouraged).     |
-| `# pluvian:ignore: <reason>`          | Suppresses all findings on this block; reason recorded in the diff. **Recommended.** |
-| `# pluvian:ignore <ruleId>`           | Suppresses findings from a specific rule only, on this block.                        |
-| `# pluvian:ignore <ruleId>: <reason>` | Specific rule + reason. Most precise.                                                |
+```hcl
+resource "aws_security_group" "bastion" { # pluvian:ignore: bastion host — public SSH is intentional
+```
+
+It suppresses findings on that whole block.
+
+| Form                                  | Scope                                                                               |
+| ------------------------------------- | ----------------------------------------------------------------------------------- |
+| `# pluvian:ignore`                    | Suppresses all findings on the block. Reason omitted (allowed but discouraged).     |
+| `# pluvian:ignore: <reason>`          | Suppresses all findings on the block; reason recorded in the diff. **Recommended.** |
+| `# pluvian:ignore <ruleId>`           | Suppresses findings from a specific rule only, on the block.                        |
+| `# pluvian:ignore <ruleId>: <reason>` | Specific rule + reason. Most precise.                                               |
 
 The `reason` is free text after the colon. Use it to record _why_ the exception exists (a ticket ref, a risk-acceptance note) — it shows up in code review.
+
+A `<ruleId>` is the id the spec gives the rule with `.id('…')`, or `rule-<N>` (the rule's place in the spec) for a rule without one; `--format json` shows each finding's `ruleId`. A place changes when rules are added or reordered, so give a rule of your own an `.id()` before you waive it (see [add a custom rule](./add-a-custom-rule.md)).
+
+**Not inside the block.** An own-line directive applies to the next top-level block below it. Written inside a block — above a nested block such as `ingress`, or above an attribute — it does not cover that block: it waives the _next_ block in the file and leaves the intended one flagged. And one directive per block: when two are stacked above the same block, only the first counts.
 
 ## Examples
 
 **Suppress all findings on a block, with a reason** — the common case:
 
 ```hcl
+# pluvian:ignore: public CDN bucket — public access is the product, not a misconfig
 resource "aws_s3_bucket" "public_cdn" {
-  # pluvian:ignore: public CDN bucket — public access is the product, not a misconfig
   bucket = "my-public-cdn"
   acl    = "public-read"
 }
@@ -46,29 +56,15 @@ resource "aws_s3_bucket" "public_cdn" {
 **Suppress one specific rule only** — let other rules still fire:
 
 ```hcl
+# pluvian:ignore require-storage-encryption: legacy DB — encryption migration tracked in INFRA-482
 resource "aws_db_instance" "legacy" {
-  # pluvian:ignore require-storage-encryption: legacy DB — encryption migration tracked in INFRA-482
   storage_encrypted = false
 }
 ```
 
 Other rules on `aws_db_instance.legacy` (e.g. tag rules, public-access rules) still evaluate normally.
 
-**Suppress on a nested block** — scope tightens to just that block:
-
-```hcl
-resource "aws_security_group" "app" {
-  ingress {
-    # pluvian:ignore: internal health-check port — only the ALB SG reaches this
-    from_port = 8080
-    to_port   = 8080
-  }
-  ingress {
-    # other ingress blocks still checked normally
-    from_port = 443
-  }
-}
-```
+**No narrower scope than a block.** A directive covers a whole top-level block: it cannot single out one `ingress` block or one attribute. To keep the rest of a block checked, name the rule (`# pluvian:ignore <ruleId>: <reason>`), so every other rule still runs on it.
 
 ## When to suppress vs. fix vs. narrow scope
 
