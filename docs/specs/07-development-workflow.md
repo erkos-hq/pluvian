@@ -192,9 +192,10 @@ way. **Actions are digest-pinned** — a governance tool should not float
 its own CI on mutable tags, mirroring the `pluvian.json` no-`@latest` principle.
 `renovate.json` is configured (`config:recommended`; npm + `github-actions`
 managers, grouped; majors wait for dashboard approval) to bump the Actions and
-the dependencies of both packages. A new npm version waits 3 days before
-Renovate proposes it as an update (security fixes do not wait), and the weekly
-lock file maintenance below has npm resolve only versions at least 3 days old
+the dependencies of both packages. A new npm version or Action release waits
+3 days before Renovate proposes it as an update (security fixes do not wait;
+DECISIONS 2026-12-09 — ci, Actions wait), and the weekly lock file maintenance
+below has npm resolve only versions at least 3 days old
 (`--before`; if npm cannot resolve that way, Renovate retries without it and
 says so on the PR; DECISIONS 2026-12-09 — ci), and a regex custom manager
 bumps the CLIs the workflows run with `npx --yes <package>@<x.y.z>` while a
