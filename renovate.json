@@ -32,6 +32,12 @@
       "minimumReleaseAge": "3 days"
     },
     {
+      "description": "The same 3-day wait for a new GitHub Action release (the github-tags datasource, which Renovate dates by the later of the tag's date and its GitHub release's publish date). Scoped to Actions: a container image without a release date would otherwise wait forever under the default `timestamp-required`. A version tag moved to other code is dated by its new target, so it waits too, unless that commit or tag carries an old date (the pusher sets it): question a PR that keeps the version and changes the SHA.",
+      "matchManagers": ["github-actions"],
+      "matchDatasources": ["github-tags"],
+      "minimumReleaseAge": "3 days"
+    },
+    {
       "matchManagers": ["npm"],
       "matchDepTypes": ["dependencies"],
       "groupName": "cli production dependencies",
