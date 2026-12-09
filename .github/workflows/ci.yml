@@ -6,13 +6,14 @@
 # runs on every push and PR at no cost. (Self-hosting is optional — see
 # docs/dev/setup-runner.md.) The publish flow lives in release.yml.
 #
-# Two `auto` community rules are excluded as semgrep false positives for a
-# LOCAL, file-processing CLI (there is no server / privilege boundary):
+# Two Semgrep rules are excluded as false positives for a LOCAL,
+# file-processing CLI and its editor extension (there is no server /
+# privilege boundary):
 #  - path-join-resolve-traversal: pluvian reads the developer's own Terraform
 #    at developer-supplied paths — intended behavior, not a traversal vuln.
-#  - detect-non-literal-regexp: the only dynamic regexes are built from
-#    escapeRegExp()-escaped input / fixed iterator names (ReDoS-safe; they
-#    carry eslint-disable justifications in the source).
+#  - detect-non-literal-regexp: the only dynamic regexes (packages/cli/src)
+#    are built from escaped input (escapeRegExp / escRe) around fixed
+#    patterns, so they are ReDoS-safe; packages/vscode/src builds none.
 name: ci
 
 on:
@@ -120,16 +121,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      # Run the raw semgrep CLI (not the semgrep-action) so the command is
-      # byte-for-byte identical to the local subagent invocation — the core
-      # gate principle (local and CI never disagree).
-      - run: pipx install semgrep
+      # The raw semgrep CLI (not the semgrep-action), running the same
+      # command as the local security-scan subagent
+      # (.claude/agents/security-scan.md) with the same Semgrep version: the
+      # core gate principle (local and CI never disagree). Explicit rule
+      # packs, not `--config auto`: auto needs metrics on and lets
+      # semgrep.dev choose the rule set. The packs are fetched at run time
+      # too, so their rules can still change between runs; what is pinned
+      # is the Semgrep version and the choice of packs. Bump the version
+      # here and in the subagent together.
+      - run: pipx install semgrep==1.188.0
       - name: semgrep scan
         run: |
-          semgrep scan --config auto --error \
+          semgrep scan --metrics=off --disable-version-check --error \
+            --config p/default --config p/javascript --config p/typescript --config p/security-audit \
             --exclude-rule javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal \
             --exclude-rule javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp \
-            packages/cli/src
+            packages/cli/src packages/vscode/src
 
   gitleaks:
     runs-on: ubuntu-latest

@@ -19,9 +19,12 @@ dev/CI tooling (not shipped in the npm package), so invoking native ones is
 fine:
 
 1. **SAST** — Semgrep (installed locally with pipx), with explicit rule
-   packs and metrics off. **Never `--config auto` locally**: it needs
-   metrics on and reports project metadata to semgrep.dev. CI runs `auto`;
-   locally the user chose explicit packs:
+   packs and metrics off. **Never `--config auto`**: it needs metrics on
+   and reports project metadata to semgrep.dev, and semgrep.dev chooses
+   its rule set. CI's `semgrep` job runs this same command with
+   the same Semgrep (`pipx install semgrep==1.188.0` in
+   `.github/workflows/ci.yml`): check `semgrep --version` matches, and if
+   it does not, say so in the report (bump both together):
    ```bash
    semgrep scan --metrics=off --disable-version-check --error \
      --config p/default --config p/javascript --config p/typescript --config p/security-audit \
@@ -30,8 +33,8 @@ fine:
      packages/cli/src packages/vscode/src
    ```
    The two excluded rules are false positives for a local
-   file-processing CLI and match `.github/workflows/ci.yml` (see the
-   `semgrep` job comment for the rationale). In a directory scan Semgrep
+   file-processing CLI and match `.github/workflows/ci.yml` (see its
+   header comment for the rationale). In a directory scan Semgrep
    skips files git ignores; to scan one, name it explicitly (or pass
    `--no-git-ignore`), and check `paths.scanned` in `--json` output. A rule that
    times out is not a pass: re-run that file with `--timeout 0`. Focus

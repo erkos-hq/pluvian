@@ -231,9 +231,11 @@ package (which blocks consumers).
 
 **A pushed `v*` tag can never be moved or deleted.** The ruleset
 `protect-release-tags` blocks update and deletion and has no bypass
-actors, so `--force` and delete-and-recreate both fail. Nothing in
-`release.yml` compares the tag with `package.json` either: a tag on the
-wrong commit spends the version number. Check everything first:
+actors, so `--force` and delete-and-recreate both fail. From the first
+tag after `v2.5.0`, `release.yml`'s `gate` job fails when the tag is not
+`v<version>` of both `package.json` files, but only after the tag is
+pushed: nothing is published, yet a tag on the wrong commit still spends
+the version number. Check everything first:
 
 1. The release PR is squash-merged: `git fetch origin`, then
    `git log -1 --format='%h %s' origin/main` shows its squash commit
@@ -272,11 +274,16 @@ leave npm published without the extension. A token failure does not
 spend the version: the verify steps fail before anything is published,
 so the user rotates the token, then `gh run rerun <run-id> --failed`
 re-runs only `publish-extension`. If `Publish to Open VSX` fails after
-`Publish to the Marketplace` succeeded, a re-run fails at the Marketplace
-step (the workflow's `vsce publish`, in
-`packages/vscode/scripts/package.mjs`, does not pass `--skip-duplicate`,
-and a re-run uses the tagged commit's workflow), and the VSIX is not on
-the GitHub release yet: stop and ask the user; never re-tag.
+`Publish to the Marketplace` succeeded, re-run the failed job the same
+way: both publish steps pass `--skip-duplicate` (`vsce publish` in
+`packages/vscode/scripts/package.mjs`, `ovsx publish` in `release.yml`),
+so the re-run skips a store that already has the version and goes on to
+the GitHub release. The re-run builds the VSIX again from the same commit,
+so Open VSX and the GitHub release get that rebuild, not the file the
+first run uploaded. A re-run uses the tagged commit's workflow and
+scripts, so this holds for every tag after `v2.5.0`; on `v2.5.0` or an
+older tag a re-run fails at the Marketplace step and the VSIX is not on
+the GitHub release yet: stop and ask the user. Never re-tag.
 
 ## The version-bump is also a documentation update
 
@@ -306,14 +313,17 @@ source of truth; read it, and never "sync" it to an older copy in this
 skill** (an earlier copy here said Node 24 and had no extension job). As of
 2.5.0 prep it has three jobs, all on Node 26, triggered by a `v*` tag:
 
-- **`gate`** (from `packages/cli`): `npm install`, typecheck, lint,
-  `format:check`, unit, integration, `coverage`, `check-docs`. Both publish
-  jobs wait for it. It does not run `test:corpus`, Semgrep, gitleaks or
-  `npm audit`: those ran in `ci.yml` on the commit being tagged.
+- **`gate`** (from `packages/cli`): first fails unless the tag is
+  `v<version>` of both `package.json` files (on a commit after `v2.5.0`;
+  the tag still can never move, so checklist item 2 still comes first);
+  then `npm install`, typecheck, lint, `format:check`, unit, integration,
+  `coverage`, `check-docs`. Both publish jobs wait for it. It does not run
+  `test:corpus`, Semgrep, gitleaks or `npm audit`: those ran in `ci.yml` on
+  the commit being tagged.
 - **`publish`** (`permissions: id-token: write`): `npm install`,
   `npm run build`, `npm publish --access public --provenance`.
 - **`publish-extension`**: verifies the Marketplace and Open VSX tokens
-  first (`VSCE_PAT`, `OVSX_PAT`; `ovsx` pinned exactly, `@vscode/vsce@4`),
+  first (`VSCE_PAT`, `OVSX_PAT`; `@vscode/vsce` and `ovsx` pinned exactly),
   builds the engine, packages and smoke-tests the VSIX
   (`packages/vscode/scripts/package.mjs`, `smoke.mjs`), publishes it to the
   Marketplace, publishes the same VSIX to Open VSX, then attaches it to the

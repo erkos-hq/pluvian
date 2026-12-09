@@ -26,8 +26,8 @@ jobs:
           ls -la /tmp/*.vsix
         env:
           GH_TOKEN: ${{ github.token }}
-      # ovsx is pinned exactly: this step runs with the Open VSX token, and `npx`
-      # cannot be tracked by Renovate — bump it deliberately.
+      # ovsx is pinned exactly: this step runs with the Open VSX token.
+      # Renovate bumps it (renovate.json customManagers), as in release.yml.
       - name: Publish to Open VSX
         run: |
           for vsix in /tmp/*.vsix; do

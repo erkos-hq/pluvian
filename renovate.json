@@ -6,9 +6,27 @@
   "lockFileMaintenance": {
     "enabled": true,
     "schedule": ["before 4am on monday"],
-    "commitMessagePrefix": "deps:"
+    "commitMessagePrefix": "deps:",
+    "minimumReleaseAge": "3 days",
+    "minimumReleaseAgeBehaviour": "timestamp-optional"
   },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "CLIs the workflows run with `npx --yes <package>@<x.y.z>` while a publish token is set (@vscode/vsce, ovsx): pinned exactly in the workflows, bumped here so the npm wait applies to them too",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      "matchStrings": [
+        "npx --yes (?<depName>(?:@[a-z0-9-]+/)?[a-z0-9.-]+)@(?<currentValue>\\d+\\.\\d+\\.\\d+)\\s"
+      ],
+      "datasourceTemplate": "npm"
+    }
+  ],
   "packageRules": [
+    {
+      "description": "Wait 3 days before proposing a new npm version: hijacked releases are usually caught and unpublished within that time. Security-fix PRs do not wait (vulnerabilityAlerts below). Lock file maintenance has its own wait above: it has no release timestamp, so `timestamp-optional` keeps its check from staying pending, and Renovate passes the age to npm as `--before`.",
+      "matchDatasources": ["npm"],
+      "minimumReleaseAge": "3 days"
+    },
     {
       "matchManagers": ["npm"],
       "matchDepTypes": ["dependencies"],
@@ -19,6 +37,12 @@
       "matchManagers": ["npm"],
       "matchDepTypes": ["devDependencies"],
       "groupName": "cli dev dependencies",
+      "commitMessagePrefix": "deps:"
+    },
+    {
+      "description": "One PR moves vsce in packages/vscode (which publishes) and in the workflows' npx pins (which verify the tokens) together, and ovsx with them",
+      "matchPackageNames": ["@vscode/vsce", "ovsx"],
+      "groupName": "extension publish tools (vsce, ovsx)",
       "commitMessagePrefix": "deps:"
     },
     {
@@ -38,6 +62,7 @@
     }
   ],
   "vulnerabilityAlerts": {
-    "labels": ["security"]
+    "labels": ["security"],
+    "minimumReleaseAge": null
   }
 }
