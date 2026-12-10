@@ -193,9 +193,9 @@ than in a lockfile generated on another OS, which makes `npm ci` reject an
 otherwise-valid lock. `npm install` honors the committed lockfile (still the
 source of truth, still committed) but tolerates that per-platform optional
 resolution; the prod deps (`@cdktf/hcl2json`, `jiti`) are unaffected either
-way. The exception is the jobs that hold a publish token: they run
+way. The exception is the jobs that publish the extension: they run
 `npm ci --ignore-scripts` in `packages/vscode`, so no package's install script
-runs beside the token, and the `vscode` job runs the same command last on
+runs beside their store sign-in, and the `vscode` job runs the same command last on
 every PR, so a lockfile it refuses fails here and not on a release tag.
 **Actions are digest-pinned** — a governance tool should not float
 its own CI on mutable tags, mirroring the `pluvian.json` no-`@latest` principle.

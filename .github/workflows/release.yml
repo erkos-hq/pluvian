@@ -1,10 +1,10 @@
 # pluvian release — publish @erkos/pluvian to npm + the VS Code extension
 # to the Marketplace and Open VSX, on a vX.Y.Z tag.
 #
-#   gate ─────────────┬─> publish              npm sign-in (OIDC)
+#   gate ─────────────┬─> publish              environment npm
 #   build-cli ────────┘
-#   gate ─────────────┬─> publish-marketplace  VSCE_PAT        ─┬─> github-release
-#   build-extension ──┴─> publish-open-vsx     OVSX_PAT        ─┘   contents: write
+#   gate ─────────────┬─> publish-marketplace  extension-stores ─┬─> github-release
+#   build-extension ──┴─> publish-open-vsx     extension-stores ─┘   contents: write
 #
 # Code that runs in a job can read the credentials that job holds, whatever
 # the order of its steps. So the jobs that run dependency code (gate and the
@@ -20,18 +20,26 @@
 # called `..` would land outside `path`, on package.json or node_modules/.bin.
 # `merge-multiple: true` keeps every artifact inside `path`.
 #
-# npm uses Trusted Publishing (OIDC) — NO stored NPM_TOKEN. The GitHub
-# Actions OIDC token is exchanged for a short-lived npm publish token at
-# publish time. Requires the Trusted Publisher to be configured on npmjs.com:
-#   repository owner = erkos-hq, name = pluvian, workflow = release.yml
-# (see .claude/skills/pluvian-release/SKILL.md — a mismatch surfaces only at
-# publish time as ENEEDAUTH).
+# No stored token: npm, the Marketplace and Open VSX all use Trusted Publishing
+# (OIDC). A job with `id-token: write` asks GitHub for a signed statement of
+# which repository, workflow and environment it runs in, and the service trades
+# it for a short-lived token. Each service has this repository registered, and
+# the three fields must match this file:
 #
-# The extension publishes with VSCE_PAT and OVSX_PAT, from the GitHub
-# environment `extension-stores` (global-scope Marketplace PATs stop working
-# 2027-01-27; check the tokens with the dispatchable publisher-verify.yml).
-# Both stores also take an OIDC sign-in instead of a token since late 2026
-# (`vsce publish --oidc`, `ovsx publish --trusted-publishing`): not used yet.
+#   npmjs.com           erkos-hq/pluvian, release.yml, environment npm
+#   Marketplace (erkos) erkos-hq/pluvian, release.yml, environment extension-stores
+#   open-vsx.org        erkos-hq/pluvian, release.yml, environment extension-stores
+#
+# A wrong value shows only at publish time (npm: ENEEDAUTH). Correct it at the
+# service (npm: delete the entry and create it again) and re-run the failed job;
+# the tag stays as it is. An empty environment may show nowhere.
+#
+# The environment matters: a job with `id-token: write` can ask for a statement
+# addressed to any service, so without npm's own environment the code in the two
+# store jobs could publish to npm. (The two stores share one, so code in one
+# store job could publish to the other store.) Both environments must exist in
+# the repository settings with a limit on the refs that may use them: GitHub
+# creates a missing one without any. See .claude/skills/pluvian-release/SKILL.md.
 #
 # The repo is PUBLIC on GitHub → `--provenance` works (sigstore attestation
 # on the npm page). This was E422-blocked on the old private GitLab repo.
@@ -150,15 +158,12 @@ jobs:
   publish:
     needs: [gate, build-cli]
     runs-on: ubuntu-latest
+    environment: npm # no other job may use it: see the top of this file
     # REQUIRED for npm trusted publishing (OIDC) — without `id-token: write`
     # the OIDC token isn't issued and `npm publish` fails auth.
     permissions:
       contents: read # checkout
       id-token: write
-    # No `environment:` — keeps the OIDC claim matching the simplest npm
-    # trusted-publisher config (owner + repo + workflow, no environment pin).
-    # Add `environment: release` only if you also pin it on npmjs.com AND want
-    # environment-scoped protection rules / secrets.
     defaults:
       run:
         working-directory: packages/cli
@@ -196,6 +201,9 @@ jobs:
     needs: [gate, build-extension]
     runs-on: ubuntu-latest
     environment: extension-stores
+    permissions:
+      contents: read # checkout
+      id-token: write # --oidc
     defaults:
       run:
         working-directory: packages/vscode
@@ -212,21 +220,20 @@ jobs:
           artifact-ids: ${{ needs.build-extension.outputs.artifact-id }}
           merge-multiple: true
           path: packages/vscode/vsix
-      - name: Verify the Marketplace token
-        run: node_modules/.bin/vsce verify-pat erkos
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
       - name: Publish to the Marketplace
-        run: node_modules/.bin/vsce publish --packagePath "vsix/pluvian-${GITHUB_REF_NAME#v}.vsix" --skip-duplicate
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: node_modules/.bin/vsce publish --oidc --packagePath "vsix/pluvian-${GITHUB_REF_NAME#v}.vsix" --skip-duplicate
 
   # Open VSX (Cursor / Windsurf / VSCodium reach): the same file, with ovsx
-  # from the same lockfile. ovsx takes the path as an argument.
+  # from the same lockfile. ovsx takes the path as an argument. Without
+  # `--oidcAudience`, ovsx asks the store which address the statement should
+  # carry and sends it there: the store could ask for the Marketplace's.
   publish-open-vsx:
     needs: [gate, build-extension]
     runs-on: ubuntu-latest
     environment: extension-stores
+    permissions:
+      contents: read # checkout
+      id-token: write # --trusted-publishing
     defaults:
       run:
         working-directory: packages/vscode
@@ -243,14 +250,8 @@ jobs:
           artifact-ids: ${{ needs.build-extension.outputs.artifact-id }}
           merge-multiple: true
           path: packages/vscode/vsix
-      - name: Verify the Open VSX token
-        run: node_modules/.bin/ovsx verify-pat erkos
-        env:
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
       - name: Publish to Open VSX
-        run: node_modules/.bin/ovsx publish "vsix/pluvian-${GITHUB_REF_NAME#v}.vsix" --skip-duplicate
-        env:
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: node_modules/.bin/ovsx publish --trusted-publishing --oidcAudience https://open-vsx.org "vsix/pluvian-${GITHUB_REF_NAME#v}.vsix" --skip-duplicate
 
   # The same VSIX on the GitHub release, for side-loading. Nothing waits for
   # this job, so a failure shows and can be re-run on its own.

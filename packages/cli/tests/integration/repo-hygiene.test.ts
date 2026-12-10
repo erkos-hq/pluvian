@@ -664,7 +664,7 @@ function ghWithoutRepo(source: string): Finding[] {
   )
 }
 
-/** The GitHub environment that holds the two store tokens. */
+/** The one GitHub environment a job may use a stored secret from. */
 const STORES_ENVIRONMENT = 'extension-stores'
 
 /**
@@ -674,7 +674,10 @@ const STORES_ENVIRONMENT = 'extension-stores'
  */
 function secretsOf(workflow: unknown, job: unknown): string[] {
   const expressions = strings([job, record(workflow).env]).flatMap((text) =>
-    [...text.matchAll(/\$\{\{([\s\S]*?)\}\}/g)].map((m) => m[1] ?? ''),
+    // A `}}` inside a quoted string does not end the expression.
+    [...text.matchAll(/\$\{\{((?:'[^']*'|[^'])*?)\}\}/g)].map(
+      (m) => m[1] ?? '',
+    ),
   )
   const named = expressions.flatMap((expression) => [
     ...[...expression.matchAll(/(?<![\w.-])secrets\.([\w-]+)/gi)].map(
@@ -692,7 +695,7 @@ function secretsOf(workflow: unknown, job: unknown): string[] {
   ]
 }
 
-/** The write permissions of a job's token (`id-token: write` signs in to npm). */
+/** The write permissions of a job's token (`id-token: write` signs in to npm and the stores). */
 function writesOf(workflow: unknown, job: unknown): string[] {
   const { permissions = record(workflow).permissions } = record(job)
   return permissions === 'write-all'
@@ -758,7 +761,7 @@ const ALLOWED_BESIDE_CREDENTIALS = [
   /^npm ci(?!.* --no-ignore-scripts)(?: --[\w-]+)* --ignore-scripts(?: --[\w-]+)*$/,
   /^npm publish(?!.* --no-ignore-scripts)(?: --access public| --[\w-]+)* --ignore-scripts(?: --access public| --[\w-]+)*$/,
   /^node_modules\/\.bin\/(?:vsce|ovsx) verify-pat [\w-]+$/,
-  /^node_modules\/\.bin\/(?:vsce publish --packagePath|ovsx publish) "?[^\s"'`()]+\.vsix"?(?: --skip-duplicate)?$/,
+  /^node_modules\/\.bin\/(?:vsce publish(?: --oidc)? --packagePath|ovsx publish(?: --trusted-publishing --oidcAudience https:\/\/open-vsx\.org)?) "?[^\s"'`()]+\.vsix"?(?: --skip-duplicate)?$/,
 ]
 function packageCodeBesideCredentials(source: string): Finding[] {
   const workflow = parse(source)
@@ -1560,6 +1563,10 @@ describe('workflow checks', () => {
     ['write-all', '    permissions: write-all\n'],
     ['every secret', '    env:\n      T: ${{ toJSON(secrets) }}\n'],
     [
+      'every secret, after a quoted }}',
+      "    env:\n      T: ${{ format('}}{0}', toJSON(secrets)) }}\n",
+    ],
+    [
       'a secret picked by a matrix',
       '    env:\n      T: ${{ secrets[matrix.token] }}\n',
     ],
@@ -1615,6 +1622,10 @@ describe('workflow checks', () => {
     'node_modules/.bin/esbuild src/extension.ts',
     'node_modules/.bin/vsce package',
     'node_modules/.bin/vsce publish minor',
+    'node_modules/.bin/vsce publish --oidc',
+    // Without --oidcAudience the store picks the address GitHub signs for.
+    'node_modules/.bin/ovsx publish --trusted-publishing a.vsix',
+    'node_modules/.bin/ovsx publish --trusted-publishing --oidcAudience marketplace.visualstudio.com a.vsix',
     'node_modules/.bin/ovsx publish --skip-duplicate',
     'node_modules/.bin/ovsx publish "$(npm run -s package)"',
     'npm ci --ignore-scripts --no-ignore-scripts',
@@ -1632,6 +1643,8 @@ describe('workflow checks', () => {
     'npm publish --ignore-scripts --access public --provenance',
     'npm publish --access public --ignore-scripts',
     'node_modules/.bin/vsce publish --packagePath a.vsix',
+    'node_modules/.bin/vsce publish --oidc --packagePath "a.vsix" --skip-duplicate',
+    'node_modules/.bin/ovsx publish --trusted-publishing --oidcAudience https://open-vsx.org "a.vsix" --skip-duplicate',
     'node_modules/.bin/ovsx verify-pat erkos',
     'gh release upload v1 a.vsix --repo o/r',
     'cp ../../README.md README.md',
@@ -1757,6 +1770,7 @@ const PUBLISH_JOBS = `
 publish:
   needs: [gate, build-cli]
   runs-on: ubuntu-latest
+  environment: npm
   permissions: { contents: read, id-token: write }
   defaults: { run: { working-directory: packages/cli } }
   steps:
@@ -1776,6 +1790,7 @@ publish-marketplace:
   needs: [gate, build-extension]
   runs-on: ubuntu-latest
   environment: extension-stores
+  permissions: { contents: read, id-token: write }
   defaults: { run: { working-directory: packages/vscode } }
   steps:
     - uses: actions/checkout
@@ -1788,17 +1803,14 @@ publish-marketplace:
         artifact-ids: \${{ needs.build-extension.outputs.artifact-id }}
         merge-multiple: true
         path: packages/vscode/vsix
-    - name: Verify the Marketplace token
-      run: node_modules/.bin/vsce verify-pat erkos
-      env: { VSCE_PAT: '\${{ secrets.VSCE_PAT }}' }
     - name: Publish to the Marketplace
-      run: node_modules/.bin/vsce publish --packagePath "vsix/pluvian-\${GITHUB_REF_NAME#v}.vsix" --skip-duplicate
-      env: { VSCE_PAT: '\${{ secrets.VSCE_PAT }}' }
+      run: node_modules/.bin/vsce publish --oidc --packagePath "vsix/pluvian-\${GITHUB_REF_NAME#v}.vsix" --skip-duplicate
 
 publish-open-vsx:
   needs: [gate, build-extension]
   runs-on: ubuntu-latest
   environment: extension-stores
+  permissions: { contents: read, id-token: write }
   defaults: { run: { working-directory: packages/vscode } }
   steps:
     - uses: actions/checkout
@@ -1811,12 +1823,8 @@ publish-open-vsx:
         artifact-ids: \${{ needs.build-extension.outputs.artifact-id }}
         merge-multiple: true
         path: packages/vscode/vsix
-    - name: Verify the Open VSX token
-      run: node_modules/.bin/ovsx verify-pat erkos
-      env: { OVSX_PAT: '\${{ secrets.OVSX_PAT }}' }
     - name: Publish to Open VSX
-      run: node_modules/.bin/ovsx publish "vsix/pluvian-\${GITHUB_REF_NAME#v}.vsix" --skip-duplicate
-      env: { OVSX_PAT: '\${{ secrets.OVSX_PAT }}' }
+      run: node_modules/.bin/ovsx publish --trusted-publishing --oidcAudience https://open-vsx.org "vsix/pluvian-\${GITHUB_REF_NAME#v}.vsix" --skip-duplicate
 
 github-release:
   needs: [gate, build-extension, publish-marketplace, publish-open-vsx]
@@ -1864,6 +1872,27 @@ describe('the release', () => {
     expect({ ...record(jobs[id]), steps }).toEqual(reviewed[id])
   })
 
+  // A job with `id-token: write` can ask GitHub for a statement addressed to
+  // any service, and npm and both stores trust this workflow file. Of what they
+  // check in it, only the environment differs between the jobs.
+  it('signs in to npm from an environment no other job has', () => {
+    const environments = Object.entries(jobs).flatMap(([id, job]) => {
+      const { environment } = record(job)
+      return environment === undefined ? [] : [[id, environment]]
+    })
+    expect(Object.fromEntries(environments)).toEqual({
+      publish: 'npm',
+      'publish-marketplace': 'extension-stores',
+      'publish-open-vsx': 'extension-stores',
+    })
+  })
+
+  it('names no stored secret', () => {
+    for (const [id, job] of Object.entries(jobs)) {
+      expect(secretsOf(release, job), id).toEqual([])
+    }
+  })
+
   // Skipped or tolerated failures: `if: always()` runs a job after a failed
   // gate, `continue-on-error` lets the gate pass one.
   it('sets no condition and tolerates no failure', () => {
@@ -1890,8 +1919,16 @@ describe('the release', () => {
     )
   })
 
-  // npm takes the registry, a proxy and a CA from here before it signs in.
-  it('publishes npm with no setting but the access in publishConfig', () => {
+  // npm takes the registry, a proxy and a CA from these before it signs in.
+  it('signs in with no npm setting but the access in publishConfig', () => {
+    // lstat, not exists: a link into dist/ dangles until the release fills it.
+    for (const name of ['cli', 'vscode']) {
+      const npmrc = path.join(REPO_ROOT, 'packages', name, '.npmrc')
+      expect(
+        fs.lstatSync(npmrc, { throwIfNoEntry: false }),
+        npmrc,
+      ).toBeUndefined()
+    }
     const { publishConfig } = JSON.parse(
       fs.readFileSync(
         path.join(REPO_ROOT, 'packages', 'cli', 'package.json'),
