@@ -613,8 +613,10 @@ export class RuleBuilder {
   /**
    * Require `terraform.required_version` to be an EXACT pin (`= X.Y.Z`).
    * Flags when it is absent or uses a floating constraint (bare `X.Y.Z`,
-   * `~>`, `>=`, …) — the TF engine would drift on `terraform init`. Zero-arg;
-   * use with `.allResources()` (settings rules target the terraform block).
+   * `~>`, `>=`, …) — the TF engine would drift on `terraform init`. One exact
+   * pin in any file of the directory is enough; an override file that sets a
+   * version needs its own. Zero-arg; use with `.allResources()` (settings rules
+   * target the terraform block).
    */
   requireExactTerraformVersion(): this {
     this._conditions.push({ kind: 'requireExactTerraformVersion' })

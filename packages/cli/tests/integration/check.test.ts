@@ -569,6 +569,21 @@ describe('check (end-to-end)', () => {
     ])
   })
 
+  it('reads the terraform blocks of a directory as one', async () => {
+    // versions.tf was reported for having no backend, and backend.tf for having
+    // no version and no providers.
+    const r = await check(fixture('terraform-files'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(
+      r.value.violations.map((v) => `${v.ruleId} ${v.file}:${v.line}`),
+    ).toEqual([
+      'exact-terraform stale/versions.tf:3',
+      'encrypted-state env/backend.tf:3',
+    ])
+    expect(r.value.passed).toBe(6)
+  })
+
   it('flags a connection block that hardcodes a secret (#18)', async () => {
     // The "bad" instance has a plaintext private_key + password in its
     // connection block; the "good" one references var.ssh_key.

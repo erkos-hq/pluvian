@@ -152,9 +152,39 @@ checks them all. Without one, every block that has a version is reported.
 `pluvian:ignore` above the first block does not cover a finding on a later one: put
 it above that block. One written inside a `terraform` block applies to the next
 block, as everywhere, so it can now waive a finding there: move it above the block
-it is for. A file with one `terraform` block is not affected, unless it
+it is for. This fix does not affect a file with one `terraform` block, unless it
 has two backends or two `required_providers`, which Terraform refuses: each is now
 checked.
+
+### Fixed — settings in another file of the directory counted as missing
+
+Terraform reads a directory as one module. pluvian judged each file alone: with the
+version and providers in `versions.tf` and the backend in `backend.tf`, it reported
+`backend.tf` for having no version and no pinned providers, and `versions.tf` for
+having no backend. The presets `soc2`, `nist80053`, `pciDss` and `dataProtection`
+have such rules.
+
+- The `terraform` blocks of a directory now count together, as they do within a
+  file. A version, backend or provider list that no file has is still reported in
+  each file with such a block, so an ignore comment in one does not hide it in the
+  others. A provider missing from the list is reported on the list only.
+- A loose `required_version` is no finding when another file has an exact one:
+  Terraform checks both.
+- An override file (`override.tf`, `*_override.tf`) is judged by what it sets: a
+  version there must be exact, also when another file has an exact one, because
+  Terraform uses the override. It does not give the other files what they lack.
+- A `.tf` file whose name starts with a dot is no longer read, by any rule.
+  Terraform does not read it either.
+
+**Before you upgrade:** a check can newly pass, and the number of passed checks can
+be lower: these rules now count per directory, not per file. Something new is
+reported in three rare cases only: a hidden file held something a rule asks for; one
+file has two `required_providers`, and one of them names a provider without a
+version; or a later `terraform` block of an override file sets `required_version`
+to nothing (`= null`), which is now reported on that block. Remove the ignore
+comments you wrote for these false alarms: they would now waive a real finding on
+their block, and the false alarm in the other file no longer fails the check beside
+it.
 
 ### Fixed — the VS Code extension's store page (extension only)
 

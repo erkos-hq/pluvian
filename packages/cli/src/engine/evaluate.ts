@@ -9,6 +9,7 @@ import {
   NormalizedOutput,
   NormalizedBinding,
   NormalizedBackend,
+  NormalizedTerraformBlock,
   NormalizedTerraformSettings,
   NormalizedModuleCall,
   IngressRule,
@@ -1629,81 +1630,127 @@ function evalPlaintextLocalSecret(
 const isPinnedConstraint = (v: string): boolean =>
   /^\s*=/.test(v) || /^\s*~>/.test(v)
 
-/** What a settings rule says, and the line of the `terraform` block it is
- *  about. */
-type SettingsOutcome = ConditionOutcome & { readonly line: number }
+/** What a settings rule says, and where: the `terraform` block it is about. */
+type SettingsOutcome = ConditionOutcome & { readonly at: Place }
+type Place = Pick<NormalizedTerraformSettings, 'file' | 'line'>
 
-/** A file's backends, each with the line of its `terraform` block. */
+/** A directory's backends, each with its `terraform` block. */
 const backendsIn = (
   s: NormalizedTerraformSettings,
-): (NormalizedBackend & { readonly line: number })[] =>
-  s.blocks.flatMap(({ backends, line }) =>
-    backends.map((b) => ({ ...b, line })),
-  )
+): (NormalizedBackend & { readonly at: Place })[] =>
+  s.blocks.flatMap((at) => at.backends.map((b) => ({ ...b, at })))
+
+/** The blocks outside override files, if there are any. An override file can be
+ *  local to one machine: it is judged by what it sets, and excuses no other. */
+function mainBlocks(
+  s: NormalizedTerraformSettings,
+): readonly NormalizedTerraformBlock[] {
+  const main = s.blocks.filter((b) => !b.override)
+  return main.length > 0 ? main : s.blocks
+}
+
+/**
+ * Where a setting the directory lacks is reported, if it does: in every file
+ * without it, on its first block. On one of them only, an ignore comment there,
+ * left from when another file had the setting, would hide it.
+ */
+function placesWithout(
+  s: NormalizedTerraformSettings,
+  has: (b: NormalizedTerraformBlock) => boolean,
+): Place[] {
+  if (s.blocks.length === 0) return [s]
+  if (mainBlocks(s).some(has)) return []
+  const having = new Set(s.blocks.filter(has).map((b) => b.file))
+  const first = new Map<string, Place>()
+  for (const b of s.blocks)
+    if (!having.has(b.file) && !first.has(b.file)) first.set(b.file, b)
+  return [...first.values()]
+}
 
 /**
  * Settings-surface: `required_version` must be an EXACT pin (`= X.Y.Z`).
  * Absent or any non-`=` constraint (bare/`~>`/`>=`) is the violation.
  * Terraform checks the constraint of every block, so one exact pin is enough;
- * without one, each block's constraint is reported, on its own line.
+ * without one, each block's constraint is reported, on its own line. The
+ * constraints of an override file replace the others: it needs a pin of its own.
  */
 function evalRequireExactTerraformVersion(
   _c: RequireExactTerraformVersion,
   s: NormalizedTerraformSettings,
 ): SettingsOutcome[] {
-  const constraints = s.blocks.flatMap(({ requiredVersion, line }) =>
-    requiredVersion ? [{ requiredVersion, line }] : [],
+  const unset =
+    'terraform.required_version is not set — the TF engine is not pinned'
+  const group = (b: NormalizedTerraformBlock) => (b.override ? b.file : '')
+  // `null` is in here: it is set, to no version.
+  const constraints = s.blocks.filter((b) => b.requiredVersion !== undefined)
+  const pinned = new Set(
+    constraints.filter((b) => /^\s*=/.test(b.requiredVersion ?? '')).map(group),
   )
-  if (constraints.length === 0)
-    return [
-      {
-        kind: 'violation',
-        line: s.line,
-        detail:
-          'terraform.required_version is not set — the TF engine is not pinned',
-      },
-    ]
-  if (constraints.some((c) => /^\s*=/.test(c.requiredVersion)))
-    return [{ kind: 'pass', line: s.line }]
-  return constraints.map(({ requiredVersion, line }) => ({
-    kind: 'violation',
-    line,
-    detail: `terraform.required_version "${requiredVersion}" is not an exact pin (use "= X.Y.Z")`,
-  }))
+  const failing = [
+    ...placesWithout(s, (b) => b.requiredVersion !== undefined).map((at) => ({
+      at,
+      detail: unset,
+    })),
+    ...constraints
+      .filter((b) => !pinned.has(group(b)))
+      .map((at) => ({
+        at,
+        detail: at.requiredVersion
+          ? `terraform.required_version "${at.requiredVersion}" is not an exact pin (use "= X.Y.Z")`
+          : unset,
+      })),
+  ]
+  if (failing.length === 0) return [{ kind: 'pass', at: s }]
+  return failing.map((f) => ({ kind: 'violation', ...f }))
 }
 
 /**
  * Settings-surface: each named provider must be present in required_providers
- * with a PINNED constraint (`=` or `~>`). Absent or floating → violation. A
- * floating one is reported on its own block, all of a block's in one violation;
- * an absent one on the first block with a `required_providers`.
+ * with a PINNED constraint (`=` or `~>`). Absent or floating → violation. One
+ * that is floating or has no version is reported on its own block, all of a
+ * block's in one violation. An absent one is on the first `required_providers`
+ * outside override files; without one there, in every file that lacks it, on
+ * the file's own list if it has one.
  */
 function evalDenyFloatingProviderVersion(
   c: DenyFloatingProviderVersion,
   s: NormalizedTerraformSettings,
 ): SettingsOutcome[] {
-  const listLine = (s.blocks.find((b) => b.requiredProviders) ?? s).line
-  const failing = new Map<number, string[]>()
-  const fail = (line: number, what: string): void => {
-    const there = failing.get(line)
+  const main = mainBlocks(s)
+  const list = main.find((b) => b.requiredProviders)
+  const listIn = new Map<string, Place>()
+  for (const b of s.blocks) {
+    if (b.requiredProviders && !listIn.has(b.file)) listIn.set(b.file, b)
+  }
+  const failing = new Map<Place, string[]>()
+  const fail = (at: Place, what: string): void => {
+    const there = failing.get(at)
     if (there) there.push(what)
-    else failing.set(line, [what])
+    else failing.set(at, [what])
   }
   for (const name of c.names) {
-    const entries = s.blocks.flatMap(({ requiredProviders = [], line }) =>
-      requiredProviders
-        .filter((p) => p.name === name)
-        .map(({ version }) => ({ version, line })),
-    )
-    if (entries.length === 0)
-      fail(listLine, `${name} (not pinned in required_providers)`)
-    for (const { version, line } of entries)
-      if (!isPinnedConstraint(version)) fail(line, `${name} ("${version}")`)
+    const entries = (b: NormalizedTerraformBlock) =>
+      (b.requiredProviders ?? []).filter((p) => p.name === name)
+    const has = (b: NormalizedTerraformBlock) => entries(b).length > 0
+    const absent = `${name} (not pinned in required_providers)`
+    if (list) {
+      if (!main.some(has)) fail(list, absent)
+    } else {
+      for (const at of placesWithout(s, has)) {
+        fail(listIn.get(at.file) ?? at, absent)
+      }
+    }
+    for (const b of s.blocks) {
+      for (const { version } of entries(b)) {
+        if (version === undefined) fail(b, absent)
+        else if (!isPinnedConstraint(version)) fail(b, `${name} ("${version}")`)
+      }
+    }
   }
-  if (failing.size === 0) return [{ kind: 'pass', line: s.line }]
-  return [...failing].map(([line, what]) => ({
+  if (failing.size === 0) return [{ kind: 'pass', at: s }]
+  return [...failing].map(([at, what]) => ({
     kind: 'violation',
-    line,
+    at,
     detail: `floating/absent provider version constraints: ${what.join(', ')}`,
   }))
 }
@@ -1737,8 +1784,8 @@ function evalRequireEncryptedBackend(
   // a backend" concern is `denyLocalBackend`'s job (opt-in, not in the base
   // coreSecurity preset). (Dogfood round 2: the old absence=violation semantic
   // caused a 40-60x false-positive storm on every module repo's versions.tf.)
-  if (backends.length === 0) return [{ kind: 'pass', line: s.line }]
-  return backends.map((be) => ({ ...backendEncryption(be), line: be.line }))
+  if (backends.length === 0) return [{ kind: 'pass', at: s }]
+  return backends.map((be) => ({ ...backendEncryption(be), at: be.at }))
 }
 
 function backendEncryption(be: NormalizedBackend): ConditionOutcome {
@@ -1766,25 +1813,24 @@ function evalDenyLocalBackend(
   _c: DenyLocalBackend,
   s: NormalizedTerraformSettings,
 ): SettingsOutcome[] {
-  const backends = backendsIn(s)
-  if (backends.length === 0)
-    return [
-      {
-        kind: 'violation',
-        line: s.line,
-        detail: 'no backend declared — Terraform defaults to local state',
-      },
-    ]
-  return backends.map(({ type, line }) =>
-    type === 'local'
-      ? {
-          kind: 'violation',
-          line,
-          detail:
-            'backend is "local" — use a remote, encrypted, locked backend',
-        }
-      : { kind: 'pass', line },
-  )
+  const missing = placesWithout(s, (b) => b.backends.length > 0)
+  return [
+    ...missing.map((at): SettingsOutcome => ({
+      kind: 'violation',
+      at,
+      detail: 'no backend declared — Terraform defaults to local state',
+    })),
+    ...backendsIn(s).map(({ type, at }): SettingsOutcome =>
+      type === 'local'
+        ? {
+            kind: 'violation',
+            at,
+            detail:
+              'backend is "local" — use a remote, encrypted, locked backend',
+          }
+        : { kind: 'pass', at },
+    ),
+  ]
 }
 
 /**
@@ -2266,8 +2312,8 @@ export function evaluate(
 
   // Settings pass — settings-targeted conditions (requireExactTerraformVersion
   // / denyFloatingProviderVersion / requireEncryptedBackend /
-  // denyLocalBackend) apply to the `terraform` blocks of every file that has
-  // one, together. Address: `terraform`.
+  // denyLocalBackend) apply to the `terraform` blocks of each directory,
+  // together. Address: `terraform`.
   for (const rule of rules) {
     for (const s of settings) {
       for (const condition of rule.conditions) {
@@ -2290,8 +2336,8 @@ export function evaluate(
                 rationale: rule.rationale,
                 effect: rule.effect,
                 resource: 'terraform',
-                file: s.file,
-                line: outcome.line,
+                file: outcome.at.file,
+                line: outcome.at.line,
                 approvers: rule.approvers,
                 detail: outcome.detail,
               })
@@ -2300,8 +2346,8 @@ export function evaluate(
               couldNotEvaluate.push({
                 ruleId: rule.id,
                 resource: 'terraform',
-                file: s.file,
-                line: outcome.line,
+                file: outcome.at.file,
+                line: outcome.at.line,
                 reason: outcome.reason,
               })
               break

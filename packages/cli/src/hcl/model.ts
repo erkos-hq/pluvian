@@ -290,31 +290,38 @@ export interface NormalizedBackend {
  * (state storage).
  */
 export interface NormalizedTerraformBlock {
-  readonly requiredVersion?: string
+  /** `null` when an override file sets it to no version (`= null`), which takes
+   *  the version of the other files away. */
+  readonly requiredVersion?: string | null
   /** Undefined when the block has no `required_providers`. */
   readonly requiredProviders?: readonly {
     readonly name: string
-    readonly version: string
+    /** Undefined when the entry gives none. */
+    readonly version?: string
   }[]
   /** Terraform accepts one in a whole module; all are kept, so that none hides
    *  another. */
   readonly backends: readonly NormalizedBackend[]
+  readonly file: string
   readonly line: number
+  /** It is in an override file: what it says replaces what the others say. */
+  readonly override: boolean
 }
 
 /**
- * The `terraform {}` blocks of one file. Terraform reads them as one, so a rule
- * asks what any of them says. A separate surface from resources;
- * `requireExactTerraformVersion` and `denyFloatingProviderVersion` govern
- * version pinning, and `requireEncryptedBackend` / `denyLocalBackend` govern
- * state storage (an unencrypted / local backend leaks state — catastrophic).
+ * The `terraform {}` blocks of one directory: a root, or one call of a followed
+ * module. Terraform reads them as one, so a rule asks what any of them says. A
+ * separate surface from resources; `requireExactTerraformVersion` and
+ * `denyFloatingProviderVersion` govern version pinning, and
+ * `requireEncryptedBackend` / `denyLocalBackend` govern state storage (an
+ * unencrypted / local backend leaks state — catastrophic).
  */
 export interface NormalizedTerraformSettings {
-  /** In the order of the file. Without a backend in any, Terraform keeps the
+  /** In the order of the files. Without a backend in any, Terraform keeps the
    *  state in a local file: `denyLocalBackend` flags it. */
   readonly blocks: readonly NormalizedTerraformBlock[]
+  /** The first block's, or the directory when there is no block. */
   readonly file: string
-  /** The first block's: where a setting that no block has is reported. */
   readonly line: number
 }
 

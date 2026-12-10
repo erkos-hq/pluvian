@@ -161,7 +161,7 @@ pluvian is **not** a general secret scanner (use gitleaks) — these are structu
 | `.requireEncryptedBackend()`          | A declared backend's `encrypt` is not `true`. `gcs`, `azurerm` and `remote` always encrypt state at rest and pass; no backend passes (see `.denyLocalBackend()`). |
 | `.denyLocalBackend()`                 | The backend is `local` (or absent — Terraform treats absence as local).                   |
 
-The rules on `terraform` settings (version, providers, backend) read all `terraform` blocks of a file together, and each file on its own.
+The rules on `terraform` settings (version, providers, backend) read all `terraform` blocks of a directory together, as Terraform does. A version, backend or provider list that no file has is reported in each file with such a block; a provider missing from the list, on the list. An override file (`override.tf`, `*_override.tf`) is judged by what it sets, and does not give the other files what they lack. Files whose name starts with a dot are not read, as in Terraform.
 
 ### Bindings / outputs
 

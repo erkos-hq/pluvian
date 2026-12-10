@@ -37,10 +37,17 @@ import {
   Scope,
 } from './normalize'
 
+/** The `.tf` files Terraform reads: not one whose name starts with a dot. */
 function findTfFiles(dir: string): string[] {
   const entries = fs.readdirSync(dir) as string[]
-  return entries.filter((e) => e.endsWith('.tf')).map((e) => path.join(dir, e))
+  return entries
+    .filter((e) => e.endsWith('.tf') && !e.startsWith('.'))
+    .map((e) => path.join(dir, e))
 }
+
+/** Terraform puts what such a file says over what the other files say. */
+const isOverrideFile = (file: string): boolean =>
+  /(?:^|_)override\.tf$/.test(path.basename(file))
 
 const toPosix = (p: string): string => p.split(path.sep).join('/')
 
@@ -48,6 +55,7 @@ interface ParsedFile {
   file: string
   parsed: Hcl2JsonRoot
   lineOf: LineFinder
+  override: boolean
   /** Its ignore directives, not yet filed: a module's file is read once, and
    *  its directives are filed under the trace of every instance (`filed`). */
   directives: readonly Omit<IgnoreDirective, 'file'>[]
@@ -270,7 +278,7 @@ function hidingArgument(file: string, blocks: Blocks): string | undefined {
   return `${place}: Unsupported argument; "${name}" is a block type. As an argument outside any block it would hide the file's ${name} blocks, and Terraform does not accept it.`
 }
 
-/** Parse every `.tf` under `dir` (no normalization). */
+/** Parse the `.tf` files of `dir` that Terraform reads (no normalization). */
 async function parseDir(
   dir: string,
 ): Promise<Result<ParsedFile[], EngineError>> {
@@ -290,6 +298,7 @@ async function parseDir(
         file,
         parsed,
         lineOf: linesOf(blocks.headers),
+        override: isOverrideFile(file),
         directives: scanIgnores(text, '', blocks),
       })
     } catch (e) {
@@ -568,13 +577,22 @@ async function followModules(
           ))
             moduleOutputPolicies.set(k, v)
 
+          const traceOf = (file: string): string => {
+            const modRel = toPosix(path.relative(projectRoot, file))
+            const tracedRel = tracePath(modRel)
+            const base = traceRoot ? `${traceRoot} › ${tracedRel}` : tracedRel
+            return `${base} (${traceLabel(label)}${keyTag})`
+          }
+          // Settings (terraform blocks) declared in the followed module.
+          settings.push(
+            ...normalizeSettings(
+              parsedModule.value.map((m) => ({ ...m, file: traceOf(m.file) })),
+            ),
+          )
           // Normalize the child's resources — grandchildPolicies lets a child
           // resource consume a nested module's policy output.
           for (const m of parsedModule.value) {
-            const modRel = toPosix(path.relative(projectRoot, m.file))
-            const tracedRel = tracePath(modRel)
-            const base = traceRoot ? `${traceRoot} › ${tracedRel}` : tracedRel
-            const trace = `${base} (${traceLabel(label)}${keyTag})`
+            const trace = traceOf(m.file)
             out.push(
               ...normalize(
                 m.parsed,
@@ -596,8 +614,6 @@ async function followModules(
             )
             // Bindings (variables/locals) declared in the followed module.
             bindings.push(...normalizeBindings(m.parsed, trace, m.lineOf))
-            // Settings (terraform blocks) declared in the followed module.
-            settings.push(...normalizeSettings(m.parsed, trace, m.lineOf))
             // Inline ignores in the module file — keyed by this call's exact
             // TRACE (the same string its findings carry), once per call, so
             // one directive covers every instantiation and matching is plain
@@ -702,8 +718,16 @@ export async function parseTf(
   const moduleCalls: NormalizedModuleCall[] = []
   const ignores: IgnoreDirective[] = []
   const ungoverned: UngovernedResource[] = []
+  const relOf = (file: string): string =>
+    toPosix(path.relative(projectRoot, file))
+  // Direct terraform settings in this root: one entry for all its files.
+  settings.push(
+    ...normalizeSettings(
+      parsedFiles.value.map((f) => ({ ...f, file: relOf(f.file) })),
+    ),
+  )
   for (const { file, parsed, lineOf, directives } of parsedFiles.value) {
-    const rel = toPosix(path.relative(projectRoot, file))
+    const rel = relOf(file)
     resources.push(
       ...normalize(
         parsed,
@@ -725,8 +749,6 @@ export async function parseTf(
     outputs.push(...normalizeOutputs(parsed, rel, lineOf, scope))
     // Direct bindings (variables/locals) in this root.
     bindings.push(...normalizeBindings(parsed, rel, lineOf))
-    // Direct terraform settings in this root: one entry per file.
-    settings.push(...normalizeSettings(parsed, rel, lineOf))
     // Inline ignore directives in this root file.
     ignores.push(...filed(directives, rel))
   }
