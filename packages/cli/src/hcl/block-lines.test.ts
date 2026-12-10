@@ -112,6 +112,39 @@ describe('readBlocks', () => {
     ).toEqual([2])
   })
 
+  describe('arguments outside any block', () => {
+    const found = (text: string) =>
+      readBlocks(text).topLevelArguments.map((a) => [a.name, a.line, a.column])
+
+    it.each([
+      ['alone', 'resource = 1\n', 1, 0],
+      ['after a block, indented', 'locals {\n}\n\n  resource = 1\n', 4, 2],
+      ['with an object', 'resource = {\n  a = 1\n}\n', 1, 0],
+      ['after a comment', '/*\n*/ resource = 1\n', 2, 3],
+      ['with a comment inside', 'resource /* a\n */ = 1\n', 1, 0],
+      ['with no spaces', 'resource=1\n', 1, 0],
+      ['with tabs', '\tresource\t= 1\n', 1, 1],
+      ['after a byte order mark', '\uFEFFresource = 1\n', 1, 1],
+      ['last, with no line end', 'locals {}\nresource = 1', 2, 0],
+    ])('finds one %s', (_, text, line, column) => {
+      expect(found(text)).toEqual([['resource', line, column]])
+    })
+
+    it.each([
+      ['in a block', 'module "m" {\n  resource = 1\n}\n'],
+      ['in an object', 'a "b" {\n  c = {\n    resource = 1\n  }\n}\n'],
+      ['in comments', '# resource = 1\n/*\nresource = 1\n*/\n'],
+      ['in a heredoc', 'a {\n  b = <<E\nresource = 1\nE\n}\n'],
+      ['in a string', 'a {\n  b = "\\nresource = 1"\n}\n'],
+    ])('finds none %s', (_, text) => {
+      expect(found(text)).toEqual([])
+    })
+
+    it('finds none where the file cannot be read whole', () => {
+      expect(found('resource = 1\na {\n  b = <<É\nÉ\n}\n')).toEqual([])
+    })
+  })
+
   // `codeMask` does not read a heredoc whose marker is not ASCII. The headers
   // of such a file are a guess, and the result says so.
   it('looks for header lines in a file it cannot read whole', () => {

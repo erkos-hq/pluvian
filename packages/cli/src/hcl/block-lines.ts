@@ -11,6 +11,14 @@ export interface BlockHeader {
   readonly column: number
 }
 
+/** An argument (`name = …`) outside any block. */
+export interface TopLevelArgument {
+  readonly name: string
+  /** 1-based line and 0-based column its name starts at. */
+  readonly line: number
+  readonly column: number
+}
+
 /**
  * Where a file's top-level blocks start. hcl2json gives no positions, so they
  * are read from the text — as HCL reads it (`codeMask`), so a header in a
@@ -19,6 +27,12 @@ export interface BlockHeader {
 export interface Blocks {
   /** In the order of the file. */
   readonly headers: readonly BlockHeader[]
+  /** Terraform accepts none, hcl2json does. None are looked for in a file that
+   *  is not `exact`. */
+  readonly topLevelArguments: readonly TopLevelArgument[]
+  /** The text with its comments blanked, the same length (the text as it is
+   *  when not `exact`). */
+  readonly code: string
   /** False when `codeMask` cannot read the file whole (say, a heredoc marker
    *  that is not ASCII). The headers are then every line that looks like one:
    *  a guess, good enough to show a line, not to match a directive by. */
@@ -34,6 +48,7 @@ const HEADER = new RegExp(
   'u',
 )
 const LABEL = new RegExp(`"[^"]*"|${NAME}`, 'gu')
+const ARGUMENT = new RegExp(`^([ \\t\\uFEFF]*)(${NAME})[ \\t]*=(?!=)`, 'u')
 
 const ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t' }
 
@@ -63,6 +78,7 @@ export function readBlocks(text: string): Blocks {
   const read = codeMask(text)
   const { code, mask } = read ?? { code: text, mask: text }
   const headers: BlockHeader[] = []
+  const topLevelArguments: TopLevelArgument[] = []
   let depth = 0
   // The line being read, up to its first brace: a header, if one opens there.
   let start: { text: string; from: number } | undefined
@@ -70,9 +86,22 @@ export function readBlocks(text: string): Blocks {
   let line = 1
   let lineStart = 0
   let counted = 0
+  const place = (at: number): { line: number; column: number } => {
+    for (; counted < at; counted++)
+      if (text[counted] === '\n') {
+        line++
+        lineStart = counted + 1
+      }
+    return { line, column: at - lineStart }
+  }
   for (const { 0: found, index } of mask.matchAll(/[{}\n]|^[^{}\n]+/gm)) {
     if (found !== '{' && found !== '}') {
       start = found === '\n' ? undefined : { text: found, from: index }
+      const argument = depth === 0 && read ? ARGUMENT.exec(found) : null
+      if (argument) {
+        const [, indent = '', name = ''] = argument
+        topLevelArguments.push({ name, ...place(index + indent.length) })
+      }
       continue
     }
     const header =
@@ -83,15 +112,9 @@ export function readBlocks(text: string): Blocks {
       const [, indent = '', keyword = '', labels = ''] = header
       const at = start.from + indent.length
       const labelsAt = at + keyword.length
-      for (; counted < at; counted++)
-        if (text[counted] === '\n') {
-          line++
-          lineStart = counted + 1
-        }
       headers.push({
         keyword,
-        line,
-        column: at - lineStart,
+        ...place(at),
         // The mask says where a label is, the code what it says.
         labels: [...labels.matchAll(LABEL)].map((l) =>
           labelText(
@@ -103,7 +126,7 @@ export function readBlocks(text: string): Blocks {
     depth += found === '{' ? 1 : -1
     start = undefined
   }
-  return { headers, exact: read !== null }
+  return { headers, topLevelArguments, code, exact: read !== null }
 }
 
 /** The line of the `nth` block (the first is 0) with a type and labels: 1 when
@@ -114,26 +137,22 @@ export type LineFinder = (
   nth?: number,
 ) => number
 
-/**
- * A `LineFinder` for a file's text, which it reads once, when first asked.
- * Given a finder, gives it back: a module's file is read once, not again for
- * every instance of the module.
- */
-export function lineFinder(source: string | LineFinder): LineFinder {
-  if (typeof source !== 'string') return source
-  let byName: Map<string, number[]> | undefined
+/** A `LineFinder` for the blocks of a file. */
+export function linesOf(headers: readonly BlockHeader[]): LineFinder {
+  const byName = new Map<string, number[]>()
   const key = (keyword: string, labels: readonly string[]): string =>
     [keyword, ...labels].join('\0')
-  return (keyword, labels = [], nth = 0) => {
-    if (!byName) {
-      byName = new Map()
-      for (const block of readBlocks(source).headers) {
-        const name = key(block.keyword, block.labels)
-        const lines = byName.get(name)
-        if (lines) lines.push(block.line)
-        else byName.set(name, [block.line])
-      }
-    }
-    return byName.get(key(keyword, labels))?.[nth] ?? 1
+  for (const { keyword, labels, line } of headers) {
+    const name = key(keyword, labels)
+    const lines = byName.get(name)
+    if (lines) lines.push(line)
+    else byName.set(name, [line])
   }
+  return (keyword, labels = [], nth = 0) =>
+    byName.get(key(keyword, labels))?.[nth] ?? 1
 }
+
+/** A `LineFinder` for a file's text. Given a finder, gives it back: a module's
+ *  file is read once, not again for every instance of the module. */
+export const lineFinder = (source: string | LineFinder): LineFinder =>
+  typeof source === 'string' ? linesOf(readBlocks(source).headers) : source

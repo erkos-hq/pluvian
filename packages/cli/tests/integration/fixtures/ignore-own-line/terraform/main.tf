@@ -33,3 +33,21 @@ resource "aws_security_group" "bastion" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 }
+
+# The same text in a value is the value, not a comment.
+locals { api_password = "hunter2hunter2 # pluvian:ignore: in the value" }
+
+output "example" {
+  value = <<EOT
+# pluvian:ignore: an example for the docs
+EOT
+}
+
+resource "aws_security_group" "after_example" {
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}

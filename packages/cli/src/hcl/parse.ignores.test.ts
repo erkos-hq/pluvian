@@ -425,4 +425,66 @@ output "o" {
     expect(scanIgnores(text('<<EOT\nx\nEOT'), 'main.tf')).toHaveLength(2)
     expect(scanIgnores(text(heredoc), 'main.tf')).toEqual([])
   })
+
+  // A directive is a comment. The same text in a value is the value: a
+  // password could hide itself, an example in a heredoc the block below it.
+  describe('text in a string or a heredoc is no directive', () => {
+    const found = (text: string) =>
+      scanIgnores(text, 'main.tf').map((d) => [d.line, d.ruleId, d.reason])
+
+    it.each([
+      ['a string', 'locals { password = "hunter2 # pluvian:ignore: x" }'],
+      [
+        'a string, with //',
+        'locals { password = "hunter2 // pluvian:ignore: x" }',
+      ],
+      [
+        'a string in a template',
+        'locals { a = "${f("# pluvian:ignore: x")}" }',
+      ],
+      ['a heredoc', 'locals {\n  a = <<EOT\n# pluvian:ignore: x\nEOT\n}'],
+      [
+        'an indented heredoc',
+        'locals {\n  a = <<-EOT\n  # pluvian:ignore: x\n  EOT\n}',
+      ],
+      [
+        'a heredoc line with a comment in its template',
+        'locals {\n  a = <<EOT\n# pluvian:ignore: ${1 /* c */}\nEOT\n}',
+      ],
+      [
+        'a heredoc that shows a whole block',
+        'locals {\n  a = <<EOT\n# pluvian:ignore: x\nresource "a" "b" { # pluvian:ignore: y\n}\nEOT\n}',
+      ],
+    ])('%s', (_, block) => {
+      const text = `${block}\nresource "aws_security_group" "prod" {}`
+      expect(found(text)).toEqual([])
+    })
+
+    it('a real one after such a string still counts', () => {
+      const text =
+        'locals { a = "# pluvian:ignore: x" } # pluvian:ignore rule-a: y'
+      expect(found(text)).toEqual([[1, 'rule-a', 'y']])
+    })
+
+    it('a real one after such a heredoc still counts', () => {
+      const text =
+        'locals {\n  a = <<EOT\n# pluvian:ignore rule-a: x\nEOT\n}\n# pluvian:ignore rule-b: y\n\nlocals {\n}'
+      expect(found(text)).toEqual([[8, 'rule-b', 'y']])
+    })
+
+    it('a real one in an expression counts, as any in a block', () => {
+      const text =
+        'locals {\n  a = "${\n  # pluvian:ignore: x\n  1}"\n}\nlocals {\n}'
+      expect(found(text)).toEqual([[6, undefined, 'x']])
+    })
+
+    it('with CRLF line ends', () => {
+      const text =
+        'locals { # pluvian:ignore\r\n}\r\n# pluvian:ignore rule-a\r\nlocals { a = "# pluvian:ignore: x" }\r\n'
+      expect(found(text)).toEqual([
+        [1, undefined, undefined],
+        [4, 'rule-a', undefined],
+      ])
+    })
+  })
 })
