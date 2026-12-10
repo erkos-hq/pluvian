@@ -31,7 +31,11 @@ fine:
      --config p/github-actions \
      --exclude-rule javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal \
      --exclude-rule javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp \
-     packages/cli/src packages/vscode/src .github/workflows
+     packages/cli/src packages/cli/bin packages/cli/scripts \
+     packages/cli/eslint.config.js packages/cli/vitest.config.ts packages/cli/vitest.corpus.config.ts \
+     packages/vscode/src packages/vscode/scripts \
+     packages/vscode/esbuild.js packages/vscode/eslint.config.js packages/vscode/vitest.config.ts \
+     .github/workflows
    ```
    The two excluded rules are false positives for a local
    file-processing CLI and match `.github/workflows/ci.yml` (see its

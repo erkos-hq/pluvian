@@ -1,8 +1,10 @@
 /**
  * CI integration templates (#23). Reference YAML for GitHub Actions and GitLab
  * CI, and the scaffold drops a pointer to them on `pluvian init`. The templates
- * run `pluvian check` via npx (no local install needed) and export the approval
- * signal (`PLUVIAN_REQUIRES_APPROVAL`) for downstream manual-approval gates.
+ * run `pluvian check` via npx (no local install needed). pluvian writes the
+ * approval signal (`PLUVIAN_REQUIRES_APPROVAL`) itself (src/cli/main.ts): on
+ * GitHub Actions it appends it to `$GITHUB_ENV`, and on GitLab the template
+ * exposes the `pluvian.env` it writes as a dotenv report.
  */
 
 /**
@@ -72,6 +74,10 @@ pluvian:check:
   stage: test
   image: node:26
   script:
+    # GitLab uploads the dotenv report even when the job fails: without this,
+    # a pluvian.env committed in the merge request would stand in for the one
+    # pluvian writes whenever pluvian stops before writing it.
+    - rm -f pluvian.env
     - ${CHECK_COMMAND}
   artifacts:
     reports:

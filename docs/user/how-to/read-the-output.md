@@ -117,6 +117,7 @@ GitLab's native security dashboard uses a different JSON shape; SARIF is stored 
 pluvian:check:
   image: node:26
   script:
+    - rm -f pluvian.env # GitLab uploads the report even if the job fails: never a committed copy
     - npx @erkos/pluvian@2 check
     - npx @erkos/pluvian@2 check --format sarif > pluvian.sarif
   artifacts:

@@ -181,6 +181,7 @@ pipeline:
 governance-check:
   stage: check
   script:
+    - rm -f pluvian.env            # reports upload even on failure: never a committed copy
     - npx @erkos/pluvian@2 check   # writes pluvian.env
   artifacts:
     reports:

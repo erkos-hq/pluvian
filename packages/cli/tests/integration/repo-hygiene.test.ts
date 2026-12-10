@@ -3,7 +3,7 @@ import { execFileSync } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
 import { isScalar, parse as parseYaml, parseDocument, visit } from 'yaml'
-import { GITHUB_ACTIONS } from '../../src/templates/ci-templates'
+import { GITHUB_ACTIONS, GITLAB_CI } from '../../src/templates/ci-templates'
 
 // Guards for repository configuration that fails SILENTLY when it is wrong: a
 // secret scanner that loads no rules reports "no leaks found" exactly like one
@@ -664,6 +664,45 @@ function credentialedCheckouts(source: string): Finding[] {
       value: record(step.with)['persist-credentials'],
     }))
     .filter(({ value }) => value !== false && value !== 'false')
+}
+
+/**
+ * A `gh` command that does not name its repository. Without `GH_REPO` (in the
+ * step's, job's or workflow's env) or `--repo`/`-R`, gh takes the repository
+ * from the git remote of the directory it runs in: what the checkout left
+ * there, or another repository's remote in a directory that has one. Any
+ * `gh <word>` outside a comment line counts, wherever the command starts
+ * (`if gh`, `do gh`, `X=1 gh`, `sudo -E gh`), by path (`/usr/bin/gh`) or
+ * quoted (`"gh"`), so text that only names gh can be a false alarm; a call
+ * from a script file, through a variable or with gh's name split by quotes
+ * (`g"h"`) is not seen.
+ */
+function ghWithoutRepo(source: string): Finding[] {
+  const workflow = record(parse(source))
+  const named = (env: unknown) =>
+    String(record(env).GH_REPO ?? '').trim() !== ''
+  return jobsOf(workflow).flatMap(([id, job]) =>
+    named(workflow.env) || named(record(job).env)
+      ? []
+      : steps({ jobs: { [id]: job } })
+          .filter(({ step }) => !named(step.env))
+          .flatMap(({ where, step }) =>
+            String(step.run ?? '')
+              .replace(/\\\r?\n/g, ' ')
+              .split(/\r?\n/)
+              .filter((line) => !/^\s*#/.test(line))
+              // `&` alone runs a command in the background; in `2>&1` or
+              // `&>` it is a redirection.
+              .flatMap((line) =>
+                line.split(/&&|\|\||[;|`]|(?<![<>])&(?!>)|\$\(/),
+              )
+              .filter((part) =>
+                /(?<![\w.$-])(?:[\w./-]*\/)?["']?gh["']?\s+[a-z]/.test(part),
+              )
+              .filter((part) => !/\s(?:--repo(?:=|\s)|-R\s)/.test(part))
+              .map((part) => ({ where, value: part.trim() })),
+          ),
+  )
 }
 
 describe('workflow checks', () => {
@@ -1368,6 +1407,83 @@ describe('workflow checks', () => {
       `      - uses: actions/setup-node@${SHA} # v7.2.0\n`
     expect(credentialedCheckouts(steps(body))).toEqual([])
   })
+
+  it.each([
+    ['one line', '      - run: gh release upload v1 a.vsix\n'],
+    [
+      'the second command of a line',
+      '      - run: gh release upload v1 a --repo o/r || gh release create v1 a\n',
+    ],
+    [
+      'a later line of a block',
+      '      - run: |\n          echo start\n          gh release create v1\n',
+    ],
+    ['inside $(…)', '      - run: echo "$(gh api repos/x)"\n'],
+    [
+      'after if and then',
+      '      - run: if gh release view v1 -R o/r; then gh release upload v1 a; fi\n',
+    ],
+    [
+      'after a variable',
+      '      - run: GH_PROMPT_DISABLED=1 gh release upload v1 a\n',
+    ],
+    [
+      'in a loop',
+      '      - run: for f in a b; do gh release upload v1 "$f"; done\n',
+    ],
+    ['after sudo -E', '      - run: sudo -E gh release upload v1 a\n'],
+    ['after &', '      - run: true & gh release upload v1 a\n'],
+    ['by path', '      - run: /usr/bin/gh release upload v1 a\n'],
+    ['quoted', '      - run: \'"gh" release upload v1 a\'\n'],
+    [
+      'an empty GH_REPO',
+      "      - run: gh release create v1\n        env:\n          GH_REPO: ''\n",
+    ],
+  ])(
+    'finds a gh command that does not name its repository: %s',
+    (_name, body) => {
+      expect(ghWithoutRepo(steps(body))).not.toEqual([])
+    },
+  )
+
+  it.each([
+    [
+      'GH_REPO on the step',
+      '      - run: gh release create v1\n        env:\n          GH_REPO: ${{ github.repository }}\n',
+    ],
+    ['--repo', '      - run: gh release download v1 --repo o/r\n'],
+    ['--repo=', '      - run: gh release download v1 --repo=o/r\n'],
+    ['-R', '      - run: gh release download v1 -R o/r\n'],
+    [
+      '--repo on a continuation line',
+      '      - run: |\n          gh release download v1 \\\n            --repo o/r\n',
+    ],
+    [
+      'a shell comment',
+      '      - run: |\n          # gh run rerun 1\n          true\n',
+    ],
+    ['another word ending in gh', '      - run: echo high\n'],
+    ['a name that starts with gh-', '      - run: ./gh-pages.sh deploy\n'],
+    [
+      '--repo after 2>&1',
+      '      - run: gh release download v1 2>&1 --repo o/r\n',
+    ],
+  ])('accepts: %s', (_name, body) => {
+    expect(ghWithoutRepo(steps(body))).toEqual([])
+  })
+
+  it('accepts GH_REPO on the job or the workflow', () => {
+    const run = '    steps:\n      - run: gh release create v1\n'
+    const job =
+      'on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n' +
+      '    env:\n      GH_REPO: o/r\n' +
+      run
+    const top =
+      'on: push\nenv:\n  GH_REPO: o/r\njobs:\n  j:\n    runs-on: ubuntu-latest\n' +
+      run
+    expect(ghWithoutRepo(job)).toEqual([])
+    expect(ghWithoutRepo(top)).toEqual([])
+  })
 })
 
 describe('GitHub workflows', () => {
@@ -1450,6 +1566,13 @@ describe('GitHub workflows', () => {
   )
 
   it.each(files)(
+    '%s names the repository for every gh command (GH_REPO or --repo, not the git remote)',
+    (file) => {
+      expect(ghWithoutRepo(source(file)), file).toEqual([])
+    },
+  )
+
+  it.each(files)(
     '%s puts no ${{ … }} expression into script text (pass values through env: and quote the variable)',
     (file) => {
       expect(injectionPoints(source(file)), file).toEqual([])
@@ -1499,6 +1622,38 @@ describe("CI's semgrep job", () => {
   it('runs p/github-actions over the workflows', () => {
     expect(ci).toMatch(/(?:^|\s)--config p\/github-actions(?:\s|$)/)
     expect(ci?.split(/\s/)).toContain('.github/workflows')
+  })
+
+  // What ships (src, bin), the dev scripts, which run git and npm, and the
+  // files at a package's root, which run in CI (esbuild.js while the release
+  // job holds the Marketplace token).
+  it("scans each package's src, bin and scripts directories and the code at its root", () => {
+    const packages = path.join(REPO_ROOT, 'packages')
+    const dirs = fs
+      .readdirSync(packages, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .flatMap(({ name }) =>
+        ['src', 'bin', 'scripts'].map((dir) => `packages/${name}/${dir}`),
+      )
+      .filter((dir) => fs.existsSync(path.join(REPO_ROOT, dir)))
+    const rootFiles = execFileSync(
+      'git',
+      ['ls-files', '-z', '--', 'packages/*/*'],
+      { cwd: REPO_ROOT, encoding: 'utf8' },
+    )
+      .split('\0')
+      .filter((file) => /^packages\/[^/]+\/[^/]+\.[cm]?[jt]s$/.test(file))
+    const targets = [...dirs, ...rootFiles]
+    expect(targets).toEqual(
+      expect.arrayContaining([
+        'packages/cli/bin',
+        'packages/cli/scripts',
+        'packages/vscode/scripts',
+        'packages/vscode/esbuild.js',
+      ]),
+    )
+    const scanned = ci?.split(/\s/) ?? []
+    expect(targets.filter((target) => !scanned.includes(target))).toEqual([])
   })
 })
 
@@ -1751,6 +1906,99 @@ describe('CI examples users copy', () => {
       actionsWorkflows.some(({ yaml }) => yaml.includes('upload-sarif')),
     ).toBe(true)
     expect(missing).toEqual([])
+  })
+})
+
+// GitLab uploads `artifacts:reports` whatever the job's result. A job that
+// reports a dotenv file removes it before running pluvian, so when pluvian
+// stops before writing its own (a refused pin, a crash), a copy the merge
+// request committed is not uploaded in its place. Read in the template and in
+// every tracked Markdown file: the docs, the specs and the READMEs npm ships.
+describe('GitLab examples that report a dotenv file', () => {
+  const TEMPLATE = 'packages/cli/src/templates/ci-templates.ts'
+  const sources = [
+    { file: TEMPLATE, code: [GITLAB_CI], yaml: [GITLAB_CI] },
+    ...execFileSync('git', ['ls-files', '-z', '--', '*.md'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+    })
+      .split('\0')
+      .filter(Boolean)
+      .map((file) => {
+        const text = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')
+        return {
+          file,
+          // Fenced code of any kind: an unlabelled or ~~~ fence too.
+          code: [
+            ...text.matchAll(
+              /^[ \t]*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^[ \t]*\1/gm,
+            ),
+          ].map((m) => m[2] ?? ''),
+          yaml: [...text.matchAll(/```ya?ml\r?\n([\s\S]*?)```/g)].map(
+            (m) => m[1] ?? '',
+          ),
+        }
+      }),
+  ]
+  const dotenvOf = (job: Record<string, unknown>) =>
+    [record(record(job.artifacts).reports).dotenv]
+      .flat()
+      .filter((file): file is string => typeof file === 'string')
+  // A block that does not parse is reported by file, not thrown at load.
+  const unparsed: { file: string; error: string }[] = []
+  const reporting = sources.flatMap(({ file, yaml }) =>
+    yaml.flatMap((block) => {
+      let doc: unknown
+      try {
+        doc = parse(block)
+      } catch (e) {
+        unparsed.push({ file, error: String(e).split('\n')[0] ?? '' })
+        return []
+      }
+      return Object.entries(record(doc))
+        .map(([name, job]) => ({ file, name, job: record(job) }))
+        .filter(({ job }) => dotenvOf(job).length > 0)
+    }),
+  )
+
+  it('parses every ```yaml block it reads', () => {
+    expect(unparsed).toEqual([])
+  })
+
+  it('finds the GitLab jobs that report a dotenv file', () => {
+    expect(reporting.map(({ file }) => file)).toEqual(
+      expect.arrayContaining([
+        TEMPLATE,
+        'docs/user/how-to/read-the-output.md',
+        'docs/specs/04-governance-model.md',
+      ]),
+    )
+    // A `dotenv:` in code the jobs above do not come from (a fence that is
+    // not ```yaml, a flow mapping) would be an example the check never sees.
+    const unread = sources
+      .map(({ file, code }) => ({
+        file,
+        inCode: code.join('\n').match(/\bdotenv\s*:/g)?.length ?? 0,
+        read: reporting.filter((job) => job.file === file).length,
+      }))
+      .filter(({ inCode, read }) => inCode !== read)
+    expect(unread).toEqual([])
+  })
+
+  it('removes each dotenv file before running pluvian, in every job that reports one', () => {
+    const stale = reporting.flatMap(({ file, name, job }) => {
+      const script = [...list(job.before_script), ...list(job.script)]
+        .flat()
+        .map((line) => String(line).trim())
+      const runs = script.findIndex((line) => line.includes('@erkos/pluvian'))
+      return dotenvOf(job)
+        .filter((env) => {
+          const removed = script.indexOf(`rm -f ${env}`)
+          return removed === -1 || runs === -1 || removed > runs
+        })
+        .map((env) => ({ file, name, env }))
+    })
+    expect(stale).toEqual([])
   })
 })
 

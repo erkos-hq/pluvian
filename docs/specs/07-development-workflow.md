@@ -166,6 +166,8 @@ jobs:
       - run: npm run coverage
       - run: npm run check-docs      # rule-doc freshness
 
+  # Every checkout below sets `persist-credentials: false`, as in `test`.
+
   # The extension package's gate: installs + builds the engine package
   # first (the file: link resolves its deps and types from packages/cli),
   # then typecheck/lint/format/test, staged `vsce package`, and a smoke
@@ -178,7 +180,7 @@ jobs:
   # if/when parity is wanted. Currently Linux-only.
 
   audit:    { runs-on: ubuntu-latest, steps: [checkout, setup-node, npm install, npm audit --audit-level=high] }   # abridged
-  semgrep:  { runs-on: ubuntu-latest, steps: [checkout, pipx install semgrep==1.188.0, semgrep scan --metrics=off --error <5 packs> packages/cli/src packages/vscode/src .github/workflows] }  # abridged
+  semgrep:  { runs-on: ubuntu-latest, steps: [checkout, pipx install semgrep==1.188.0, semgrep scan --metrics=off --error <5 packs> packages/*/src packages/*/bin packages/*/scripts <the .js/.ts files at each package root> .github/workflows] }  # abridged
   gitleaks: { runs-on: ubuntu-latest, steps: [checkout (fetch-depth 0), direct checksum-pinned gitleaks binary] }  # abridged — the
             # gitleaks-action requires a per-org license since the erkos-hq transfer
 ```
