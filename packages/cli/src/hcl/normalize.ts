@@ -20,6 +20,7 @@ import {
   EnvVarsInfo,
   NormalizedOutput,
   NormalizedBinding,
+  NormalizedTerraformBlock,
   NormalizedTerraformSettings,
   NormalizedBackend,
 } from './model'
@@ -3126,40 +3127,68 @@ function backendsOf(backend: unknown): NormalizedBackend[] {
   )
 }
 
+/** A parsed file of a directory, under the name its findings carry. */
+export interface SettingsFile {
+  readonly parsed: Hcl2JsonRoot
+  readonly file: string
+  readonly lineOf: LineFinder
+  readonly override: boolean
+}
+
 /**
- * Normalize the `terraform {}` blocks of a file: `required_version` (the TF
- * engine constraint string), `required_providers` (per-provider
+ * Normalize the `terraform {}` blocks of a directory: `required_version` (the
+ * TF engine constraint string), `required_providers` (per-provider
  * `{ name, version }` constraints) and the backend. A separate surface;
- * version-pinning and state rules govern it. Returns one entry for the file's
- * blocks together, as Terraform reads them, or none when it has no such block.
+ * version-pinning and state rules govern it. Returns one entry for all the
+ * blocks together, as Terraform reads them, or none when there is no such
+ * block.
  */
 export function normalizeSettings(
-  parsed: Hcl2JsonRoot,
-  file: string,
-  source: string | LineFinder,
+  files: readonly SettingsFile[],
 ): NormalizedTerraformSettings[] {
-  if (!Array.isArray(parsed.terraform) || parsed.terraform.length === 0)
-    return []
-  const lineOf = lineFinder(source)
-  const blocks = parsed.terraform.map((entry, n) => {
+  const blocks = files.flatMap(terraformBlocks)
+  const [first] = blocks
+  return first ? [{ blocks, file: first.file, line: first.line }] : []
+}
+
+/** A `required_version` set to something that is no version string. In an
+ *  override file that is `null`: it replaces the version of the other files.
+ *  Elsewhere it is as good as absent. */
+function versionOf(
+  value: unknown,
+  override: boolean,
+): string | null | undefined {
+  if (typeof value === 'string' && value) return value
+  return override && value !== undefined ? null : undefined
+}
+
+function terraformBlocks({
+  parsed,
+  file,
+  lineOf,
+  override,
+}: SettingsFile): NormalizedTerraformBlock[] {
+  if (!Array.isArray(parsed.terraform)) return []
+  return parsed.terraform.map((entry, n) => {
     const block = asObject(entry)
     const providers = block.required_providers
     return {
-      requiredVersion:
-        typeof block.required_version === 'string'
-          ? block.required_version
-          : undefined,
+      requiredVersion: versionOf(block.required_version, override),
       requiredProviders: Array.isArray(providers)
         ? providers.flatMap((list) =>
-            Object.entries(asObject(list)).flatMap(([name, spec]) => {
+            Object.entries(asObject(list)).map(([name, spec]) => {
               const { version } = asObject(spec)
-              return typeof version === 'string' ? [{ name, version }] : []
+              return {
+                name,
+                version: typeof version === 'string' ? version : undefined,
+              }
             }),
           )
         : undefined,
       backends: backendsOf(block.backend),
+      file,
       line: lineOf('terraform', [], n),
+      override,
     }
   })
-  return [{ blocks, file, line: lineOf('terraform') }]
 }

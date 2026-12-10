@@ -1487,7 +1487,7 @@ describe("parseTf — a finding's line is the block's own", () => {
     ])
   })
 
-  it('every file and every followed module gives its `terraform` blocks', async () => {
+  it('a directory gives the `terraform` blocks of its files together', async () => {
     const blocks = 'terraform {\n}\n\nterraform {\n}\n'
     const dir = scratch({
       'a.tf': `${blocks}module "m" {\n  source = "./m"\n}\n`,
@@ -1499,13 +1499,59 @@ describe("parseTf — a finding's line is the block's own", () => {
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(
-      r.value.settings.map((s) => [s.line, ...s.blocks.map((b) => b.line)]),
+      r.value.settings.map((s) => [
+        `${s.file}:${s.line}`,
+        ...s.blocks.map((b) => `${b.file}:${b.line}`),
+      ]),
     ).toEqual([
-      [1, 1, 4],
-      [2, 2, 5],
-      [3, 3, 6],
-      [4, 4, 7],
+      ['a.tf:1', 'a.tf:1', 'a.tf:4', 'b.tf:2', 'b.tf:5'],
+      ['m/main.tf (m):3', 'm/main.tf (m):3', 'm/main.tf (m):6'],
+      [
+        'm/main.tf (m) › m/n/main.tf (n):4',
+        'm/main.tf (m) › m/n/main.tf (n):4',
+        'm/main.tf (m) › m/n/main.tf (n):7',
+      ],
     ])
+  })
+
+  it('every call of a module has its own', async () => {
+    const dir = scratch({
+      'main.tf':
+        'module "m" {\n  source   = "./m"\n  for_each = toset(["a", "b"])\n}\n',
+      'm/backend.tf': 'terraform {\n}\n',
+      'm/versions.tf': 'terraform {\n}\n',
+    })
+    const r = await parseTf(dir, dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.settings.map((s) => s.blocks.map((b) => b.file))).toEqual([
+      ['m/backend.tf (m[a])', 'm/versions.tf (m[a])'],
+      ['m/backend.tf (m[b])', 'm/versions.tf (m[b])'],
+    ])
+  })
+
+  it('knows an override file by its name, as Terraform does', async () => {
+    const text = 'terraform {\n}\n'
+    const dir = scratch({
+      'main.tf': `${text}module "m_override" {\n  source = "./mod_override"\n}\n`,
+      'my_override.tf': text,
+      'myoverride.tf': text,
+      'UP_OVERRIDE.tf': text,
+      'override.tf': text,
+      'override_x.tf': text,
+      'mod_override/main.tf': text,
+      'mod_override/override.tf': text,
+    })
+    const r = await parseTf(dir, dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const blocks = r.value.settings.flatMap((s) => s.blocks)
+    expect(blocks.filter((b) => b.override).map((b) => b.file)).toEqual([
+      'my_override.tf',
+      'override.tf',
+      'mod_override/override.tf (m_override)',
+    ])
+    expect(blocks).toHaveLength(8)
   })
 
   it('every instance of a `count` or `for_each` resource is on its line', async () => {
@@ -1613,4 +1659,41 @@ describe('parseTf — an argument outside any block', () => {
     if (!r.ok) return
     expect(r.value.resources.map((x) => x.name).sort()).toEqual(['b', 'open'])
   })
+})
+
+// Terraform does not read a file whose name starts with a dot. pluvian did: what
+// it says counted for the rest of the directory.
+it('parseTf — a hidden file is not read', async () => {
+  const dir = scratch({
+    '.old.tf': 'terraform {\n}\nresource "aws_s3_bucket" "old" {\n}\n',
+    '.broken.tf': 'resource {',
+    'main.tf':
+      'resource "aws_s3_bucket" "b" {\n}\nmodule "m" {\n  source = "./m"\n}\n',
+    'm/.old.tf': 'resource "aws_s3_bucket" "old" {\n}\n',
+    'm/main.tf': 'resource "aws_s3_bucket" "m" {\n}\n',
+  })
+  const r = await parseTf(dir, dir)
+  expect(r.ok).toBe(true)
+  if (!r.ok) return
+  expect(r.value.resources.map((x) => x.name).sort()).toEqual(['b', 'm'])
+  expect(r.value.settings.map((s) => s.blocks)).toEqual([[]])
+})
+
+it('parseTf — other unusual names are read', async () => {
+  const bucket = (name: string) => `resource "aws_s3_bucket" "${name}" {\n}\n`
+  const dir = scratch({
+    '.work/env/main.tf': bucket('in_hidden_directory'),
+    '.work/env/_backend.tf': bucket('underscore'),
+    '.work/env/#x.tf': bucket('hash'),
+    '.work/env/a.b.tf': bucket('dots'),
+  })
+  const r = await parseTf(path.join(dir, '.work/env'), dir)
+  expect(r.ok).toBe(true)
+  if (!r.ok) return
+  expect(r.value.resources.map((x) => x.name).sort()).toEqual([
+    'dots',
+    'hash',
+    'in_hidden_directory',
+    'underscore',
+  ])
 })

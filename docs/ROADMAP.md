@@ -1343,7 +1343,8 @@ own-the-WASM future mitigation.
 - **The SARIF report shows no violation's detail** — OPEN, not decided. The
   SARIF result's text is the message only.
 - **Override files are not merged** — OPEN, pre-existing (found by step
-  8e2's security gate). Terraform merges a block in `override.tf` or
+  8e2's security gate; the `terraform` settings rules know them since 2.5.1).
+  Terraform merges a block in `override.tf` or
   `*_override.tf` into the block with the same address; pluvian checks the
   override block as a resource of its own, and the original without the
   override's attributes. A weak value set only in the override is still
@@ -2507,16 +2508,25 @@ How to read them on `main`:
   A `backend "s3"` with `encrypt = false` in a second block was never
   checked, and the first block was reported for what the second one had. The
   blocks of a file are now read together, each with its own line.
-- **Settings in another file of the directory count as missing** — OPEN,
-  MEDIUM, a false violation on a common layout (pre-existing; found
-  2026-12-10 with the item above). The settings rules judge each file with a
-  `terraform` block on its own; Terraform reads the directory as one module.
-  With `required_version` and `required_providers` in `versions.tf` and the
-  backend in `backend.tf`, `requireExactTerraformVersion` and
-  `denyFloatingProviderVersion` flag `backend.tf`, and `denyLocalBackend`
-  flags `versions.tf` (the `soc2`, `nist80053`, `pciDss` and `dataProtection`
-  presets have one or more of these). Fix: one entry per directory, each
-  block with its file and line.
+- ✅ **Settings in another file of the directory count as missing** — FIXED
+  in 2.5.1 (a false violation on a common layout, pre-existing; found
+  2026-12-10 with the item above). With the version and providers in
+  `versions.tf` and the backend in `backend.tf`, each file was flagged for
+  what the other has. The `terraform` blocks of a directory are now read
+  together. On the 26 dogfood repos (677 directories), 72 findings of the
+  `soc2`, `nist80053`, `pciDss` and `dataProtection` presets went away.
+- **A followed module is judged as if it were a root** — OPEN, MEDIUM, false
+  violations and a silent pass (pre-existing; found 2026-12-10 with the item
+  above). Terraform uses the backend of the root only and ignores one in a
+  module it calls. `denyLocalBackend` asks every followed module for one: on
+  the 26 dogfood repos, 1,032 findings in each of the three presets that have
+  the rule. The other way round, a root with no `terraform` block at all
+  passes when a module it calls declares a backend, though its state is
+  local (since 2.5.1 also when the module has its settings in several
+  files). Also, an exact `required_version` in the root pins every module
+  (all constraints are checked), yet a loose one in a module is flagged.
+  Fix: judge the backend on the root only, with or without a `terraform`
+  block; let the root's exact version count for its modules.
 - **A provider version written as `aws = "~> 5.0"` counts as missing** —
   OPEN, LOW, a false violation (pre-existing; same round). Terraform still
   accepts this old form in `required_providers`

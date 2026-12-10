@@ -1,12 +1,17 @@
 import { describe, it, expect } from 'vitest'
 import { parse } from '@cdktf/hcl2json'
 import { evaluate } from './evaluate'
-import { normalizeSettings } from '../hcl/normalize'
+import { lineFinder } from '../hcl/block-lines'
+import { normalizeSettings as settingsOf } from '../hcl/normalize'
 import { rule, Rule } from '../spec/rule'
 import { Approver, Effect } from '../vocabulary'
 
 const valid = (b: ReturnType<typeof rule>): Rule =>
   (b.validate(0) as { ok: true; value: Rule }).value
+
+/** The settings of a directory with one file. */
+const normalizeSettings = (parsed: never, file: string, text: string) =>
+  settingsOf([{ parsed, file, lineOf: lineFinder(text), override: false }])
 
 const exactTf = valid(
   rule()
@@ -171,7 +176,9 @@ describe('normalizeSettings — extraction', () => {
           { name: 'google', version: '4.2.0' },
         ],
         backends: [],
+        file: 'main.tf',
         line: 1,
+        override: false,
       },
     ])
   })
@@ -338,57 +345,64 @@ describe('evaluate (denyLocalBackend) — #17', () => {
   })
 })
 
+const RULES = [
+  valid(
+    rule().id('tf').allResources().requireExactTerraformVersion().message('x'),
+  ),
+  valid(
+    rule()
+      .id('providers')
+      .allResources()
+      .denyFloatingProviderVersion('aws', 'google')
+      .message('x'),
+  ),
+  valid(
+    rule()
+      .id('encrypted')
+      .allResources()
+      .requireEncryptedBackend()
+      .message('x'),
+  ),
+  valid(rule().id('remote').allResources().denyLocalBackend().message('x')),
+]
+const tf = (...lines: string[]) => `terraform {\n${lines.join('\n')}\n}\n`
+const VERSION = 'required_version = "= 1.7.5"'
+const PROVIDERS =
+  'required_providers {\naws = { version = "~> 5.0" }\ngoogle = { version = "= 4.2.0" }\n}'
+const backend = (type: string, body = '') => `backend "${type}" {\n${body}\n}`
+const S3 = backend('s3', 'encrypt = true')
+
+/** What the rules say about a directory: `<rule>:<file>:<line>`, `?` when it is
+ *  unknown. */
+const saidOf = async (files: Record<string, string>) => {
+  const parsed = await Promise.all(
+    Object.entries(files).map(async ([file, text]) => ({
+      file,
+      parsed: (await parse(file, text)) as never,
+      lineOf: lineFinder(text),
+      override: file.endsWith('_override.tf'),
+    })),
+  )
+  const r = evaluate(RULES, [], [], [], settingsOf(parsed))
+  return {
+    found: [
+      ...r.violations.map((v) => `${v.ruleId}:${v.file}:${v.line}`),
+      ...r.couldNotEvaluate.map((c) => `${c.ruleId}:${c.file}:${c.line}?`),
+    ],
+    details: r.violations.map((v) => v.detail),
+    passed: r.passed,
+  }
+}
+
 // Terraform accepts several `terraform` blocks in a file and reads them as one:
 // every `required_version` must be met, the backend and `required_providers`
 // can be in any of them. Only the first was read.
 describe('several `terraform` blocks in one file', () => {
-  const rules = [
-    valid(
-      rule()
-        .id('tf')
-        .allResources()
-        .requireExactTerraformVersion()
-        .message('x'),
-    ),
-    valid(
-      rule()
-        .id('providers')
-        .allResources()
-        .denyFloatingProviderVersion('aws', 'google')
-        .message('x'),
-    ),
-    valid(
-      rule()
-        .id('encrypted')
-        .allResources()
-        .requireEncryptedBackend()
-        .message('x'),
-    ),
-    valid(rule().id('remote').allResources().denyLocalBackend().message('x')),
-  ]
-  // What the rules say about a file: `<rule>:<line>`, `?` when it is unknown.
+  // `<rule>:<line>`: there is one file.
   const said = async (text: string) => {
-    const s = normalizeSettings(
-      (await parse('main.tf', text)) as never,
-      'main.tf',
-      text,
-    )
-    const r = evaluate(rules, [], [], [], s)
-    return {
-      found: [
-        ...r.violations.map((v) => `${v.ruleId}:${v.line}`),
-        ...r.couldNotEvaluate.map((c) => `${c.ruleId}:${c.line}?`),
-      ],
-      details: r.violations.map((v) => v.detail),
-      passed: r.passed,
-    }
+    const r = await saidOf({ 'main.tf': text })
+    return { ...r, found: r.found.map((f) => f.replace(':main.tf', '')) }
   }
-  const tf = (...lines: string[]) => `terraform {\n${lines.join('\n')}\n}\n`
-  const VERSION = 'required_version = "= 1.7.5"'
-  const PROVIDERS =
-    'required_providers {\naws = { version = "~> 5.0" }\ngoogle = { version = "= 4.2.0" }\n}'
-  const backend = (type: string, body = '') => `backend "${type}" {\n${body}\n}`
-  const S3 = backend('s3', 'encrypt = true')
 
   it('settings spread over them pass as they do in one block', async () => {
     const passes = { found: [], details: [], passed: 4 }
@@ -526,9 +540,247 @@ describe('several `terraform` blocks in one file', () => {
       raw,
     )
     const start = performance.now()
-    expect(evaluate(rules, [], [], [], s).violations).toHaveLength(3)
+    expect(evaluate(RULES, [], [], [], s).violations).toHaveLength(3)
     // Milliseconds; about 10 s when each one copied those before it.
     expect(performance.now() - start).toBeLessThan(2000)
+  })
+})
+
+// A directory is one module for Terraform. Each file was judged alone: with the
+// version in `versions.tf` and the backend in `backend.tf`, each was reported
+// for what the other has.
+describe('`terraform` blocks in several files of a directory', () => {
+  const loose = 'required_version = ">= 1.5"'
+
+  it('count together', async () => {
+    const passes = { found: [], details: [], passed: 4 }
+    expect(
+      await saidOf({
+        'backend.tf': tf(S3),
+        'main.tf': 'locals {\n}\n',
+        'providers.tf': tf(PROVIDERS),
+        'versions.tf': tf(VERSION),
+      }),
+    ).toEqual(passes)
+    // Terraform checks the version of every file.
+    expect(
+      await saidOf({
+        'main.tf': tf(loose, PROVIDERS, S3),
+        'versions.tf': tf(VERSION),
+      }),
+    ).toEqual(passes)
+  })
+
+  it('a finding is in the file it is about', async () => {
+    const r = await saidOf({
+      'backend.tf': `\n${tf(backend('local'))}`,
+      'providers.tf': `\n\n${tf('required_providers {\naws = { version = ">= 4.0" }\n}')}`,
+      'versions.tf': tf('') + tf(loose),
+    })
+    expect(r.found).toEqual([
+      'tf:versions.tf:4',
+      'providers:providers.tf:3',
+      'encrypted:backend.tf:2',
+      'remote:backend.tf:2',
+    ])
+  })
+
+  it('so is what cannot be evaluated', async () => {
+    const r = await saidOf({
+      'a.tf': tf(VERSION, PROVIDERS),
+      'backend.tf': `\n${tf(backend('s3', 'encrypt = var.e'))}`,
+    })
+    expect(r.found).toEqual(['encrypted:backend.tf:2?'])
+  })
+
+  it('every loose version is reported, each in its file', async () => {
+    const r = await saidOf({
+      'a.tf': tf(loose, PROVIDERS, S3),
+      'b.tf': tf('required_version = "~> 1.7"'),
+    })
+    expect(r.found).toEqual(['tf:a.tf:1', 'tf:b.tf:1'])
+  })
+
+  // Not once: an ignore comment in one file, left from when the setting was in
+  // another, would hide that it is now in none.
+  it('what no file has is reported in each, on its first block', async () => {
+    const r = await saidOf({
+      'a.tf': 'locals {\n}\n',
+      'b.tf': `\n${tf('')}${tf('')}`,
+      'c.tf': tf(''),
+    })
+    expect(r.found).toEqual([
+      'tf:b.tf:2',
+      'tf:c.tf:1',
+      'providers:b.tf:2',
+      'providers:c.tf:1',
+      'remote:b.tf:2',
+      'remote:c.tf:1',
+    ])
+    expect(r.passed).toBe(1)
+  })
+
+  it.each(['null', '""'])('a version set to %s is none', async (value) => {
+    const r = await saidOf({
+      'a.tf': tf(PROVIDERS, S3),
+      'b.tf': tf(`required_version = ${value}`),
+    })
+    expect(r.found).toEqual(['tf:a.tf:1', 'tf:b.tf:1'])
+  })
+
+  it('a provider missing from the list is reported on the list only', async () => {
+    const r = await saidOf({
+      'backend.tf': tf(S3),
+      'versions.tf': tf(
+        VERSION,
+        'required_providers {\naws = { version = "~> 5.0" }\n}',
+      ),
+    })
+    expect(r.found).toEqual(['providers:versions.tf:1'])
+    expect(r.details).toEqual([
+      'floating/absent provider version constraints: google (not pinned in required_providers)',
+    ])
+  })
+
+  // Its settings replace those of the other files, so theirs cannot excuse it.
+  // And it can be local to one machine, so it cannot excuse them.
+  describe('an override file', () => {
+    const rest = { 'main.tf': tf(VERSION, PROVIDERS, S3) }
+
+    it.each([
+      ['a loose version', tf(loose), ['tf:x_override.tf:1']],
+      [
+        'a loose provider version',
+        tf('required_providers {\naws = { version = ">= 4.0" }\n}'),
+        ['providers:x_override.tf:1'],
+      ],
+      [
+        'a provider without a version',
+        tf('required_providers {\naws = { source = "hashicorp/aws" }\n}'),
+        ['providers:x_override.tf:1'],
+      ],
+      [
+        'a backend that is not encrypted',
+        tf(backend('s3', 'encrypt = false')),
+        ['encrypted:x_override.tf:1'],
+      ],
+      // Terraform takes the version of the other files away.
+      [
+        'a version set to null',
+        tf('required_version = null'),
+        ['tf:x_override.tf:1'],
+      ],
+      ['settings that are fine', tf(VERSION, PROVIDERS, S3), []],
+      ['only a backend', tf(S3), []],
+    ])('%s', async (_, text, found) => {
+      const r = await saidOf({ ...rest, 'x_override.tf': text })
+      expect(r.found).toEqual(found)
+    })
+
+    it('does not excuse the other files, nor another override file', async () => {
+      const bad = { 'main.tf': tf(loose, PROVIDERS, S3) }
+      expect(
+        (await saidOf({ ...bad, 'x_override.tf': tf(VERSION) })).found,
+      ).toEqual(['tf:main.tf:1'])
+      expect(
+        (
+          await saidOf({
+            ...rest,
+            'x_override.tf': tf(VERSION),
+            'y_override.tf': tf(loose),
+          })
+        ).found,
+      ).toEqual(['tf:y_override.tf:1'])
+      expect(
+        (
+          await saidOf({
+            ...rest,
+            'x_override.tf': tf(VERSION),
+            'y_override.tf': tf('required_version = null'),
+          })
+        ).found,
+      ).toEqual(['tf:y_override.tf:1'])
+    })
+
+    it('does not give the other files what they lack', async () => {
+      const r = await saidOf({
+        'main.tf': `\n${tf('')}`,
+        'x_override.tf': tf(VERSION, PROVIDERS, S3),
+        'y_override.tf': tf(''),
+      })
+      expect(r.found).toEqual([
+        'tf:main.tf:2',
+        'tf:y_override.tf:1',
+        'providers:main.tf:2',
+        'providers:y_override.tf:1',
+        'remote:main.tf:2',
+        'remote:y_override.tf:1',
+      ])
+    })
+
+    it('does not take a finding about the list of the other files', async () => {
+      const aws = (v: string) =>
+        `required_providers {\naws = { version = "${v}" }\n}`
+      const google = 'required_providers {\ngoogle = { version = "~> 5.0" }\n}'
+      const main = { 'main.tf': tf(VERSION, S3, aws('~> 5.0')) }
+      expect(
+        (await saidOf({ 'a_override.tf': tf(aws('>= 4.0')), ...main })).found,
+      ).toEqual(['providers:a_override.tf:1', 'providers:main.tf:1'])
+      expect(
+        (await saidOf({ 'a_override.tf': tf(google), ...main })).found,
+      ).toEqual(['providers:main.tf:1'])
+    })
+
+    it('is reported on the block it is about, whichever that is', async () => {
+      const aws = (v: string) =>
+        `required_providers {\naws = { version = "${v}" }\n}`
+      // The list lacks `google`, as `main.tf` does.
+      expect(
+        (
+          await saidOf({
+            'main.tf': tf(VERSION, S3),
+            'x_override.tf': tf(S3) + tf(aws('~> 5.0')),
+          })
+        ).found,
+      ).toEqual(['providers:main.tf:1', 'providers:x_override.tf:6'])
+      const nothing = await saidOf({
+        ...rest,
+        'x_override.tf': tf('') + tf('required_version = null'),
+      })
+      expect(nothing.found).toEqual(['tf:x_override.tf:4'])
+      expect(nothing.details).toEqual([
+        'terraform.required_version is not set — the TF engine is not pinned',
+      ])
+    })
+
+    it('is reported beside what the other files lack', async () => {
+      const found = async (override: string) =>
+        (
+          await saidOf({
+            'main.tf': tf(PROVIDERS, S3),
+            'x_override.tf': override,
+          })
+        ).found
+      const both = ['tf:main.tf:1', 'tf:x_override.tf:1']
+      expect(await found(tf(loose))).toEqual(both)
+      expect(await found(tf('required_version = null'))).toEqual(both)
+      expect(await found(tf('') + tf(VERSION))).toEqual(['tf:main.tf:1'])
+    })
+
+    it('is judged as any file when no other has a `terraform` block', async () => {
+      const passes = { found: [], details: [], passed: 4 }
+      const main = { 'main.tf': 'locals {\n}\n' }
+      expect(
+        await saidOf({ ...main, 'x_override.tf': tf(VERSION, PROVIDERS, S3) }),
+      ).toEqual(passes)
+      expect(
+        await saidOf({
+          ...main,
+          'x_override.tf': tf(VERSION, PROVIDERS),
+          'y_override.tf': tf(S3),
+        }),
+      ).toEqual(passes)
+    })
   })
 })
 
