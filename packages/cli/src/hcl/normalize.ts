@@ -3141,15 +3141,16 @@ export interface SettingsFile {
  * TF engine constraint string), `required_providers` (per-provider
  * `{ name, source, version }` constraints) and the backend. A separate surface;
  * version-pinning and state rules govern it. Returns one entry for all the
- * blocks together, as Terraform reads them, or none when there is no such
- * block.
+ * blocks together, as Terraform reads them. `directory` has the providers it
+ * uses, and its place for when there is no such block.
  */
 export function normalizeSettings(
   files: readonly SettingsFile[],
-): NormalizedTerraformSettings[] {
+  directory: Pick<NormalizedTerraformSettings, 'providers' | 'file' | 'line'>,
+): NormalizedTerraformSettings {
   const blocks = files.flatMap(terraformBlocks)
-  const [first] = blocks
-  return first ? [{ blocks, file: first.file, line: first.line }] : []
+  const { file, line } = blocks[0] ?? directory
+  return { blocks, providers: directory.providers, file, line }
 }
 
 /** A `required_version` set to something that is no version string. In an

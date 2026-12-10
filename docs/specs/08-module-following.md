@@ -111,8 +111,12 @@ in a later tranche.
    *As shipped (2.5.1):* the rules on `terraform` settings do not judge each
    call on its own. A root and the modules it calls are one configuration:
    only the root's backend counts, and a version the root pins counts for its
-   modules (`versionedIn` in `engine/evaluate.ts`). Where the root does not
-   pin one, each call is judged on its versions as before.
+   modules (the settings rules in `engine/evaluate.ts`). Where the root does not
+   pin one, each call is judged on its versions as before. A provider needs a
+   version only where it is in use (`hcl/providers.ts`). A root is asked for
+   one that a module uses without pinning it, but a root without a `terraform`
+   block only if no module with such a block uses it. A module that is off
+   (`count = 0`) is read for this too, and for nothing else.
 4. **Where you point pluvian** — with following, you point it at the **env
    repo** (the `module {}` calls) and it descends into the local module
    dirs. This finally makes the `env/{dev,prd}` layout — the one that gave

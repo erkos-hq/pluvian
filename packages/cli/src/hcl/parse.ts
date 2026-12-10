@@ -37,6 +37,7 @@ import {
   Hcl2JsonRoot,
   Scope,
 } from './normalize'
+import { providersIn } from './providers'
 
 /** The `.tf` files Terraform reads: not one whose name starts with a dot. */
 function findTfFiles(dir: string): string[] {
@@ -289,8 +290,18 @@ async function parseDir(
   dir: string,
 ): Promise<Result<ParsedFile[], EngineError>> {
   if (!fs.existsSync(dir)) return err({ kind: 'PathNotFound', path: dir })
+  const failed = (file: string, e: unknown): Result<never, EngineError> => {
+    const detail = e instanceof Error ? e.message : String(e)
+    return err({ kind: 'ParseFailed', file, detail })
+  }
+  let names: string[]
+  try {
+    names = findTfFiles(dir)
+  } catch (e) {
+    return failed(dir, e)
+  }
   const out: ParsedFile[] = []
-  for (const file of findTfFiles(dir)) {
+  for (const file of names) {
     try {
       // The read rides inside the same guard as the parser: a vanished or
       // unreadable .tf (TOCTOU/EACCES) is a ParseFailed, never a raw
@@ -308,11 +319,7 @@ async function parseDir(
         directives: scanIgnores(text, '', blocks),
       })
     } catch (e) {
-      return err({
-        kind: 'ParseFailed',
-        file,
-        detail: e instanceof Error ? e.message : String(e),
-      })
+      return failed(file, e)
     }
   }
   return ok(out)
@@ -333,6 +340,50 @@ const MODULE_META = new Set([
 const isLocalSource = (s: unknown): s is string =>
   typeof s === 'string' && (s.startsWith('./') || s.startsWith('../'))
 
+/** False also where the path cannot be followed, such as in a loop of links. */
+const isDirectory = (dir: string): boolean =>
+  fs.existsSync(dir) && fs.statSync(dir).isDirectory()
+
+/**
+ * Reads the settings of a module that is off (`count = 0`), and of those it
+ * calls, into `off`: Terraform installs their providers all the same. Nothing
+ * else in them counts, so one that cannot be found gives no note, and each
+ * directory is read once, whichever call it is.
+ */
+async function readWhenOff(
+  callerDir: string,
+  source: unknown,
+  projectRoot: string,
+  off: Map<string, NormalizedTerraformSettings>,
+  /** The real paths of the modules that lead here: a link can lead back to one
+   *  by ever longer paths. */
+  callers: ReadonlySet<string> = new Set(),
+): Promise<Result<void, EngineError>> {
+  if (!isLocalSource(source)) return ok(undefined)
+  const dir = path.resolve(callerDir, source)
+  const rel = (file: string) => toPosix(path.relative(projectRoot, file))
+  if (off.has(dir) || rel(dir).startsWith('..') || !isDirectory(dir))
+    return ok(undefined)
+  const real = fs.realpathSync(dir)
+  if (callers.has(real)) return ok(undefined)
+  const files = await parseDir(dir)
+  if (!files.ok) return files
+  const settings = normalizeSettings(
+    files.value.map((f) => ({ ...f, file: rel(f.file) })),
+    { providers: providersIn(files.value), file: rel(dir), line: 1 },
+  )
+  off.set(dir, { ...settings, off: true })
+  const chain = new Set([...callers, real])
+  for (const { parsed } of files.value) {
+    for (const call of Object.values(parsed.module ?? {}).flat()) {
+      const { source } = (call ?? {}) as Record<string, unknown>
+      const read = await readWhenOff(dir, source, projectRoot, off, chain)
+      if (!read.ok) return read
+    }
+  }
+  return ok(undefined)
+}
+
 /**
  * Module-following (doc 08). For each local `module { source, <inputs> }`
  * call in the caller's files, parse the module dir and normalize its
@@ -340,7 +391,8 @@ const isLocalSource = (s: unknown): s is string =>
  * the caller's inputs (resolved in the caller's scope) as `var.*`. This is
  * what turns caller-`var` values (cidrs, tags) into concrete verdicts.
  *
- * Local sources only. `count = 0` skips the module silently (no resources).
+ * Local sources only. `count = 0` skips the module silently (no resources), but
+ * for its settings (`readWhenOff`).
  * `for_each` (resolvable literal map/var-list) expands per element, with
  * `each.value` / `each.key` threaded into the module scope; an unresolvable
  * `for_each` is followed once (honest; each.* degrades to could-not-evaluate).
@@ -364,6 +416,8 @@ async function followModules(
   projectRoot: string,
   callerScope: Scope,
   environmentOverride: string | undefined,
+  /** Filled with the settings of the modules that are off, by directory. */
+  off: Map<string, NormalizedTerraformSettings>,
   /** Resolved absolute dirs on the current follow-path (cycle bound). */
   pathStack: Set<string> = new Set(),
   /**
@@ -425,10 +479,17 @@ async function followModules(
           })
         }
 
+        const callerDir = path.dirname(file)
         // count = 0 (literal, or a var resolving to it) disables the module
         // — there are no resources to evaluate; skip silently (not a gap).
-        if (block.count !== undefined && countIsZero(block.count, callerScope))
+        if (
+          block.count !== undefined &&
+          countIsZero(block.count, callerScope)
+        ) {
+          const read = await readWhenOff(callerDir, source, projectRoot, off)
+          if (!read.ok) return read
           continue
+        }
 
         // v1: local relative paths only. Registry/git/archive → record + skip.
         if (!isLocalSource(source)) {
@@ -436,7 +497,7 @@ async function followModules(
           continue
         }
 
-        const moduleDir = path.resolve(path.dirname(file), source as string)
+        const moduleDir = path.resolve(callerDir, source)
         // Confine to the scanned project; never escape it.
         if (path.relative(projectRoot, moduleDir).startsWith('..')) {
           skips.push(note('source resolves outside the scanned project'))
@@ -447,13 +508,10 @@ async function followModules(
           skips.push(note('module cycle detected'))
           continue
         }
-        if (!fs.existsSync(moduleDir)) {
+        if (!isDirectory(moduleDir)) {
           skips.push(note('module path not found'))
           continue
         }
-
-        const parsedModule = await parseDir(moduleDir)
-        if (!parsedModule.ok) return parsedModule
 
         // Expand for_each (or fall back to a single iteration).
         const elements = expandForEach(block.for_each, callerScope) ?? [
@@ -461,7 +519,15 @@ async function followModules(
         ]
         // An empty resolved collection (e.g. `for_each = toset([])`) →
         // no instances: skip silently (correct, like count=0).
-        if (elements.length === 0) continue
+        if (elements.length === 0) {
+          const read = await readWhenOff(callerDir, source, projectRoot, off)
+          if (!read.ok) return read
+          continue
+        }
+
+        const parsedModule = await parseDir(moduleDir)
+        if (!parsedModule.ok) return parsedModule
+        const providers = providersIn(parsedModule.value)
         const args = Object.entries(block).filter(
           ([name]) => !MODULE_META.has(name),
         )
@@ -560,6 +626,7 @@ async function followModules(
             projectRoot,
             moduleScope,
             environmentOverride,
+            off,
             new Set([...pathStack, moduleDir]),
             childPd,
             childRegions,
@@ -591,8 +658,9 @@ async function followModules(
           }
           // Settings (terraform blocks) declared in the followed module.
           settings.push(
-            ...normalizeSettings(
+            normalizeSettings(
               parsedModule.value.map((m) => ({ ...m, file: traceOf(m.file) })),
+              { providers, file: traceOf(moduleDir), line: 1 },
             ),
           )
           // Normalize the child's resources — grandchildPolicies lets a child
@@ -705,12 +773,14 @@ export async function parseTf(
   // resources normalize. Order of the returned `resources` array is preserved
   // (root resources appended AFTER followed ones — but evaluate builds its
   // indexes from ALL resources, so order does not affect verdicts).
+  const off = new Map<string, NormalizedTerraformSettings>()
   const followed = await followModules(
     parsedFiles.value,
     traceRootPath(rootRel),
     projectRoot,
     scope,
     environmentOverride,
+    off,
     new Set(),
     pd,
     regions,
@@ -729,19 +799,19 @@ export async function parseTf(
   // modules it calls. Without a `terraform {}` block it has the implicit
   // defaults (no backend = local, no required_version = floating). Without an
   // entry the rules on them would silently not fire — a false negative.
-  const [own] = normalizeSettings(
-    parsedFiles.value.map((f) => ({ ...f, file: relOf(f.file) })),
-  )
   const settings: NormalizedRootSettings = {
-    ...(own ?? {
-      blocks: [],
+    ...normalizeSettings(
+      parsedFiles.value.map((f) => ({ ...f, file: relOf(f.file) })),
       // A bare directory name: it must equal neither a followed module's
       // trace (`modules/sg/main.tf (sg)` as a DIR) nor a root file's path
       // (a dir called `y.tf`) — see `traceRootDir`.
-      file: traceRootDir(rootRel),
-      line: 1,
-    }),
-    modules: followed.value.settings,
+      {
+        providers: providersIn(parsedFiles.value),
+        file: traceRootDir(rootRel),
+        line: 1,
+      },
+    ),
+    modules: [...followed.value.settings, ...off.values()],
   }
   for (const { file, parsed, lineOf, directives } of parsedFiles.value) {
     const rel = relOf(file)

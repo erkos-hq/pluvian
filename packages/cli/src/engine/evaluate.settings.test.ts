@@ -3,17 +3,24 @@ import { parse } from '@cdktf/hcl2json'
 import { evaluate } from './evaluate'
 import { lineFinder } from '../hcl/block-lines'
 import { normalizeSettings as settingsOf } from '../hcl/normalize'
+import { NormalizedRootSettings } from '../hcl/model'
+import { providersIn } from '../hcl/providers'
 import { rule, Rule } from '../spec/rule'
 import { Approver, Effect } from '../vocabulary'
 
 const valid = (b: ReturnType<typeof rule>): Rule =>
   (b.validate(0) as { ok: true; value: Rule }).value
 
-/** The settings of a directory with one file. */
-const normalizeSettings = (parsed: never, file: string, text: string) =>
-  settingsOf([{ parsed, file, lineOf: lineFinder(text), override: false }]).map(
-    (s) => ({ ...s, modules: [] }),
-  )
+const ROOT_DIR = { file: 'root', line: 1 }
+/** Both are in use: a provider that is not needs no version. */
+const USED = new Set(['aws', 'google'])
+
+/** The settings of a root with one file. */
+const normalizeSettings = (parsed: never, file: string, text: string) => {
+  const files = [{ parsed, file, lineOf: lineFinder(text), override: false }]
+  const root = settingsOf(files, { ...ROOT_DIR, providers: USED })
+  return [{ ...root, modules: [] }]
+}
 
 const exactTf = valid(
   rule()
@@ -97,10 +104,8 @@ describe('evaluate (requireExactTerraformVersion) — #11', () => {
 
   it('flags a dir with no terraform block at all', () => {
     const s = normalizeSettings({} as never, 'main.tf', raw)
-    expect(s).toHaveLength(0)
     const r = evaluate([exactTf], [], [], [], s)
-    // No settings → no settings-pass evaluation → no violation, no pass.
-    expect(r.violations).toHaveLength(0)
+    expect(r.violations.map((v) => `${v.file}:${v.line}`)).toEqual(['root:1'])
     expect(r.passed).toBe(0)
   })
 })
@@ -192,18 +197,21 @@ describe('normalizeSettings — extraction', () => {
     expect(s.line).toBe(2)
   })
 
-  it('returns [] when there is no terraform block', () => {
-    expect(normalizeSettings({} as never, 'main.tf', raw)).toEqual([])
+  it('has no blocks, and the place it is given, without a terraform block', () => {
+    expect(normalizeSettings({} as never, 'main.tf', raw)[0]).toMatchObject({
+      blocks: [],
+      ...ROOT_DIR,
+    })
   })
 })
 
 describe('settings pass — no terraform block (synthetic default)', () => {
   it('settings-surface rules fire even when no terraform block exists', () => {
-    // A project with .tf files but no terraform{} block → settings is empty
-    // from normalizeSettings. parseTf synthesizes a default entry (no
-    // backend, no required_version) so settings-surface rules still fire.
-    // Here we simulate that: pass a synthetic default directly to evaluate.
-    const synthetic = [{ blocks: [], file: 'main.tf', line: 1, modules: [] }]
+    // A root without a terraform{} block has an entry without blocks (no
+    // backend, no required_version), so settings-surface rules still fire.
+    const synthetic = [
+      { blocks: [], providers: USED, file: 'main.tf', line: 1, modules: [] },
+    ]
     const encRule = valid(
       rule()
         .allResources()
@@ -375,24 +383,30 @@ const backend = (type: string, body = '') => `backend "${type}" {\n${body}\n}`
 const S3 = backend('s3', 'encrypt = true')
 
 type Files = Record<string, string>
-const settingsIn = async (files: Files) =>
-  settingsOf(
-    await Promise.all(
-      Object.entries(files).map(async ([file, text]) => ({
-        file,
-        parsed: (await parse(file, text)) as never,
-        lineOf: lineFinder(text),
-        override: file.endsWith('_override.tf'),
-      })),
-    ),
+const settingsIn = async (files: Files) => {
+  const parsed = await Promise.all(
+    Object.entries(files).map(async ([file, text]) => ({
+      file,
+      parsed: (await parse(file, text)) as never,
+      lineOf: lineFinder(text),
+      override: file.endsWith('_override.tf'),
+    })),
   )
+  return settingsOf(parsed, { ...ROOT_DIR, providers: providersIn(parsed) })
+}
 
 /** What the rules say about a root and the modules it calls, each a directory:
  *  `<rule>:<file>:<line>`, `?` when it is unknown. */
 const saidOf = async (files: Files, ...modules: Files[]) => {
-  const [root = { blocks: [], file: 'root', line: 1 }] = await settingsIn(files)
-  const called = (await Promise.all(modules.map(settingsIn))).flat()
-  const r = evaluate(RULES, [], [], [], [{ ...root, modules: called }])
+  const inUse = async (f: Files) => ({
+    ...(await settingsIn(f)),
+    providers: USED,
+  })
+  const called = await Promise.all(modules.map(inUse))
+  return report({ ...(await inUse(files)), modules: called })
+}
+const report = (root: NormalizedRootSettings) => {
+  const r = evaluate(RULES, [], [], [], [root])
   return {
     found: [
       ...r.violations.map((v) => `${v.ruleId}:${v.file}:${v.line}`),
@@ -1002,7 +1016,20 @@ describe('a root and the modules it calls', () => {
       { 'b.tf': tf(loose, aws('version = ">= 4.0"')) },
     )
     expect(r.found).toEqual(['tf:b.tf:1', 'providers:b.tf:1', 'remote:root:1'])
-    expect(r.passed).toBe(3)
+    expect(r.passed).toBe(4)
+  })
+
+  it('asks no version of a module without a `terraform` block', async () => {
+    const root = { 'a.tf': tf(S3) }
+    expect((await saidOf(root, { 'b.tf': '' })).found).toEqual([
+      'tf:a.tf:1',
+      'providers:a.tf:1',
+    ])
+    expect((await saidOf({ 'a.tf': '' }, { 'b.tf': '' })).found).toEqual([
+      'tf:root:1',
+      'providers:root:1',
+      'remote:root:1',
+    ])
   })
 
   it('one in an override file is a `terraform` block', async () => {
@@ -1021,8 +1048,280 @@ describe('a root and the modules it calls', () => {
   })
 })
 
+// `soc2` names the providers of three clouds: a project on one of them was
+// reported for the other two.
+describe('a provider that is not in use needs no version', () => {
+  const AWS = 'resource "aws_s3_bucket" "b" {\n}\n'
+  const GOOGLE = 'resource "google_storage_bucket" "b" {\n}\n'
+  const pins = (...names: string[]) =>
+    `required_providers {\n${names.map((n) => `${n} = { version = "~> 5.0" }`).join('\n')}\n}`
+  const FULL = tf(VERSION, S3, pins('aws'))
+  const said = async (root: Files, ...modules: Files[]) =>
+    report({
+      ...(await settingsIn(root)),
+      modules: await Promise.all(modules.map(settingsIn)),
+    })
+
+  it('nor does one of which there is nothing at all', async () => {
+    const r = await said({ 'main.tf': FULL + AWS })
+    expect(r).toEqual({ found: [], details: [], passed: 4 })
+    expect((await said({ 'main.tf': tf(VERSION, S3) })).found).toEqual([])
+  })
+
+  it.each([
+    ['a resource', GOOGLE],
+    ['a data source', 'data "google_project" "p" {\n}\n'],
+    [
+      'a data source in a check',
+      'check "c" {\ndata "google_project" "p" {\n}\n}\n',
+    ],
+    ['an ephemeral resource', 'ephemeral "google_secret" "s" {\n}\n'],
+    ['an action', 'action "google_x" "a" {\n}\n'],
+    ['a `provider` block', 'provider "google" {\n}\n'],
+    [
+      'a resource that names it',
+      'resource "x_y" "z" {\nprovider = google\n}\n',
+    ],
+    [
+      'one that names its alias',
+      'resource "x_y" "z" {\nprovider = google.eu\n}\n',
+    ],
+    [
+      'one that names it in quotes',
+      'resource "x_y" "z" {\nprovider = "google.eu"\n}\n',
+    ],
+    [
+      'one that picks an alias',
+      'resource "x_y" "z" {\nprovider = google.by_region[each.key]\n}\n',
+    ],
+    [
+      'a resource whose provider has another name',
+      'resource "google_x" "y" {\nprovider = google-beta\n}\n',
+    ],
+    ['an import', 'import {\nto = google_storage_bucket.b\nid = "b"\n}\n'],
+    [
+      'an import that names it',
+      'import {\nto = x_y.z\nid = "b"\nprovider = google\n}\n',
+    ],
+    [
+      'a resource that was removed',
+      'removed {\nfrom = google_storage_bucket.b\n}\n',
+    ],
+    [
+      'a module that is given it',
+      'module "m" {\nsource = "a/b/c"\nproviders = {\nx = google.eu\n}\n}\n',
+    ],
+  ])('%s puts it in use', async (_, text) => {
+    const r = await said({ 'main.tf': FULL, 'z.tf': text })
+    expect(r.found).toEqual(['providers:main.tf:1'])
+    expect(r.details).toEqual([
+      'floating/absent provider version constraints: google (not pinned in required_providers)',
+    ])
+  })
+
+  it.each([
+    ['another provider', 'resource "googleworkspace_user" "u" {\n}\n'],
+    ['a name that contains it', 'resource "x_google" "google" {\n}\n'],
+    [
+      'one whose name starts with it',
+      'resource "x_y" "z" {\nprovider = google-beta\n}\n',
+    ],
+    [
+      'an import into a module',
+      'import {\nto = module.google_x.x_y.z\nid = "b"\n}\n',
+    ],
+    ['text', '# resource "google_x" "y" {}\nlocals {\na = "google_x.y"\n}\n'],
+  ])('%s does not', async (_, text) => {
+    expect((await said({ 'main.tf': FULL, 'z.tf': text })).found).toEqual([])
+  })
+
+  it('an entry in `required_providers` does, as Terraform installs it', async () => {
+    const list = 'required_providers {\ngoogle = { version = ">= 4.0" }\n}'
+    const r = await said({ 'main.tf': tf(VERSION, S3, list) })
+    expect(r.details).toEqual([
+      'floating/absent provider version constraints: google (">= 4.0")',
+    ])
+  })
+
+  // `gcp = { source = "hashicorp/google" }`: Terraform goes by the source.
+  describe('one with another name in `required_providers`', () => {
+    const gcp = (version: string) =>
+      `required_providers {\ngcp = {\nsource = "hashicorp/google"\nversion = "${version}"\n}\n}`
+    const GCP = 'resource "google_x" "y" {\nprovider = gcp\n}\n'
+
+    it('is asked for a pinned version by its source', async () => {
+      const root = (version: string) => ({
+        'main.tf': tf(VERSION, S3, gcp(version)) + GCP,
+      })
+      expect((await said(root('~> 5.0'))).found).toEqual([])
+      const r = await said(root('>= 4.0'))
+      expect(r.found).toEqual(['providers:main.tf:1'])
+      expect(r.details).toEqual([
+        'floating/absent provider version constraints: gcp (">= 4.0")',
+      ])
+    })
+
+    it('is pinned by a root for a module that calls it `google`', async () => {
+      const list = 'required_providers {\ngoogle = { version = ">= 4.0" }\n}'
+      const m = { 'm.tf': tf(list) + GOOGLE }
+      const found = async (version: string) =>
+        (await said({ 'main.tf': tf(VERSION, S3, gcp(version)) }, m)).found
+      expect(await found('~> 5.0')).toEqual([])
+      expect(await found('>= 4.0')).toEqual([
+        'providers:main.tf:1',
+        'providers:m.tf:1',
+      ])
+    })
+
+    it('is pinned by a module for itself', async () => {
+      const m = (version: string) => ({ 'm.tf': tf(gcp(version)) + GCP })
+      const root = { 'main.tf': FULL }
+      expect((await said(root, m('~> 5.0'))).found).toEqual([])
+      expect((await said(root, m('>= 4.0'))).found).toEqual([
+        'providers:main.tf:1',
+        'providers:m.tf:1',
+      ])
+    })
+  })
+
+  // Terraform joins what all entries of a provider say about its version.
+  it('two names for one provider are pinned if one of them is', async () => {
+    const list = (google: string, gcp: string) =>
+      `required_providers {\ngoogle = { version = "${google}" }\ngcp = { source = "hashicorp/google", version = "${gcp}" }\n}`
+    const found = async (google: string, gcp: string) => {
+      const entries = list(google, gcp)
+      const root = await said({ 'main.tf': tf(VERSION, S3, entries) })
+      const m = await said({ 'main.tf': FULL }, { 'm.tf': tf(entries) })
+      return [...root.found, ...m.found]
+    }
+    expect(await found('~> 5.0', '>= 4.0')).toEqual([])
+    expect(await found('>= 4.0', '~> 5.0')).toEqual([])
+    expect(await found('>= 4.0', '>= 4.0')).toEqual([
+      'providers:main.tf:1',
+      'providers:main.tf:1',
+      'providers:m.tf:1',
+    ])
+  })
+
+  it('another provider with the same last name is another one', async () => {
+    const list =
+      'required_providers {\nx = { source = "acme/google", version = ">= 4" }\n}'
+    expect((await said({ 'main.tf': tf(VERSION, S3, list) })).found).toEqual([])
+  })
+
+  it('an entry is named once in a finding', async () => {
+    const twice = valid(
+      rule()
+        .allResources()
+        .denyFloatingProviderVersion('google', 'google', 'gcp')
+        .message('m'),
+    )
+    const list =
+      'required_providers {\ngcp = { source = "hashicorp/google" }\n}'
+    const root = await settingsIn({ 'main.tf': tf(list) })
+    const r = evaluate([twice], [], [], [], [{ ...root, modules: [] }])
+    expect(r.violations.map((v) => v.detail)).toEqual([
+      'floating/absent provider version constraints: gcp (not pinned in required_providers)',
+    ])
+  })
+
+  // Its own settings are not judged, as no rule looks at a module that is off.
+  it('a module that is off asks the root, unless it pins it', async () => {
+    const found = async (root: string, text: string) => {
+      const modules = [{ ...(await settingsIn({ 'm.tf': text })), off: true }]
+      return report({ ...(await settingsIn({ 'r.tf': root })), modules }).found
+    }
+    expect(await found(FULL, GOOGLE)).toEqual(['providers:r.tf:1'])
+    expect(await found(FULL, tf('') + GOOGLE)).toEqual(['providers:r.tf:1'])
+    expect(await found(FULL, tf(pins('google')) + GOOGLE)).toEqual([])
+    expect(await found(FULL, tf(pins('aws')) + GOOGLE)).toEqual([
+      'providers:r.tf:1',
+    ])
+    const acme = 'google = { source = "acme/google", version = "~> 1.0" }'
+    const gcp = 'gcp = { source = "hashicorp/google", version = ">= 4.0" }'
+    const list = (...entries: string[]) =>
+      tf(`required_providers {\n${entries.join('\n')}\n}`)
+    expect(await found(FULL, list(acme) + GOOGLE)).toEqual([])
+    expect(await found(FULL, list(gcp))).toEqual(['providers:r.tf:1'])
+    expect(await found(FULL, list(acme, gcp))).toEqual(['providers:r.tf:1'])
+    const over = await settingsIn({
+      'm.tf': list(acme),
+      'x_override.tf': list(gcp),
+    })
+    const root = await settingsIn({ 'r.tf': FULL })
+    const modules = [{ ...over, off: true }]
+    expect(report({ ...root, modules }).found).toEqual(['providers:r.tf:1'])
+    expect(await found('', tf('') + GOOGLE)).toEqual([
+      'tf:root:1',
+      'providers:root:1',
+      'remote:root:1',
+    ])
+  })
+
+  describe('a module that uses it', () => {
+    const root = { 'main.tf': FULL + AWS }
+
+    it('in any of its blocks, also in an override file', async () => {
+      const loose = 'required_providers {\ngoogle = { version = ">= 4.0" }\n}'
+      const both = ['providers:main.tf:1', 'providers:m.tf:4']
+      const two = { 'm.tf': `${tf('')}${tf(loose)}` }
+      expect((await said(root, two)).found).toEqual(both)
+      const over = { 'm.tf': tf(''), 'x_override.tf': tf(loose) }
+      expect((await said(root, over)).found).toEqual([
+        'providers:main.tf:1',
+        'providers:m.tf:1',
+        'providers:x_override.tf:1',
+      ])
+    })
+
+    it('asks the root for a version, unless it has one', async () => {
+      const found = async (m: string) => (await said(root, { 'm.tf': m })).found
+      expect(await found(GOOGLE)).toEqual(['providers:main.tf:1'])
+      expect(await found(tf('') + GOOGLE)).toEqual([
+        'providers:main.tf:1',
+        'providers:m.tf:1',
+      ])
+      expect(await found(tf(pins('google')) + GOOGLE)).toEqual([])
+      expect(await found(tf('') + AWS)).toEqual([])
+      const loose = 'required_providers {\ngoogle = { version = ">= 4.0" }\n}'
+      expect(await found(tf(loose))).toEqual([
+        'providers:main.tf:1',
+        'providers:m.tf:1',
+      ])
+    })
+
+    it('does not pin it for a root that uses it too', async () => {
+      const r = await said(
+        { 'main.tf': FULL + GOOGLE },
+        { 'm.tf': tf(pins('google')) },
+      )
+      expect(r.found).toEqual(['providers:main.tf:1'])
+    })
+
+    // The module with a `terraform` block was reported for it: it has no use
+    // for it. Nothing else would say that the version floats.
+    it('asks a root without a `terraform` block, if no other is asked', async () => {
+      const found = async (main: string, ...modules: string[]) =>
+        (
+          await said(
+            { 'main.tf': main },
+            ...modules.map((m) => ({ 'm.tf': m })),
+          )
+        ).found.filter((f) => f.startsWith('providers'))
+      const aws = tf(pins('aws')) + AWS
+      expect(await found(GOOGLE, aws)).toEqual(['providers:root:1'])
+      expect(await found('', aws, GOOGLE)).toEqual(['providers:root:1'])
+      expect(await found(AWS, aws)).toEqual([])
+      expect(await found(AWS, tf('') + AWS)).toEqual(['providers:m.tf:1'])
+      expect(await found(AWS)).toEqual(['providers:root:1'])
+    })
+  })
+})
+
 describe('a settings finding carries what its rule says', () => {
-  const none = [{ blocks: [], file: 'main.tf', line: 3, modules: [] }]
+  const none = [
+    { blocks: [], providers: USED, file: 'main.tf', line: 3, modules: [] },
+  ]
 
   it('its effect and rationale', () => {
     const warns = valid(

@@ -25,7 +25,7 @@ SOC 2 Trust Services additions on top of `coreSecurity`.
 - **Severity:** ✗ block
 - **Resources:** all resources
 - **Conditions:**
-  - Require pinned versions for providers: aws, google, azurerm
+  - Require pinned versions for these providers, where in use: aws, google, azurerm
 - **Message:** Provider versions must be pinned (SOC CC8.1 — change mgmt)
 - **Rationale:** SOC 2 CC8.1 — no floating provider constraints
 - **Framework mapping (derived):** SOC 2 CC8.1 — no floating provider constraints

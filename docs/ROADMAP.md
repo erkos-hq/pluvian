@@ -1162,7 +1162,10 @@ own-the-WASM future mitigation.
   could-not-evaluate, not as a root variable with no value. The settings
   rules are concerned too: a backend in `backend.tf.json` counts as missing,
   and versions in `override.tf.json` that replace the root's go unseen (since
-  2.5.1 also for the modules, which the root's versions count for).
+  2.5.1 also for the modules, which the root's versions count for). A provider
+  used only there is not seen either, so a missing version of it is not
+  reported (since 2.5.1). The same goes for a module that only a test file
+  (`*.tftest.hcl`) calls.
 - **More `denyLiteral` silent passes the 2.5.0 gate round found** — OPEN
   (pre-existing: `main` passes them too, so the flip did not add them; step
   8c, corpus `gate8c/…`). A `null` argument to a `nullable = false` variable
@@ -2526,13 +2529,34 @@ How to read them on `main`:
   counts for its modules. On the 26 dogfood repos, 1,032 findings in each of
   the three presets with `denyLocalBackend` went away, and 49 roots without a
   `terraform` block are newly reported.
-- **A provider the project does not use counts as not pinned** — OPEN,
-  MEDIUM, a false violation (pre-existing; found 2026-12-10 with the item
+- ✅ **A provider the project does not use counts as not pinned** — FIXED in
+  2.5.1 (a false violation, pre-existing; found 2026-12-10 with the item
   above). `denyFloatingProviderVersion('aws', 'google', 'azurerm')`, as in
-  `soc2`, flags an AWS-only project for `google` and `azurerm`. So no project
-  on one cloud passes `soc2`, unless it lists and pins providers it does not
-  use. Likely fix: ask for an entry only where the provider is in use (a
-  resource, data source or `provider` block, in the root or a module).
+  `soc2`, flagged an AWS-only project for `google` and `azurerm`, so no
+  project on one cloud passed `soc2`, unless it listed and pinned providers
+  it did not use. A provider without an entry is now
+  reported only where it is in use (`hcl/providers.ts`). On the 26 dogfood
+  repos, the findings of this rule named 4,794 providers and now name 1,394;
+  264 of its 1,658 findings went away.
+- **A rule on provider versions goes by the name where it should go by the
+  source** — OPEN, LOW, silent passes and a false violation (found 2026-12-10
+  with the item above). `denyFloatingProviderVersion('aws')` says nothing in
+  the first two cases, and `('datadog')` is wrong in the last:
+  1. The root has `aws = { source = "acme/aws", version = "~> 1.0" }`, and a
+     module without a `terraform` block has an `aws_s3_bucket`, which is of
+     `hashicorp/aws`. The root's entry is found by its name. (Pre-existing;
+     since 2.5.1 also where another module has a `terraform` block, which was
+     reported for a provider it does not use.) The same goes for a module with
+     that entry that calls another, under a root without a `terraform` block.
+  2. `amazon = { source = "hashicorp/aws", … }` stands for `aws`, and an
+     override file gives `amazon` another source. (New in 2.5.1.)
+  3. An entry with another name for a provider that is not HashiCorp's:
+     `dd = { source = "DataDog/datadog" }`. If it floats, nothing is said,
+     unless a `datadog_…` resource is there (new in 2.5.1); with such a
+     resource it is reported as not pinned, also if it is (pre-existing).
+
+  Fix: judge each module by the source of what it uses, and let a rule name a
+  source.
 - **`pluvian init` lists modules outside `modules/` as roots** — OPEN, LOW,
   false violations (pre-existing; same round). For a root `.` that calls
   `./network` it writes `[".", "./network"]`, so the module is judged as a
