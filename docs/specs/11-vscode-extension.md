@@ -195,9 +195,11 @@ warnings, no upside for a single-engine product.)
 ## Deployment / distribution
 
 1. **Build:** `vsce package` (esbuild-bundled, `.vscodeignore`-trimmed VSIX).
-2. **Publish (CI):** dedicated workflow job — tagged releases run
-   `vsce publish` with `VSCE_PAT` from repo secrets, lockstep with the npm
-   release tag. Same gate discipline as `release.yml` (publish `needs: gate`).
+2. **Publish (CI):** `release.yml`, lockstep with the npm release tag. One job
+   builds and smoke-tests the VSIX with no token; `publish-marketplace`
+   (`VSCE_PAT`) and `publish-open-vsx` (`OVSX_PAT`) wait for the gate and
+   upload that same file. The tokens come from the `extension-stores`
+   environment.
 3. **Marketplace + Open VSX** (`ovsx publish`, separate token) — covers
    VSCodium, Cursor, and Windsurf users, which is where AI-Terraform authors
    disproportionately are.

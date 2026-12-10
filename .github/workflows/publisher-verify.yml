@@ -1,8 +1,11 @@
-# Publisher credential check — dispatchable, no repo checkout needed.
-# Run after creating or rotating VSCE_PAT / OVSX_PAT, and during the
-# Jan-2027 global-PAT deprecation migration (org-scoped → replacement
-# flow). Fails fast with a clear message if either token lacks publish
-# rights for the `erkos` namespace/publisher.
+# Publisher credential check, dispatchable. Run it after creating or rotating
+# VSCE_PAT / OVSX_PAT, and before a release. Each job fails with a clear
+# message if its token lacks publish rights for the `erkos`
+# publisher/namespace.
+#
+# Same shape as release.yml's publish jobs: one token per job, from the
+# `extension-stores` environment, and the tool from packages/vscode's lockfile
+# with no install script run. So it also tries that install on a runner.
 name: publisher-verify
 
 on:
@@ -12,18 +15,36 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  marketplace:
     runs-on: ubuntu-latest
+    environment: extension-stores
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
-      # vsce and ovsx are pinned exactly: this job runs with the publish
-      # tokens. Renovate bumps them (renovate.json customManagers), as in
-      # release.yml.
-      - run: npx --yes @vscode/vsce@4.1.1 verify-pat erkos
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: packages/vscode
+      - run: node_modules/.bin/vsce verify-pat erkos
+        working-directory: packages/vscode
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-      - run: npx --yes ovsx@1.4.0 verify-pat erkos
+
+  open-vsx:
+    runs-on: ubuntu-latest
+    environment: extension-stores
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: packages/vscode
+      - run: node_modules/.bin/ovsx verify-pat erkos
+        working-directory: packages/vscode
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}

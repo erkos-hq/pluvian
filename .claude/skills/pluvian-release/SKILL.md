@@ -113,8 +113,7 @@ package (which blocks consumers).
    no `packages/cli` command runs (CI's `vscode` job does). The
    extension's tests import the engine from `packages/cli/dist`, so they
    come after the CLI build above. `npm run package` overwrites the ignored
-   `pluvian-<version>.vsix`; never run `npm run publish` locally (it
-   uploads to the Marketplace).
+   `pluvian-<version>.vsix`. Never publish from a local machine.
 
    The `format:check` step is the one that bit the v0.2.0 release:
    running `prettier --check` from the repo root (or on a hand-picked
@@ -255,7 +254,9 @@ the version number. Check everything first:
    until it shows a run created after the dispatch (the previous run
    shows first), and wait on that one with
    `gh run watch <databaseId> --exit-status`. It checks `VSCE_PAT` and
-   `OVSX_PAT`, which the release's `publish-extension` job needs.
+   `OVSX_PAT`, which the release's `publish-marketplace` and
+   `publish-open-vsx` jobs need, and installs vsce and ovsx the way those
+   jobs do.
 6. The user has said to tag.
 
 Then tag that exact commit and push only the tag:
@@ -268,22 +269,21 @@ git push origin v<version>
 If the workflow's `gate` job fails on the tag, fix nothing by re-tagging:
 re-run the failed job (`gh run rerun <run-id> --failed`) when the failure
 is transient; otherwise the version number is spent, and the fix ships as
-the next patch version. The two publish jobs run in parallel after the
-gate, so an extension failure (an expired `VSCE_PAT` or `OVSX_PAT`) can
-leave npm published without the extension. A token failure does not
-spend the version: the verify steps fail before anything is published,
-so the user rotates the token, then `gh run rerun <run-id> --failed`
-re-runs only `publish-extension`. If `Publish to Open VSX` fails after
-`Publish to the Marketplace` succeeded, re-run the failed job the same
-way: both publish steps pass `--skip-duplicate` (`vsce publish` in
-`packages/vscode/scripts/package.mjs`, `ovsx publish` in `release.yml`),
-so the re-run skips a store that already has the version and goes on to
-the GitHub release. The re-run builds the VSIX again from the same commit,
-so Open VSX and the GitHub release get that rebuild, not the file the
-first run uploaded. A re-run uses the tagged commit's workflow and
-scripts, so this holds for every tag after `v2.5.0`; on `v2.5.0` or an
-older tag a re-run fails at the Marketplace step and the VSIX is not on
-the GitHub release yet: stop and ask the user. Never re-tag.
+the next patch version. The publish jobs run in parallel after the gate,
+so one target can fail while the others publish: an expired `VSCE_PAT`
+stops `publish-marketplace` alone. That does not spend the version: the
+user fixes the cause (rotates the token in the `extension-stores`
+environment, say), then `gh run rerun <run-id> --failed` re-runs only the
+failed job and `github-release`, which waits for both stores. The re-run
+takes the same VSIX or `dist/` the build job uploaded in the first attempt
+(GitHub keeps it 90 days unless the repository sets less; a re-run is
+possible for 30), and both store jobs pass `--skip-duplicate`, so a store
+that already has the version passes.
+
+A re-run uses the tagged commit's workflow. So this holds from the first
+tag after `v2.5.0` that carries the split jobs (DECISIONS 2026-12-10 —
+release); on `v2.5.0` or an older tag a re-run fails at the Marketplace
+step: stop and ask the user. Never re-tag.
 
 ## The version-bump is also a documentation update
 
@@ -310,35 +310,59 @@ The publish workflow uses **npm Trusted Publishing (OIDC)** — no stored
 `NPM_TOKEN`. npm exchanges the GitHub Actions OIDC token for a short-lived
 publish token at publish time. **`.github/workflows/release.yml` is the
 source of truth; read it, and never "sync" it to an older copy in this
-skill** (an earlier copy here said Node 24 and had no extension job). As of
-2.5.0 prep it has three jobs, all on Node 26, triggered by a `v*` tag:
+skill** (an earlier copy here said Node 24 and had no extension job). It has
+seven jobs, triggered by a `v*` tag; all but `github-release`, which needs no
+Node, run Node 26.
+
+**The rule behind the split: code that runs in a job can read that job's
+credentials, whatever the order of the steps.** So a job either runs
+dependency code or holds one credential, never both. Keep it that way;
+`repo-hygiene.test.ts` fails a workflow that does not, and compares the four
+publish jobs whole with a reviewed copy (`PUBLISH_JOBS`), so a change to one
+is made in both places.
+
+No credential (read-only token):
 
 - **`gate`** (from `packages/cli`): first fails unless the tag is
-  `v<version>` of both `package.json` files (on a commit after `v2.5.0`;
-  the tag still can never move, so checklist item 2 still comes first);
-  then `npm install`, typecheck, lint, `format:check`, unit, integration,
-  `coverage`, `check-docs`. Both publish jobs wait for it. It does not run
-  `test:corpus`, Semgrep, gitleaks or `npm audit`: those ran in `ci.yml` on
-  the commit being tagged.
-- **`publish`** (`permissions: id-token: write`): `npm install`,
-  `npm run build`, `npm publish --access public --provenance`.
-- **`publish-extension`**: verifies the Marketplace and Open VSX tokens
-  first (`VSCE_PAT`, `OVSX_PAT`; `@vscode/vsce` and `ovsx` pinned exactly),
-  builds the engine, packages and smoke-tests the VSIX
-  (`packages/vscode/scripts/package.mjs`, `smoke.mjs`); `npm run publish`
-  then packages it again from the same commit and publishes that file to
-  the Marketplace; the next steps publish the file `npm run publish` built
-  to Open VSX and attach it to the GitHub release (`gh release create
-  --generate-notes` when the release does not exist yet; best-effort).
-  When the Marketplace step uploads, the Marketplace, Open VSX and the
-  release get the same file. On a re-run (`gh run rerun --failed`) after
-  the Marketplace step succeeded, `npm run publish` builds again and vsce
-  skips the version the Marketplace already has, so Open VSX and the
-  GitHub release get a fresh build of the same commit and closure, not
-  the Marketplace's bytes.
+  `v<version>` of both `package.json` files (the tag still can never move,
+  so checklist item 2 comes first); then `npm install`, typecheck, lint,
+  `format:check`, unit, integration, `coverage`, `check-docs`. Every publish
+  job waits for it. It does not run `test:corpus`, Semgrep, gitleaks or
+  `npm audit`: those ran in `ci.yml` on the commit being tagged.
+- **`build-cli`**: `npm install`, `npm run build`; uploads `dist/`.
+- **`build-extension`**: builds the engine, then packages and smoke-tests the
+  VSIX (`packages/vscode/scripts/package.mjs`, `smoke.mjs`); uploads that
+  file.
 
-Its `publish` job still carries a comment reading "Node 24 → npm 11.x"
-above `node-version: '26'`: the value is right, the comment is old.
+One credential each, and what a build job uploaded, taken by its artifact
+ID (a name can be replaced by any job of the run; an ID cannot). Each download
+sets `merge-multiple: true`: without it a build job that outputs two IDs could
+write outside the download folder, over `package.json` or
+`node_modules/.bin/vsce`, through an artifact named `..`:
+
+- **`publish`** (`id-token: write`): checks out the tag, puts `dist/` in place,
+  copies the root README (what `prepack` does) and runs `npm publish
+  --ignore-scripts --access public --provenance`. No install. Do not change it
+  to publish a tarball from a build job: npm takes `publishConfig` (a proxy, a
+  CA) from the package.json inside the tarball before it signs in, so a
+  hijacked build dependency could read the sign-in.
+- **`publish-marketplace`** (`VSCE_PAT`) and **`publish-open-vsx`**
+  (`OVSX_PAT`): `npm ci --ignore-scripts` in `packages/vscode` (vsce and ovsx
+  are exact devDependencies there, with their own dependencies locked),
+  verify the token, publish the VSIX as it is.
+- **`github-release`** (`contents: write`): attaches the same VSIX, after both
+  stores (`gh release create --generate-notes` when the release does not
+  exist yet).
+
+The Marketplace, Open VSX and the GitHub release get the file the smoke test
+ran on, on a re-run too.
+
+**The two tokens belong in the GitHub environment `extension-stores`**
+(Settings → Environments), limited to the tag pattern `v*` and the branch
+`main` (the two dispatchable workflows run from `main`), and not among the
+repository secrets, which a workflow on any branch can read. A job with
+`environment:` still sees a repository secret of the same name, so the
+release works before they are moved; it is only less protected.
 
 Notes (each is a real failure mode — do not relearn):
 - **Trusted Publisher must be configured on npmjs.com** (Package → Settings →
@@ -358,7 +382,7 @@ Notes (each is a real failure mode — do not relearn):
   that bit the v1.9.24 first-GitHub-publish). Provenance *signing* still
   succeeds on Node 20 (sigstore uses the GitHub OIDC token directly, not the
   npm publish token), which masks the failure — don't be fooled by a signed
-  provenance statement followed by a 404. Every job in `release.yml` uses
+  provenance statement followed by a 404. Every `setup-node` step in `release.yml` uses
   `node-version: '26'` (v2.4.4 published with Node 26.13.1 and npm 11.20.0).
 - **No `NPM_TOKEN` / `.npmrc` write.** The old stored-token path wrote
   `//registry.npmjs.org/:_authToken=${NPM_TOKEN}` to `~/.npmrc`. With

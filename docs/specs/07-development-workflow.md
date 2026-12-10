@@ -173,7 +173,7 @@ jobs:
   # then typecheck/lint/format/test, staged `vsce package`, and a smoke
   # run of the BUNDLED engine against demo/ from the extracted VSIX.
   vscode:
-    steps: [checkout, setup-node, cli npm install + build, vscode gates + package + smoke]  # abridged
+    steps: [checkout, setup-node, cli npm install + build, vscode gates + package + smoke, npm ci --ignore-scripts + vsce/ovsx --version]  # abridged
 
   # Cross-OS parity (Windows/macOS) is a free native matrix on a public repo;
   # add `strategy: matrix: os: [ubuntu-latest, macos-latest, windows-latest]`
@@ -193,7 +193,11 @@ than in a lockfile generated on another OS, which makes `npm ci` reject an
 otherwise-valid lock. `npm install` honors the committed lockfile (still the
 source of truth, still committed) but tolerates that per-platform optional
 resolution; the prod deps (`@cdktf/hcl2json`, `jiti`) are unaffected either
-way. **Actions are digest-pinned** — a governance tool should not float
+way. The exception is the jobs that hold a publish token: they run
+`npm ci --ignore-scripts` in `packages/vscode`, so no package's install script
+runs beside the token, and the `vscode` job runs the same command last on
+every PR, so a lockfile it refuses fails here and not on a release tag.
+**Actions are digest-pinned** — a governance tool should not float
 its own CI on mutable tags, mirroring the `pluvian.json` no-`@latest` principle.
 `renovate.json` is configured (`config:recommended`; npm + `github-actions`
 managers, grouped; majors wait for dashboard approval) to bump the Actions and
@@ -203,11 +207,11 @@ DECISIONS 2026-12-09 — ci, Actions wait), and the weekly lock file maintenance
 below has npm resolve only versions at least 3 days old
 (`--before`; if npm cannot resolve that way, Renovate retries without it and
 says so on the PR; DECISIONS 2026-12-09 — ci), and a regex custom manager
-bumps the CLIs the workflows run with `npx --yes <package>@<x.y.z>` while a
-publish token is set (`@vscode/vsce`, `ovsx`, both pinned exactly); another
 bumps the Actions pinned in the CI examples users copy (`docs/user` and
 `ci-templates.ts`) in the same PR as the workflows' own (DECISIONS 2026-12-09
-— ci templates). Weekly lock file maintenance (Mondays before 4 am UTC)
+— ci templates). The tools that publish the extension (`@vscode/vsce`,
+`ovsx`) are exact devDependencies of `packages/vscode`, bumped in a PR of
+their own. Weekly lock file maintenance (Mondays before 4 am UTC)
 refreshes the lockfiles within the declared ranges, so a fix in a transitive
 dependency (such as ESLint's own `minimatch`) arrives without a direct bump.
 Every Action is pinned to a commit SHA with its version in a comment

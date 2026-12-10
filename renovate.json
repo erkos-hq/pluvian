@@ -17,15 +17,6 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "CLIs the workflows run with `npx --yes <package>@<x.y.z>` while a publish token is set (@vscode/vsce, ovsx): pinned exactly in the workflows, bumped here so the npm wait applies to them too",
-      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
-      "matchStrings": [
-        "npx --yes (?<depName>(?:@[a-z0-9-]+/)?[a-z0-9.-]+)@(?<currentValue>\\d+\\.\\d+\\.\\d+)\\s"
-      ],
-      "datasourceTemplate": "npm"
-    },
-    {
-      "customType": "regex",
       "description": "The GitHub Actions in the CI examples users copy (docs/user and the reference templates in ci-templates.ts), pinned like the workflows: `uses: <owner>/<repo>[/<path>]@<sha> # vX.Y.Z`. Grouped with the workflows' Actions and given the same wait (packageRules), and versioned as the github-actions manager versions them, so both move in one PR to the same version and repo-hygiene.test.ts keeps them equal",
       "managerFilePatterns": [
         "/^docs/user/.+\\.md$/",
@@ -63,7 +54,7 @@
       "commitMessagePrefix": "deps:"
     },
     {
-      "description": "One PR moves vsce in packages/vscode (which publishes) and in the workflows' npx pins (which verify the tokens) together, and ovsx with them",
+      "description": "The tools that publish the extension, pinned exactly in packages/vscode (the workflows run them from its lockfile): their own PR, apart from the other dev dependencies",
       "matchPackageNames": ["@vscode/vsce", "ovsx"],
       "groupName": "extension publish tools (vsce, ovsx)",
       "commitMessagePrefix": "deps:"

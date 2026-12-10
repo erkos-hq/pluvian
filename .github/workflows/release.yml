@@ -1,5 +1,24 @@
 # pluvian release — publish @erkos/pluvian to npm + the VS Code extension
-# to the Marketplace, on a vX.Y.Z tag.
+# to the Marketplace and Open VSX, on a vX.Y.Z tag.
+#
+#   gate ─────────────┬─> publish              npm sign-in (OIDC)
+#   build-cli ────────┘
+#   gate ─────────────┬─> publish-marketplace  VSCE_PAT        ─┬─> github-release
+#   build-extension ──┴─> publish-open-vsx     OVSX_PAT        ─┘   contents: write
+#
+# Code that runs in a job can read the credentials that job holds, whatever
+# the order of its steps. So the jobs that run dependency code (gate and the
+# two builds: install scripts, tsc, esbuild, vitest) hold none, and each
+# publish job holds one and runs only the tool that needs it, on what a build
+# job uploaded. tests/integration/repo-hygiene.test.ts compares the publish
+# jobs whole with a reviewed copy: change both.
+#
+# Each upload is taken by its artifact ID, not by name: any job of the run can
+# replace an artifact under the same name, but the replacement has another ID.
+# The build job still chooses what it outputs as the ID, and given two IDs (or
+# none) download-artifact makes a folder per artifact, named after it: one
+# called `..` would land outside `path`, on package.json or node_modules/.bin.
+# `merge-multiple: true` keeps every artifact inside `path`.
 #
 # npm uses Trusted Publishing (OIDC) — NO stored NPM_TOKEN. The GitHub
 # Actions OIDC token is exchanged for a short-lived npm publish token at
@@ -8,9 +27,11 @@
 # (see .claude/skills/pluvian-release/SKILL.md — a mismatch surfaces only at
 # publish time as ENEEDAUTH).
 #
-# The extension publishes with VSCE_PAT (Marketplace has no OIDC flow yet —
-# and note global-scope PATs are deprecated 2027-01-27; rotate via the
-# dispatchable publisher-verify.yml workflow when the time comes).
+# The extension publishes with VSCE_PAT and OVSX_PAT, from the GitHub
+# environment `extension-stores` (global-scope Marketplace PATs stop working
+# 2027-01-27; check the tokens with the dispatchable publisher-verify.yml).
+# Both stores also take an OIDC sign-in instead of a token since late 2026
+# (`vsce publish --oidc`, `ovsx publish --trusted-publishing`): not used yet.
 #
 # The repo is PUBLIC on GitHub → `--provenance` works (sigstore attestation
 # on the npm page). This was E422-blocked on the old private GitLab repo.
@@ -24,8 +45,8 @@ permissions:
   contents: read
 
 jobs:
-  # Correctness gate — mirrors ci.yml's `test` job. publish runs ONLY after
-  # this passes, so a tag pushed with a failing check does NOT ship to npm.
+  # Correctness gate — mirrors ci.yml's `test` job. Every publish job runs ONLY
+  # after this passes, so a tag pushed with a failing check ships nowhere.
   # (Security scans — audit/semgrep/gitleaks — run on every push to main and
   # PR via ci.yml; a tag points at an already-merged, already-scanned commit,
   # so they're not re-run here. ci.yml does not fire on tags.)
@@ -43,10 +64,9 @@ jobs:
           node-version: '26'
           cache: npm
           cache-dependency-path: packages/cli/package-lock.json
-      # The tag must name the version both packages carry. Without this, a
-      # tag on a commit whose version is already published lets the
-      # extension job skip both stores (--skip-duplicate) and attach that
-      # old version's VSIX to the new tag's GitHub release.
+      # The tag must name the version both packages carry: npm publishes the
+      # version in package.json whatever the tag says, and --skip-duplicate
+      # would let a tag on an already-published commit pass both stores.
       - name: The tag matches both package versions
         run: |
           cli="v$(node -p 'require("./package.json").version')"
@@ -64,13 +84,76 @@ jobs:
       - run: npm run coverage
       - run: npm run check-docs
 
+  # The compiled engine for npm: dist/ and nothing else. The rest of the
+  # package, package.json above all, comes from the tagged commit in `publish`.
+  build-cli:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/cli
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: cli-dist
+          path: packages/cli/dist
+          if-no-files-found: error
+
+  # The VSIX (the extension face of the same engine, spec 11 P3): packaged
+  # from the staged closure (packages/vscode/scripts/package.mjs), smoke-tested,
+  # then uploaded. Both stores and the GitHub release get this file.
+  build-extension:
+    runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      # Engine first: the file:../cli link resolves deps + types from it.
+      - name: Install + build engine package
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+        working-directory: packages/cli
+      - name: Package + smoke the extension
+        run: |
+          npm install --no-audit --no-fund
+          npm run package
+          npm run smoke
+        working-directory: packages/vscode
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: vsix
+          path: packages/vscode/pluvian-*.vsix
+          if-no-files-found: error
+
+  # npm: the tagged commit plus the dist/ built above. No install, and no
+  # package script runs (`--ignore-scripts`), so npm is the only tool here.
+  # Why not publish a tarball the build made: npm takes `publishConfig` from the
+  # package.json inside it, a proxy and a CA included, before it signs in, so a
+  # hijacked build dependency could read the sign-in through its own proxy.
   publish:
-    needs: [gate]
+    needs: [gate, build-cli]
     runs-on: ubuntu-latest
     # REQUIRED for npm trusted publishing (OIDC) — without `id-token: write`
     # the OIDC token isn't issued and `npm publish` fails auth.
     permissions:
-      contents: read
+      contents: read # checkout
       id-token: write
     # No `environment:` — keeps the OIDC claim matching the simplest npm
     # trusted-publisher config (owner + repo + workflow, no environment pin).
@@ -85,33 +168,37 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          # Node 24 → npm 11.x. Trusted publishing (the OIDC → publish-token
-          # exchange) REQUIRES npm CLI ≥ 11.5.1; Node 20 ships npm 10.x, which
-          # is too old — the exchange silently fails and the PUT goes anonymous
-          # → 404 "not in this registry". (Provenance signing still worked on
-          # Node 20 because sigstore uses the GitHub OIDC token directly, not
-          # the npm publish token — masking the failure.)
+          # Trusted publishing (the OIDC → publish-token exchange) REQUIRES
+          # npm CLI ≥ 11.5.1; Node 26 ships npm 11.x. Node 20 ships npm 10.x,
+          # which is too old — the exchange silently fails and the PUT goes
+          # anonymous → 404 "not in this registry". (Provenance signing still
+          # worked on Node 20 because sigstore uses the GitHub OIDC token
+          # directly, not the npm publish token — masking the failure.)
           node-version: '26'
           registry-url: 'https://registry.npmjs.org'
-          cache: npm
-          cache-dependency-path: packages/cli/package-lock.json
-      - run: npm install --no-audit --no-fund
-      - run: npm run build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-cli.outputs.artifact-id }}
+          merge-multiple: true
+          path: packages/cli/dist
+      # What package.json's `prepack` does, which --ignore-scripts skips.
+      - run: cp ../../README.md README.md
       # Public repo → sigstore provenance attestation lands on the npm page.
-      - run: npm publish --access public --provenance
+      - run: npm publish --ignore-scripts --access public --provenance
 
-  # VS Code Marketplace — the extension face of the same engine (spec 11
-  # P3). Lockstep with the npm publish: same tag, same version, runs in
-  # parallel (independent targets; both gated). The staged-closure VSIX
-  # (scripts/package.mjs) is packaged + smoke-tested here; the publish step
-  # (`npm run publish`) packages it again from the same commit and uploads
-  # that file with `vsce publish --packagePath` (never `--no-dependencies`,
-  # which drops node_modules: see package.mjs).
-  publish-extension:
-    needs: [gate]
+  # VS Code Marketplace. Lockstep with the npm publish: same tag, same
+  # version, in parallel (independent targets; all gated). vsce comes from
+  # packages/vscode/package-lock.json, its own dependencies included, with no
+  # install script run. `--packagePath` uploads the file as it is (never
+  # `--no-dependencies`, which drops node_modules: see package.mjs).
+  # `--skip-duplicate`: a re-run skips a version the store already has.
+  publish-marketplace:
+    needs: [gate, build-extension]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write # attach the VSIX to the GitHub release
+    environment: extension-stores
+    defaults:
+      run:
+        working-directory: packages/vscode
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -119,66 +206,70 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
-          cache: npm
-          cache-dependency-path: |
-            packages/cli/package-lock.json
-            packages/vscode/package-lock.json
-      # Fail fast on credential problems (rotation, deprecation) before
-      # any heavy work — org-scoped-vs-global PAT verdict lands here too.
-      # vsce and ovsx are pinned exactly: these steps run with the publish
-      # tokens, and a floating version would run whatever was published
-      # last. Renovate bumps every `npx --yes <package>@<x.y.z>` here
-      # (renovate.json customManagers, after its 3-day npm wait), vsce in
-      # one group with packages/vscode's own vsce, which publishes.
-      - name: Verify marketplace credentials
-        run: npx --yes @vscode/vsce@4.1.1 verify-pat erkos
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-extension.outputs.artifact-id }}
+          merge-multiple: true
+          path: packages/vscode/vsix
+      - name: Verify the Marketplace token
+        run: node_modules/.bin/vsce verify-pat erkos
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-      - name: Verify Open VSX credentials
-        run: npx --yes ovsx@1.4.0 verify-pat erkos
-        env:
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
-      # Engine first: the file:../cli link resolves deps + types from it.
-      - name: Install + build engine package
-        run: |
-          npm install --no-audit --no-fund
-          npm run build
-        working-directory: packages/cli
-      - name: Package + smoke the extension
-        run: |
-          npm install --no-audit --no-fund
-          npm run package
-          npm run smoke
-        working-directory: packages/vscode
-      # Both publish steps pass --skip-duplicate: when a later step fails,
-      # `gh run rerun <run-id> --failed` skips a store that already has this
-      # version and goes on, instead of failing on it.
       - name: Publish to the Marketplace
-        run: npm run publish
-        working-directory: packages/vscode
+        run: node_modules/.bin/vsce publish --packagePath "vsix/pluvian-${GITHUB_REF_NAME#v}.vsix" --skip-duplicate
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-      # Open VSX (Cursor / Windsurf / VSCodium reach): publishes the file
-      # `npm run publish` just built from this commit, never one vsce
-      # repackages (the --no-dependencies lesson); ovsx takes the path. When
-      # the Marketplace step uploads, this is that file; on a re-run after it
-      # succeeded, vsce skips the version the Marketplace already has, so
-      # Open VSX gets a fresh build of the same commit and closure.
-      - name: Publish to Open VSX
-        run: |
-          vsix="pluvian-$(node -p 'require("./package.json").version').vsix"
-          npx --yes ovsx@1.4.0 publish "$vsix" --skip-duplicate
+
+  # Open VSX (Cursor / Windsurf / VSCodium reach): the same file, with ovsx
+  # from the same lockfile. ovsx takes the path as an argument.
+  publish-open-vsx:
+    needs: [gate, build-extension]
+    runs-on: ubuntu-latest
+    environment: extension-stores
+    defaults:
+      run:
         working-directory: packages/vscode
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-extension.outputs.artifact-id }}
+          merge-multiple: true
+          path: packages/vscode/vsix
+      - name: Verify the Open VSX token
+        run: node_modules/.bin/ovsx verify-pat erkos
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
-      # Best-effort side-loading artifact on the GitHub release.
+      - name: Publish to Open VSX
+        run: node_modules/.bin/ovsx publish "vsix/pluvian-${GITHUB_REF_NAME#v}.vsix" --skip-duplicate
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+
+  # The same VSIX on the GitHub release, for side-loading. Nothing waits for
+  # this job, so a failure shows and can be re-run on its own.
+  github-release:
+    needs: [gate, build-extension, publish-marketplace, publish-open-vsx]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release, attach the VSIX
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-extension.outputs.artifact-id }}
+          merge-multiple: true
+          path: vsix
       - name: Attach VSIX to the GitHub release
         run: |
-          vsix="pluvian-$(node -p 'require("./package.json").version').vsix"
+          vsix="vsix/pluvian-${GITHUB_REF_NAME#v}.vsix"
           gh release upload "$GITHUB_REF_NAME" "$vsix" --clobber ||
             gh release create "$GITHUB_REF_NAME" --generate-notes "$vsix"
-        working-directory: packages/vscode
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }} # not the git remote of the directory
-        continue-on-error: true
+          GH_REPO: ${{ github.repository }} # there is no checkout to read it from
