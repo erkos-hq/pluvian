@@ -29,11 +29,18 @@ const project = (config?: unknown): string => {
   return dir
 }
 
-const run = (dir: string, args: string[]) => {
+const run = (
+  dir: string,
+  args: string[],
+  extra: Record<string, string | undefined> = {},
+) => {
   const env = { ...process.env }
   for (const k of Object.keys(env))
     if (k.startsWith('PLUVIAN_') || k.toLowerCase().startsWith('npm_'))
       delete env[k]
+  for (const [k, v] of Object.entries(extra))
+    if (v === undefined) delete env[k]
+    else env[k] = v
   const r = spawnSync(process.execPath, [JITI, MAIN, ...args], {
     cwd: dir,
     env,
@@ -133,4 +140,25 @@ describe('init output never points at an unversioned or unshipped thing', () => 
       expect(r.stderr).toContain('\\x1b]0;ARGPWN')
     },
   )
+})
+
+// The GitHub Actions template has no step of its own for the approval signal:
+// it relies on pluvian appending it to $GITHUB_ENV (src/cli/main.ts).
+describe('the approval signal on GitHub Actions (end-to-end)', () => {
+  it('appends PLUVIAN_REQUIRES_APPROVAL to $GITHUB_ENV, once', () => {
+    const dir = project()
+    fs.cpSync(path.join(CLI_ROOT, '..', '..', 'demo'), dir, { recursive: true })
+    const githubEnv = path.join(dir, 'github-env')
+    fs.writeFileSync(githubEnv, '')
+    const r = run(dir, ['check'], {
+      CI: 'true',
+      GITHUB_ACTIONS: 'true',
+      GITHUB_ENV: githubEnv,
+      GITLAB_CI: undefined,
+    })
+    expect([0, 1], r.stderr).toContain(r.code)
+    expect(fs.readFileSync(githubEnv, 'utf8')).toBe(
+      'PLUVIAN_REQUIRES_APPROVAL=false\n',
+    )
+  })
 })

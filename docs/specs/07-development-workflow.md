@@ -154,6 +154,7 @@ jobs:
     steps:
       # every Action pinned to a commit SHA, its version in the comment
       - uses: actions/checkout@<sha> # v7.0.1
+        with: { persist-credentials: false }   # later steps do not get the token
       - uses: actions/setup-node@<sha> # v7.2.0
         with: { node-version: '26', cache: npm, cache-dependency-path: packages/cli/package-lock.json }
       - run: npm install --no-audit --no-fund
