@@ -333,6 +333,13 @@ export interface NormalizedTerraformSettings {
   /** In the order of the files. Without a backend in any, Terraform keeps the
    *  state in a local file: `denyLocalBackend` flags it. */
   readonly blocks: readonly NormalizedTerraformBlock[]
+  /** The providers its resources, data sources and the like are of, by the name
+   *  they have in the directory. One that is only in `requiredProviders` is not
+   *  in here. */
+  readonly providers: ReadonlySet<string>
+  /** A module with no instances (`count = 0`). No rule looks at what it says,
+   *  but Terraform installs its providers all the same. */
+  readonly off?: boolean
   /** The first block's, or the directory when there is no block. */
   readonly file: string
   readonly line: number
@@ -344,7 +351,8 @@ export interface NormalizedTerraformSettings {
  * the root only.
  */
 export interface NormalizedRootSettings extends NormalizedTerraformSettings {
-  /** At any depth: one for each call of a module with a `terraform` block. */
+  /** At any depth: one for each call of a module that is read, also of one
+   *  without a `terraform` block. Of those that are off, one per directory. */
   readonly modules: readonly NormalizedTerraformSettings[]
 }
 

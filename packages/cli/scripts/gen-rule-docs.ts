@@ -110,7 +110,7 @@ function renderCondition(c: Condition): string {
     case 'requireExactTerraformVersion':
       return 'Require an exact `terraform.required_version` pin (`= X.Y.Z`)'
     case 'denyFloatingProviderVersion':
-      return `Require pinned versions for providers: ${list(c.names)}`
+      return `Require pinned versions for these providers, where in use: ${list(c.names)}`
     case 'requireEncryptedBackend':
       return 'Require a declared + encrypted state backend'
     case 'denyLocalBackend':

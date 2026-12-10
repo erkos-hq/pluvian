@@ -159,8 +159,9 @@ export type Condition =
   | { readonly kind: 'requireExactTerraformVersion' }
   // Settings-surface: the named providers' `required_providers` version
   // constraints must be pinned (`=` exact or `~>` pessimistic — both block a
-  // major-version drift). A floating constraint (bare, `>=`, `>`) or an
-  // absent provider entry is the violation. Evaluated in the settings pass.
+  // major-version drift). A floating constraint (bare, `>=`, `>`) is the
+  // violation, or an absent entry of a provider that is in use. Evaluated in
+  // the settings pass.
   | { readonly kind: 'denyFloatingProviderVersion'; readonly names: string[] }
   // Settings-surface: a declared state backend must be encrypted. Flags one whose
   // `encrypt` is not literally true; no backend passes (`denyLocalBackend` asks
@@ -627,13 +628,22 @@ export class RuleBuilder {
   /**
    * Flag the named providers whose `required_providers` version constraint is
    * floating (bare, `>=`, `>`) or absent. `=` (exact) and `~>` (pessimistic —
-   * blocks a major bump) pass. An absent provider entry is a violation (the
-   * provider is not pinned at all). A pin in the root counts for the local
-   * modules it calls, if it is for the same `source`. Pass provider names as
-   * strings (e.g. `'aws'`, `'google'`) — they're the keys under
-   * `required_providers`.
+   * blocks a major bump) pass. An absent provider entry is a violation where
+   * the provider is in use (a resource, data source, `provider` block or the
+   * like); one that is not in use needs no version. A pin in the root counts
+   * for the local modules it calls, if it is for the same `source`. Pass
+   * provider names as strings (e.g. `'aws'`, `'google'`) — they're the keys
+   * under `required_providers`.
    */
   denyFloatingProviderVersion(...names: (string & {})[]): this {
+    // One that no provider can have is never in use: the rule would always pass.
+    for (const name of names) {
+      if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(name)) {
+        this._problems.push(
+          `.denyFloatingProviderVersion() needs names as in required_providers, such as "aws" (got "${name}")`,
+        )
+      }
+    }
     this._conditions.push({ kind: 'denyFloatingProviderVersion', names })
     return this
   }

@@ -1537,6 +1537,305 @@ describe("parseTf — a finding's line is the block's own", () => {
     )
   })
 
+  // Whether a provider is in use decides if it must be pinned.
+  describe('the providers in use', () => {
+    const used = (files: Record<string, string>) => usedIn(scratch(files))
+    const usedIn = async (dir: string) => {
+      const r = await parseTf(dir, dir)
+      if (!r.ok) throw new Error(JSON.stringify(r.error))
+      const { settings } = r.value
+      return [settings, ...settings.modules].map(
+        (s) => (s.off ? 'off: ' : '') + [...s.providers].sort().join(' '),
+      )
+    }
+    const call = (label: string, source: string, more = '') =>
+      `module "${label}" {\n  source = "${source}"\n${more}}\n`
+
+    it('are those of all files of a directory, for each module', async () => {
+      expect(
+        await used({
+          'a.tf': `provider "aws" {\n}\n${call('m', './m')}`,
+          'b.tf': 'data "google_project" "p" {\n}\n',
+          'm/main.tf': `resource "azurerm_x" "y" {\n}\n${call('n', '../n')}`,
+          'n/main.tf': 'resource "random_id" "r" {\n}\n',
+        }),
+      ).toEqual(['aws google', 'azurerm', 'random'])
+    })
+
+    it('are of every block of every file, also of an override file', async () => {
+      const both = (first: string, second: string) =>
+        used({ 'main.tf': `${first}\n${second}\n`, 'n/a.tf': '' })
+      const check = (label: string, type: string) =>
+        `check "${label}" {\n  data "${type}" "d" {\n  }\n}`
+      expect(await both(call('a', 'a/b/c'), call('b', 'a/b/aws'))).toEqual([
+        'aws c',
+      ])
+      expect(
+        await both(
+          'import {\n  to = x_y.z\n  id = "z"\n}',
+          'import {\n  to = aws_x.y\n  id = "y"\n}',
+        ),
+      ).toEqual(['aws x'])
+      expect(
+        await both(
+          'removed {\n  from = x_y.z\n}',
+          'removed {\n  from = aws_x.y\n}',
+        ),
+      ).toEqual(['aws x'])
+      expect(await both(check('a', 'x_y'), check('b', 'aws_x'))).toEqual([
+        'aws x',
+      ])
+      expect(
+        await both(
+          'resource "x_y" "a" {\n}',
+          'resource "x_y" "b" {\n  provider = aws\n}',
+        ),
+      ).toEqual(['aws x'])
+      expect(
+        await used({
+          'main.tf': 'resource "x_y" "z" {\n}\n',
+          'x_override.tf': 'resource "x_y" "z" {\n  provider = aws\n}\n',
+        }),
+      ).toEqual(['aws x'])
+      expect(
+        await used({
+          'main.tf': call('m', './m'),
+          'm/a.tf': 'resource "aws_x" "y" {\n}\n',
+          'm/b.tf': 'resource "x_y" "z" {\n}\n',
+        }),
+      ).toEqual(['', 'aws x'])
+    })
+
+    // Terraform installs its providers all the same.
+    describe('of a module that is off', () => {
+      const OFF = '  count = 0\n'
+      const files = (more: string) => ({
+        'main.tf': `variable "n" {\n  default = 0\n}\n${call('m', './m', more)}`,
+        'm/main.tf': `resource "google_x" "y" {\n}\n${call('n', '../n')}`,
+        'n/main.tf': `resource "azurerm_x" "y" {\n}\n${call('far', 'a/b/aws')}`,
+      })
+
+      it.each([OFF, '  count = var.n\n', '  for_each = toset([])\n'])(
+        'count, and those of the modules it calls: %j',
+        async (more) => {
+          expect(await used(files(more))).toEqual([
+            '',
+            'off: google',
+            'off: aws azurerm',
+          ])
+        },
+      )
+
+      it('are not off in one that is on', async () => {
+        expect(await used(files(''))).toEqual(['', 'google', 'aws azurerm'])
+        expect(
+          await used({ ...files(''), 'm/main.tf': call('n', '../n', OFF) }),
+        ).toEqual(['', '', 'off: aws azurerm'])
+      })
+
+      // Which call it is makes no difference, so a directory is read once.
+      it('are there once, however many calls there are', async () => {
+        expect(
+          await used({
+            ...files(OFF),
+            'b.tf': call('b', './m', OFF) + call('c', './n', OFF),
+            'n/main.tf': call('back', '../m'),
+          }),
+        ).toEqual(['', 'off: google', 'off: '])
+      })
+
+      // Each of these was left out by a fault that no other test caught.
+      it('are read from all its files and calls, with its pins', async () => {
+        const pin = (name: string) =>
+          `terraform {\n  required_providers {\n    ${name} = { version = "~> 5.0" }\n  }\n}\n`
+        const dir = scratch({
+          'main.tf': call('m', './m', OFF) + call('far', 'a/b/c', OFF),
+          'm/calls.tf': call('n', '../n') + call('o', '../o', OFF),
+          'm/main.tf': 'resource "aws_x" "y" {\n}\n',
+          'm/more.tf': `resource "google_x" "y" {\n}\n${call('p', '../p')}`,
+          'm/versions.tf': pin('aws'),
+          'm/x_override.tf': pin('google'),
+          'n/main.tf': 'resource "n_x" "y" {\n}\n',
+          'o/main.tf': 'resource "o_x" "y" {\n}\n',
+          'p/main.tf': 'resource "p_x" "y" {\n}\n',
+          'a/b/c/main.tf': 'resource "c_x" "y" {\n}\n',
+        })
+        const r = await parseTf(dir, dir)
+        if (!r.ok) throw new Error(JSON.stringify(r.error))
+        const { modules } = r.value.settings
+        expect(modules.map((s) => [...s.providers].sort().join(' '))).toEqual([
+          'aws google',
+          'n',
+          'o',
+          'p',
+        ])
+        expect(modules[0]?.blocks.map((b) => [b.file, b.override])).toEqual([
+          ['m/versions.tf', false],
+          ['m/x_override.tf', true],
+        ])
+      })
+
+      it('are not those of a directory outside the project', async () => {
+        const dir = scratch({
+          'root/main.tf': call('m', '../out', OFF),
+          'out/main.tf': 'resource "aws_x" "y" {\n}\n',
+        })
+        const root = path.join(dir, 'root')
+        const inside = await parseTf(root, dir)
+        expect(inside.ok && inside.value.settings.modules).toHaveLength(1)
+        const outside = await parseTf(root, root)
+        expect(outside.ok && outside.value.settings.modules).toEqual([])
+      })
+
+      // Each way through the links is another path to the same directory.
+      it('are read once where links lead back to it', async () => {
+        const dir = scratch({
+          'main.tf': call('m', './m', OFF),
+          'm/main.tf': `${call('a', './up/m')}${call('b', './up2/m')}`,
+        })
+        fs.symlinkSync('..', path.join(dir, 'm/up'))
+        fs.symlinkSync('..', path.join(dir, 'm/up2'))
+        const r = await parseTf(dir, dir)
+        expect(r.ok && r.value.settings.modules).toHaveLength(1)
+      })
+
+      // `../n` is another directory from each of the two.
+      it.each([
+        ['a', 'b'],
+        ['b', 'a'],
+      ])('are read by each path to it, in any order', async (one, other) => {
+        const dir = scratch({
+          'main.tf':
+            call(one, './x/link', OFF) + call(other, './shared/m', OFF),
+          'shared/m/main.tf': call('n', '../n'),
+          'shared/n/main.tf': 'resource "aws_x" "y" {\n}\n',
+          'x/n/main.tf': 'resource "google_x" "y" {\n}\n',
+        })
+        fs.symlinkSync('../shared/m', path.join(dir, 'x/link'))
+        expect(
+          (await usedIn(dir)).filter((names) => names !== 'off: ').sort(),
+        ).toEqual(['', 'off: aws', 'off: google'])
+      })
+
+      it('are all that is read of it', async () => {
+        const dir = scratch({
+          'main.tf':
+            call('off', './m', OFF) +
+            call('far', 'a/b/aws', OFF) +
+            call('gone', './gone', OFF) +
+            call('out', '../../out', OFF) +
+            call('file', './main.tf', OFF),
+          'm/main.tf': `# pluvian:ignore: x\nresource "aws_vpc" "v" {\n}\noutput "o" {\n  value = 1\n}\n${call('n', 'a/b/c')}${call('l', '../n')}`,
+          'n/main.tf': 'resource "aws_vpc" "v" {\n}\n',
+        })
+        const r = await parseTf(dir, dir)
+        if (!r.ok) throw new Error(JSON.stringify(r.error))
+        expect(r.value).toMatchObject({
+          resources: [],
+          outputs: [],
+          skips: [],
+          ignores: [],
+        })
+        const labels = r.value.moduleCalls.map((m) => m.label).sort()
+        expect(labels).toEqual(['far', 'file', 'gone', 'off', 'out'])
+      })
+
+      it.each([
+        ['m', OFF],
+        ['n', OFF],
+        ['n', '  for_each = {}\n'],
+      ])('stop the check if %s cannot be parsed: %j', async (m, more) => {
+        const dir = scratch({ ...files(more), [`${m}/bad.tf`]: 'resource {{' })
+        const r = await parseTf(dir, dir)
+        expect(r).toMatchObject({ ok: false, error: { kind: 'ParseFailed' } })
+      })
+    })
+
+    // Terraform refuses such a file: no name to read, and no crash.
+    it.each([
+      'resource "x_y" "z" {\n  provider = { toString = 1 }\n}\n',
+      'resource "x_y" "z" {\n  provider {\n    toString = 1\n  }\n}\n',
+      'import {\n  to = { toString = 1 }\n  id = "x"\n}\nresource "x_y" "z" {\n}\n',
+      'removed {\n  from = { toString = 1 }\n}\nresource "x_y" "z" {\n}\n',
+      'module "m" {\n  source = "a/b/x"\n  providers = {\n    aws = { toString = 1 }\n  }\n}\n',
+    ])('are none where the name is no text: %j', async (text) => {
+      expect(await used({ 'main.tf': text })).toEqual(['x'])
+    })
+
+    it.each([
+      ['a file', './main.tf'],
+      ['below a file', './main.tf/m'],
+      ['a loop of links', './loop'],
+      ['a name that is too long', `./${'x'.repeat(300)}`],
+      ['no name of a file', './m\\u0000'],
+    ])('a module whose source is %s is not found', async (_, source) => {
+      const dir = scratch({
+        'main.tf': call('m', source) + call('off', source, '  count = 0\n'),
+      })
+      fs.symlinkSync('loop', path.join(dir, 'loop'))
+      const r = await parseTf(dir, dir)
+      expect(
+        r.ok && r.value.skips.map((s) => `${s.label}: ${s.reason}`),
+      ).toEqual(['m: module path not found'])
+    })
+
+    // Permissions do not stop root.
+    it.skipIf(process.getuid?.() === 0)(
+      'a module in a directory that cannot be read is an error',
+      async () => {
+        const dir = scratch({ 'main.tf': call('m', './m'), 'm/main.tf': '' })
+        fs.chmodSync(path.join(dir, 'm'), 0)
+        try {
+          const error = { kind: 'ParseFailed', file: path.join(dir, 'm') }
+          expect(await parseTf(dir, dir)).toMatchObject({ ok: false, error })
+        } finally {
+          fs.chmodSync(path.join(dir, 'm'), 0o755)
+        }
+      },
+    )
+
+    // It is reported as not followed. What it is called can say what it uses.
+    it.each([
+      ['terraform-aws-modules/vpc/aws', 'aws'],
+      ['a/b/google//modules/c', 'google'],
+      ['app.terraform.io/a/b/azurerm', 'azurerm'],
+      ['tf.example.com:8443/a/b/azurerm', 'azurerm'],
+      ['git::https://example.com/a/terraform-aws-vpc.git//x?ref=v1', 'aws'],
+      ['git@github.com:a/terraform-google-x.git', 'google'],
+      ['github.com/a/terraform-azurerm-x', 'azurerm'],
+      ['github.com/terraform-aws-modules/terraform-google-x', 'aws google'],
+      ['github.com/a/terraform-google', 'google'],
+      ['git::https://example.com/a/terraform-google.git?ref=v1', 'google'],
+      ['git@github.com:terraform-google-modules/net.git', 'google'],
+      ['terraform-google-modules/x/null', 'google null'],
+      ['github.com/a/b?ref=fix/terraform-google-x', ''],
+      ['github.com/a/my-terraform-google-x', ''],
+      ['github.com/a/b/google-net', ''],
+      ['github.com/a/b/google', ''],
+      // GitLab has a registry, and GitHub Enterprise another host.
+      ['gitlab.com/a/b/google', 'google'],
+      ['github.company.com/a/b/google', 'google'],
+      ['tf.example.com/a/b/google-net', ''],
+      ['tf.example.com/a/b/google?x=1', 'google'],
+      ['github.com/terraform-google/net', 'google'],
+      ['bitbucket.org/a/b/google', ''],
+      ['github.com/a/aws', ''],
+      ['git@github.com:a/b/aws', ''],
+      ['https://example.com/a/b/aws', ''],
+      ['/a/b/aws', ''],
+      ['./my/terraform-aws-x', ''],
+      ['../b/aws', ''],
+      ['../b/terraform-aws-x', ''],
+    ])('of a module at %s that is not followed: %j', async (source, names) => {
+      const main = call('m', source)
+      expect(await used({ 'main.tf': main })).toEqual([names])
+      // The directory that calls it uses them, as with its own resources.
+      expect(
+        await used({ 'main.tf': call('m', './m'), 'm/main.tf': main }),
+      ).toEqual(['', names])
+    })
+  })
+
   // Without one the rules on it were skipped when a module had such a block.
   it('a root without a `terraform` block has an entry', async () => {
     const dir = scratch({

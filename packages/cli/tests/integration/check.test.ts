@@ -599,6 +599,20 @@ describe('check (end-to-end)', () => {
     ])
   })
 
+  it('asks for a pinned version only of the providers in use', async () => {
+    // `soc2` names aws, google and azurerm: a project on one of them could not
+    // pass it.
+    const r = await check(fixture('terraform-providers'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(
+      r.value.violations.map((v) => `${v.file}:${v.line} ${v.detail ?? ''}`),
+    ).toEqual([
+      'two-clouds/main.tf:3 floating/absent provider version constraints: google (not pinned in required_providers)',
+    ])
+    expect(r.value.couldNotEvaluate).toEqual([])
+  })
+
   it('flags a connection block that hardcodes a secret (#18)', async () => {
     // The "bad" instance has a plaintext private_key + password in its
     // connection block; the "good" one references var.ssh_key.

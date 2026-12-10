@@ -225,6 +225,65 @@ backend now passes also when a module it calls declares one that is not encrypte
 you also run Terraform in the directory of a module, list it in `terraform` in
 `pluvian.json`: only there is its backend checked.
 
+### Fixed — a provider that is not in use counted as not pinned
+
+`denyFloatingProviderVersion('aws', 'google', 'azurerm')`, as in `soc2`, reported an
+AWS-only project for having no version of `google` and `azurerm`. A project on one
+cloud could not pass `soc2` without listing providers it does not use.
+
+- A provider that is not in `required_providers` is now reported only if it is in use:
+  the directory has something of it (a resource, a data source, a `provider` block, an
+  import and the like), or hands it to a module in `providers = { … }`. One that is in
+  `required_providers` with a version that floats is reported whether it is in use or
+  not, as Terraform installs it.
+- A root is also asked for the providers of the local modules it calls, unless the
+  module pins them. That includes a module that is off (`count = 0`, or an empty
+  `for_each`): Terraform installs its providers too.
+- pluvian does not read a module from a registry or Git. It goes by the address:
+  `terraform-aws-modules/vpc/aws` and `github.com/acme/terraform-aws-vpc` use `aws`.
+- An entry for one of HashiCorp's providers counts by its source too, not only by its
+  name: `amazon = { source = "hashicorp/aws", version = "~> 5.0" }` pins `aws`, also
+  beside an entry `aws` with a version that floats. Terraform applies both.
+- A name that no provider can have, such as `'AWS'` or `'hashicorp/aws'`, is now an
+  error in the spec (exit code 2). With such a name the rule always failed; now it
+  would always pass.
+- A local module whose `source` is a file, not a directory, stopped the check with
+  `ENOTDIR`. It is now reported as not found, like a path that does not exist.
+
+**Before you upgrade:** a check that failed can pass, and findings can name fewer
+providers than before.
+
+- Remove the ignore comments you wrote for this false alarm. They would now waive a
+  real finding on their block.
+- Check the names in your own rules. A rule that says `'azure'` or `'gcp'`, not the
+  provider's name (`azurerm`, `google`), failed on every project without such an entry.
+  Now it passes on every project that does not use that name.
+- An unpinned provider is no longer reported where pluvian does not see that it is in
+  use: only in a registry or Git module whose address does not name it in one of the
+  two forms above; only in a local module that cannot be read (a path that does not
+  exist or is outside the project); or only in a `.tf.json` or a test file, which
+  pluvian does not read. The `pluvian.module-following` note still names each module
+  that is not read, unless it is off. To have the version checked, add the provider to
+  `required_providers`.
+- The same goes for an entry that floats and has another name than your rule, if it is
+  not one of HashiCorp's: `dd = { source = "DataDog/datadog", version = ">= 3.0" }`,
+  with a rule that says `'datadog'`. Give the entry the provider's own name. And for
+  `aws` where its only entry is `amazon`, as above, and an override file gives `amazon`
+  another source.
+
+A check that passed can fail in these cases:
+
+- A root without a `terraform` block uses a provider that its modules with such a block
+  do not use. Those modules were reported for it; now the root is. If the finding on the
+  module was waived, the check fails now. An ignore comment cannot waive it on the root,
+  as there is no block to put it on. Give the root a `terraform` block that pins the
+  provider; it is then asked for what your rules want there, such as an exact
+  `required_version`.
+- An entry with another name for the provider floats, beside one that is pinned and has
+  the provider's name but another source.
+- A file of a local module that is off, or of one that it calls, cannot be read or
+  parsed. pluvian did not look at all of them.
+
 ### Fixed — the VS Code extension's store page (extension only)
 
 The extension's page on the Marketplace and Open VSX still said it was an

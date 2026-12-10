@@ -1669,32 +1669,32 @@ function placesWithout(
   return [...first.values()]
 }
 
-/**
- * The directories whose versions are judged: a root and the modules it calls.
- * Terraform checks the constraints of all of them, so one that the root pins is
- * pinned for its modules too. Not the other way round: the root is where a
- * version is pinned. A root without a `terraform` block says nothing about
- * versions: only its modules are judged, if one has such a block.
- */
-function versionedIn(
+/** The modules whose versions are judged: those with a `terraform` block, unless
+ *  they are off. */
+const versionedIn = (
   root: NormalizedRootSettings,
-): readonly NormalizedTerraformSettings[] {
-  return root.blocks.length === 0 && root.modules.length > 0
-    ? root.modules
-    : [root, ...root.modules]
-}
+): readonly NormalizedTerraformSettings[] =>
+  root.modules.filter((m) => m.blocks.length > 0 && !m.off)
 
 /**
  * Settings-surface: `required_version` must be an EXACT pin (`= X.Y.Z`).
- * Absent or any non-`=` constraint (bare/`~>`/`>=`) is the violation. See
- * `versionedIn` for what counts for the modules of a root.
+ * Absent or any non-`=` constraint (bare/`~>`/`>=`) is the violation. Terraform
+ * checks the constraints of a root and of the modules it calls, so one that the
+ * root pins is pinned for its modules too. Not the other way round: the root is
+ * where a version is pinned. A root without a `terraform` block says nothing
+ * about versions: only its modules are judged, if one has such a block.
  */
 function evalRequireExactTerraformVersion(
   _c: RequireExactTerraformVersion,
   root: NormalizedRootSettings,
 ): SettingsOutcome[] {
+  const modules = versionedIn(root)
   const rootPins = terraformVersionOf(root).every((o) => o.kind === 'pass')
-  return versionedIn(root).flatMap((s): SettingsOutcome[] =>
+  const judged =
+    root.blocks.length === 0 && modules.length > 0
+      ? modules
+      : [root, ...modules]
+  return judged.flatMap((s): SettingsOutcome[] =>
     rootPins ? [{ kind: 'pass', at: s }] : terraformVersionOf(s),
   )
 }
@@ -1733,49 +1733,81 @@ function terraformVersionOf(s: NormalizedTerraformSettings): SettingsOutcome[] {
 }
 
 /**
- * Settings-surface: each named provider must be present in required_providers
- * with a PINNED constraint (`=` or `~>`). Absent or floating → violation. See
- * `versionedIn` for what counts for the modules of a root.
+ * Settings-surface: each named provider must have a PINNED constraint (`=` or
+ * `~>`) in required_providers. Floating, or absent while it is in use →
+ * violation. One that the root pins is pinned for its modules too, as a
+ * Terraform version is.
  */
 function evalDenyFloatingProviderVersion(
   c: DenyFloatingProviderVersion,
   root: NormalizedRootSettings,
 ): SettingsOutcome[] {
-  const asked = new Map(c.names.map((name) => [name, pinnedSource(root, name)]))
-  return versionedIn(root).flatMap((s) => providerVersionsOf(s, asked))
+  const pinned = pinnedSources(root)
+  return [
+    ...providerVersionsOf(root, c.names, pinned, (n) => rootNeeds(root, n)),
+    ...versionedIn(root).flatMap((s) =>
+      providerVersionsOf(s, c.names, pinned, (n) => uses(s, n)),
+    ),
+  ]
 }
 
-/** The source of the provider that a directory has under a name, if it pins it:
- *  not when one of its entries is not pinned, or is for another provider, or
- *  when the source is no text. */
-function pinnedSource(
-  s: NormalizedTerraformSettings,
-  name: string,
-): string | undefined {
-  const entries = (blocks: readonly NormalizedTerraformBlock[]) =>
-    blocks
-      .flatMap((b) => b.requiredProviders ?? [])
-      .filter((p) => p.name === name)
-  const [first] = entries(mainBlocks(s))
-  const allPinned = entries(s.blocks).every(
-    (p) =>
-      p.source === first?.source &&
-      p.version !== undefined &&
-      isPinnedConstraint(p.version),
+const providersOf = (blocks: readonly NormalizedTerraformBlock[]) =>
+  blocks.flatMap((b) => b.requiredProviders ?? [])
+
+/** Whether an entry is for the provider that a rule names: it has that name, or
+ *  another one for the same provider (`amazon = { source = "hashicorp/aws" }`). */
+const isFor =
+  (name: string) =>
+  (entry: { readonly name: string; readonly source: string }): boolean =>
+    entry.name === name || entry.source === providerSource(name)
+
+/** Whether a directory has a provider in use: Terraform installs those it has a
+ *  resource or the like of, and those in `required_providers`. */
+const uses = (s: NormalizedTerraformSettings, name: string): boolean =>
+  s.providers.has(name) || providersOf(s.blocks).some(isFor(name))
+
+/**
+ * A root needs a version of what it uses, and of what a module uses that does
+ * not pin it. A root without a `terraform` block does not need one of what a
+ * module with such a block uses: that module does.
+ */
+function rootNeeds(root: NormalizedRootSettings, name: string): boolean {
+  const inUse = (s: NormalizedTerraformSettings) => uses(s, name)
+  if (root.blocks.length === 0 && versionedIn(root).some(inUse)) return false
+  const pins = (m: NormalizedTerraformSettings) => {
+    const entries = providersOf(m.blocks).filter(isFor(name))
+    const pinned = pinnedSources(m)
+    return entries.length > 0 && entries.every((p) => pinned.has(p.source))
+  }
+  return inUse(root) || root.modules.some((m) => inUse(m) && !pins(m))
+}
+
+/** The sources of the providers that a directory pins. Not that of a name with
+ *  an entry that is not pinned or is for another provider, nor one that is no
+ *  text. */
+function pinnedSources(s: NormalizedTerraformSettings): ReadonlySet<string> {
+  const sources = new Map(
+    providersOf(mainBlocks(s)).map((p) => [p.name, p.source]),
   )
-  return (allPinned && first?.source) || undefined
+  for (const { name, source, version } of providersOf(s.blocks)) {
+    const pinned = version !== undefined && isPinnedConstraint(version)
+    if (!pinned || source !== sources.get(name)) sources.delete(name)
+  }
+  return new Set([...sources.values()].filter(Boolean))
 }
 
 /**
  * The providers of one directory. One that is floating or has no version is
- * reported on its own block, all of a block's in one violation. An absent one is
- * on the first `required_providers` outside override files; without one there,
- * in every file that lacks it, on the file's own list if it has one. `asked` has
- * the names to look for, each with the source that the root pins.
+ * reported on its own block, all of a block's in one violation. An absent one
+ * that is needed is on the first `required_providers` outside override files;
+ * without one there, in every file that lacks it, on the file's own list if it
+ * has one. `pinnedByRoot` has the sources that the root pins.
  */
 function providerVersionsOf(
   s: NormalizedTerraformSettings,
-  asked: ReadonlyMap<string, string | undefined>,
+  names: readonly string[],
+  pinnedByRoot: ReadonlySet<string>,
+  needs: (name: string) => boolean,
 ): SettingsOutcome[] {
   const main = mainBlocks(s)
   const list = main.find((b) => b.requiredProviders)
@@ -1783,27 +1815,30 @@ function providerVersionsOf(
   for (const b of s.blocks) {
     if (b.requiredProviders && !listIn.has(b.file)) listIn.set(b.file, b)
   }
-  const failing = new Map<Place, string[]>()
+  const failing = new Map<Place, Set<string>>()
   const fail = (at: Place, what: string): void => {
     const there = failing.get(at)
-    if (there) there.push(what)
-    else failing.set(at, [what])
+    if (there) there.add(what)
+    else failing.set(at, new Set([what]))
   }
-  for (const [name, rootSource] of asked) {
+  // Terraform joins what all entries of a provider say about its version.
+  const pinned = new Set([...pinnedByRoot, ...pinnedSources(s)])
+  const absent = (name: string) => `${name} (not pinned in required_providers)`
+  for (const asked of names) {
     const entries = (b: NormalizedTerraformBlock) =>
-      (b.requiredProviders ?? []).filter((p) => p.name === name)
+      (b.requiredProviders ?? []).filter(isFor(asked))
     const has = (b: NormalizedTerraformBlock) => entries(b).length > 0
-    const absent = `${name} (not pinned in required_providers)`
     // Without an entry, the name stands for HashiCorp's provider.
-    if (!main.some(has) && rootSource !== providerSource(name)) {
+    const isPinned = pinned.has(providerSource(asked))
+    if (!main.some(has) && !isPinned && needs(asked)) {
       for (const at of list ? [list] : placesWithout(s, has)) {
-        fail(listIn.get(at.file) ?? at, absent)
+        fail(listIn.get(at.file) ?? at, absent(asked))
       }
     }
     for (const b of s.blocks) {
-      for (const { source, version } of entries(b)) {
-        if (source === rootSource) continue
-        if (version === undefined) fail(b, absent)
+      for (const { name, source, version } of entries(b)) {
+        if (pinned.has(source)) continue
+        if (version === undefined) fail(b, absent(name))
         else if (!isPinnedConstraint(version)) fail(b, `${name} ("${version}")`)
       }
     }
@@ -1812,7 +1847,7 @@ function providerVersionsOf(
   return [...failing].map(([at, what]) => ({
     kind: 'violation',
     at,
-    detail: `floating/absent provider version constraints: ${what.join(', ')}`,
+    detail: `floating/absent provider version constraints: ${[...what].join(', ')}`,
   }))
 }
 
