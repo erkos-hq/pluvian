@@ -596,7 +596,7 @@ async function followModules(
             )
             // Bindings (variables/locals) declared in the followed module.
             bindings.push(...normalizeBindings(m.parsed, trace, m.lineOf))
-            // Settings (terraform block) declared in the followed module.
+            // Settings (terraform blocks) declared in the followed module.
             settings.push(...normalizeSettings(m.parsed, trace, m.lineOf))
             // Inline ignores in the module file — keyed by this call's exact
             // TRACE (the same string its findings carry), once per call, so
@@ -725,7 +725,7 @@ export async function parseTf(
     outputs.push(...normalizeOutputs(parsed, rel, lineOf, scope))
     // Direct bindings (variables/locals) in this root.
     bindings.push(...normalizeBindings(parsed, rel, lineOf))
-    // Direct terraform settings in this root.
+    // Direct terraform settings in this root: one entry per file.
     settings.push(...normalizeSettings(parsed, rel, lineOf))
     // Inline ignore directives in this root file.
     ignores.push(...filed(directives, rel))
@@ -746,9 +746,7 @@ export async function parseTf(
   // requireExactTerraformVersion would silently not fire — a false negative.
   if (settings.length === 0) {
     settings.push({
-      requiredVersion: undefined,
-      requiredProviders: [],
-      backend: undefined,
+      blocks: [],
       // A bare directory name: it must equal neither a followed module's
       // trace (`modules/sg/main.tf (sg)` as a DIR) nor a root file's path
       // (a dir called `y.tf`) — see `traceRootDir`.

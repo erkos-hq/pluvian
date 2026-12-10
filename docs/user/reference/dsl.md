@@ -161,6 +161,8 @@ pluvian is **not** a general secret scanner (use gitleaks) — these are structu
 | `.requireEncryptedBackend()`          | A declared backend's `encrypt` is not `true`. `gcs`, `azurerm` and `remote` always encrypt state at rest and pass; no backend passes (see `.denyLocalBackend()`). |
 | `.denyLocalBackend()`                 | The backend is `local` (or absent — Terraform treats absence as local).                   |
 
+The rules on `terraform` settings (version, providers, backend) read all `terraform` blocks of a file together, and each file on its own.
+
 ### Bindings / outputs
 
 | Method                                | Fires when                                                            |

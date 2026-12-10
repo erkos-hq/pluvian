@@ -162,9 +162,9 @@ export type Condition =
   // major-version drift). A floating constraint (bare, `>=`, `>`) or an
   // absent provider entry is the violation. Evaluated in the settings pass.
   | { readonly kind: 'denyFloatingProviderVersion'; readonly names: string[] }
-  // Settings-surface: the state backend must be declared and encrypted. Flags
-  // when no backend is declared (Terraform defaults to local unencrypted state)
-  // or `encrypt` is not literally true. Zero-arg. Evaluated in the settings pass.
+  // Settings-surface: a declared state backend must be encrypted. Flags one whose
+  // `encrypt` is not literally true; no backend passes (`denyLocalBackend` asks
+  // for one). Zero-arg. Evaluated in the settings pass.
   | { readonly kind: 'requireEncryptedBackend' }
   // Settings-surface: the state backend must NOT be `local` (or absent — which
   // Terraform treats as local). Local state is unencrypted, unshared, and not

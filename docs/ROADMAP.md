@@ -2501,14 +2501,37 @@ How to read them on `main`:
   on a literal `deny` / `egress = true`; an unresolved one is treated as an
   inbound allow, so a public port-22 entry whose action is `var.action` is a
   violation. Fix: mark it `admitsUnknown` as Azure does (could-not-evaluate).
-- **Only the first `terraform` block of a file is read** — OPEN, MEDIUM, a
-  silent pass on valid Terraform (pre-existing; found 2026-12-10 while fixing
-  "an argument that hides blocks is an error", `DECISIONS.md`).
-  `normalizeSettings` takes `parsed.terraform[0]`. Terraform accepts several
-  such blocks in one file and puts them together (`parser_config.go`, v1.9.8),
-  so a `backend "s3"` with `encrypt = false`, or a `required_providers`, in
-  the second one is never checked. Fix: read every block, each with its own
-  line.
+- ✅ **Only the first `terraform` block of a file is read** — FIXED in 2.5.1
+  (a silent pass on valid Terraform, pre-existing; found 2026-12-10 while
+  fixing "an argument that hides blocks is an error", `DECISIONS.md`).
+  A `backend "s3"` with `encrypt = false` in a second block was never
+  checked, and the first block was reported for what the second one had. The
+  blocks of a file are now read together, each with its own line.
+- **Settings in another file of the directory count as missing** — OPEN,
+  MEDIUM, a false violation on a common layout (pre-existing; found
+  2026-12-10 with the item above). The settings rules judge each file with a
+  `terraform` block on its own; Terraform reads the directory as one module.
+  With `required_version` and `required_providers` in `versions.tf` and the
+  backend in `backend.tf`, `requireExactTerraformVersion` and
+  `denyFloatingProviderVersion` flag `backend.tf`, and `denyLocalBackend`
+  flags `versions.tf` (the `soc2`, `nist80053`, `pciDss` and `dataProtection`
+  presets have one or more of these). Fix: one entry per directory, each
+  block with its file and line.
+- **A provider version written as `aws = "~> 5.0"` counts as missing** —
+  OPEN, LOW, a false violation (pre-existing; same round). Terraform still
+  accepts this old form in `required_providers`
+  (`provider_requirements.go`, v1.9.8); `normalizeSettings` reads only
+  `{ version = … }`. Fix: read a string as the version.
+- **A `cloud` block counts as no backend** — OPEN, LOW, a false violation
+  (pre-existing; same round). `terraform { cloud { … } }` keeps the state in
+  HCP Terraform, as the `remote` backend does, but `denyLocalBackend` says
+  "no backend declared". Fix: read it as a backend of type `cloud`, encrypted
+  at rest like `remote`.
+- **A quoted or `null` backend `encrypt` cannot be evaluated** — OPEN, LOW
+  (pre-existing; same round). `encrypt = "false"` and `encrypt = null` on an
+  `s3` backend are could-not-evaluate in `requireEncryptedBackend`, so the
+  check does not fail; `"true"` too. Terraform should read the string as a
+  boolean and `null` as not set (not run here). Fix: read them that way.
 - **An argument beside a nested block of the same name hides the block** —
   OPEN, a silent pass on a file Terraform refuses (pre-existing; same round).
   hcl2json keeps the argument only: `ingress = []` beside `ingress { … }`

@@ -3100,12 +3100,38 @@ export function normalizeBindings(
   return out
 }
 
+/** The backends of a `terraform` block. hcl2json gives
+ *  `backend: { <type>: [{ …attrs }] }`. */
+function backendsOf(backend: unknown): NormalizedBackend[] {
+  if (!backend || typeof backend !== 'object' || Array.isArray(backend))
+    return []
+  return Object.entries(backend).flatMap(([type, entries]) =>
+    (Array.isArray(entries) ? entries : [undefined]).map((entry) => {
+      const cfg = asObject(entry)
+      let encrypted: boolean | 'unresolved' | undefined = undefined
+      if (cfg.encrypt === true || cfg.encrypt === false) {
+        encrypted = cfg.encrypt
+      } else if (cfg.encrypt !== undefined) {
+        encrypted = 'unresolved'
+      }
+      return {
+        type,
+        encrypted,
+        locked:
+          typeof cfg.dynamodb_table === 'string' ||
+          typeof cfg.lock_table === 'string' ||
+          cfg.use_lockfile === true,
+      }
+    }),
+  )
+}
+
 /**
- * Normalize the top-level `terraform {}` settings block: `required_version`
- * (the TF engine constraint string) and `required_providers` (per-provider
- * `{ name, version }` constraints). A separate surface; version-pinning rules
- * govern it. Returns at most one entry (one `terraform` block per dir; extra
- * blocks merge into the first in HCL — pluvian reads the first).
+ * Normalize the `terraform {}` blocks of a file: `required_version` (the TF
+ * engine constraint string), `required_providers` (per-provider
+ * `{ name, version }` constraints) and the backend. A separate surface;
+ * version-pinning and state rules govern it. Returns one entry for the file's
+ * blocks together, as Terraform reads them, or none when it has no such block.
  */
 export function normalizeSettings(
   parsed: Hcl2JsonRoot,
@@ -3114,53 +3140,26 @@ export function normalizeSettings(
 ): NormalizedTerraformSettings[] {
   if (!Array.isArray(parsed.terraform) || parsed.terraform.length === 0)
     return []
-  const block = asObject(parsed.terraform[0])
-  const requiredVersion =
-    typeof block.required_version === 'string'
-      ? block.required_version
-      : undefined
-  const requiredProviders: { name: string; version: string }[] = []
-  const rp = block.required_providers
-  if (Array.isArray(rp)) {
-    for (const entry of rp) {
-      for (const [name, spec] of Object.entries(asObject(entry))) {
-        const v = asObject(spec).version
-        if (typeof v === 'string') requiredProviders.push({ name, version: v })
-      }
+  const lineOf = lineFinder(source)
+  const blocks = parsed.terraform.map((entry, n) => {
+    const block = asObject(entry)
+    const providers = block.required_providers
+    return {
+      requiredVersion:
+        typeof block.required_version === 'string'
+          ? block.required_version
+          : undefined,
+      requiredProviders: Array.isArray(providers)
+        ? providers.flatMap((list) =>
+            Object.entries(asObject(list)).flatMap(([name, spec]) => {
+              const { version } = asObject(spec)
+              return typeof version === 'string' ? [{ name, version }] : []
+            }),
+          )
+        : undefined,
+      backends: backendsOf(block.backend),
+      line: lineOf('terraform', [], n),
     }
-  }
-  // Backend: hcl2json emits `backend: { <type>: [{ …attrs }] }` (one entry).
-  let backend: NormalizedBackend | undefined
-  const be = block.backend
-  if (be && typeof be === 'object' && !Array.isArray(be)) {
-    for (const [type, entries] of Object.entries(
-      be as Record<string, unknown>,
-    )) {
-      const cfg = asObject(Array.isArray(entries) ? entries[0] : undefined)
-      let encrypted: boolean | 'unresolved' | undefined = undefined
-      if (cfg.encrypt === true || cfg.encrypt === false) {
-        encrypted = cfg.encrypt
-      } else if (cfg.encrypt !== undefined) {
-        encrypted = 'unresolved'
-      }
-      backend = {
-        type,
-        encrypted,
-        locked:
-          typeof cfg.dynamodb_table === 'string' ||
-          typeof cfg.lock_table === 'string' ||
-          cfg.use_lockfile === true,
-      }
-      break // one backend per terraform block
-    }
-  }
-  return [
-    {
-      requiredVersion,
-      requiredProviders,
-      backend,
-      file,
-      line: lineFinder(source)('terraform'),
-    },
-  ]
+  })
+  return [{ blocks, file, line: lineOf('terraform') }]
 }

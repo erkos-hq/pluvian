@@ -272,14 +272,8 @@ export interface NormalizedBinding {
   readonly type?: string
 }
 
-/**
- * Normalized `terraform {}` settings block — `required_version` (the TF engine
- * constraint), `required_providers` (per-provider version constraints), and the
- * `backend` (state storage). A separate surface from resources;
- * `requireExactTerraformVersion` and `denyFloatingProviderVersion` govern
- * version pinning, and `requireEncryptedBackend` / `denyLocalBackend` govern
- * state storage (an unencrypted / local backend leaks state — catastrophic).
- */
+/** The `backend "<type>" {}` block of a `terraform` block: where the state is
+ *  stored. */
 export interface NormalizedBackend {
   /** Backend type (`s3`, `gcs`, `azurerm`, `local`, `remote`, …). */
   readonly type: string
@@ -290,18 +284,37 @@ export interface NormalizedBackend {
   readonly locked: boolean
 }
 
-export interface NormalizedTerraformSettings {
+/**
+ * One `terraform {}` block — `required_version` (the TF engine constraint),
+ * `required_providers` (per-provider version constraints), and the `backend`
+ * (state storage).
+ */
+export interface NormalizedTerraformBlock {
   readonly requiredVersion?: string
-  readonly requiredProviders: {
+  /** Undefined when the block has no `required_providers`. */
+  readonly requiredProviders?: readonly {
     readonly name: string
     readonly version: string
   }[]
-  /** The `backend "<type>" {}` block, or undefined when no backend is declared
-   *  (Terraform then uses the local `terraform.tfstate` default — unencrypted,
-   *  unlocked, not shared → the `denyLocalBackend` / `requireEncryptedBackend`
-   *  rules flag it). */
-  readonly backend?: NormalizedBackend
+  /** Terraform accepts one in a whole module; all are kept, so that none hides
+   *  another. */
+  readonly backends: readonly NormalizedBackend[]
+  readonly line: number
+}
+
+/**
+ * The `terraform {}` blocks of one file. Terraform reads them as one, so a rule
+ * asks what any of them says. A separate surface from resources;
+ * `requireExactTerraformVersion` and `denyFloatingProviderVersion` govern
+ * version pinning, and `requireEncryptedBackend` / `denyLocalBackend` govern
+ * state storage (an unencrypted / local backend leaks state — catastrophic).
+ */
+export interface NormalizedTerraformSettings {
+  /** In the order of the file. Without a backend in any, Terraform keeps the
+   *  state in a local file: `denyLocalBackend` flags it. */
+  readonly blocks: readonly NormalizedTerraformBlock[]
   readonly file: string
+  /** The first block's: where a setting that no block has is reported. */
   readonly line: number
 }
 
