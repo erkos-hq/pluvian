@@ -220,8 +220,8 @@ export async function run(argv: string[]): Promise<number> {
     return 2
   }
 
-  // SARIF + JSON are machine output — never color, no approval-signal file
-  // (those are for human terminal runs; a CI sarif upload reads stdout).
+  // SARIF and JSON are machine output: never color. SARIF writes no approval
+  // signal (a CI sarif upload reads stdout); JSON and terminal runs do.
   if (format === 'sarif') {
     process.stdout.write(renderSarif(result.value, info) + '\n')
     return reportExitCode(result.value)

@@ -180,4 +180,5 @@ jobs:
         working-directory: packages/vscode
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }} # not the git remote of the directory
         continue-on-error: true

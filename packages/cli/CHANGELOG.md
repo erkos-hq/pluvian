@@ -40,6 +40,12 @@ whether re-reading their spec is warranted.
   whatever variables that file named for the job's later steps. The step and
   its `PLUVIAN_ENV_FILE` are gone; GitLab still reads `pluvian.env` as its
   dotenv artifact.
+- **GitLab removes a committed `pluvian.env` first.** The GitLab template and
+  the SARIF example in _read the output_ run `rm -f pluvian.env` before the
+  check. GitLab uploads `artifacts:reports` whatever the job's result, so when
+  pluvian stopped before writing the file (a refused pin, a crash), a
+  `pluvian.env` committed in the merge request was uploaded in its place and
+  its variables reached any later job that still ran after the failed check.
 - **Node 26.** The examples ran Node 20, which reached end of life in April
   2026; they now run Node 26, the version pluvian's own CI tests on (the GitLab
   examples use `node:26`).

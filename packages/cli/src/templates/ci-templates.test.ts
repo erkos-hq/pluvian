@@ -46,6 +46,24 @@ describe('CI templates (#23)', () => {
     expect(GITLAB_CI).toContain('merge_request_event')
   })
 
+  // GitLab uploads `artifacts:reports` whatever the job's result, so when
+  // pluvian stops before writing pluvian.env (a refused pin, a crash) a copy
+  // the merge request committed would set its variables in any later job that
+  // still runs after the failed check.
+  it('GitLab CI template removes pluvian.env before the check, so a committed copy does not stand in for the one pluvian writes', () => {
+    const job = (
+      parse(GITLAB_CI) as Record<
+        string,
+        { script?: string[]; artifacts?: { reports?: { dotenv?: string } } }
+      >
+    )['pluvian:check']
+    expect(job?.artifacts?.reports?.dotenv).toBe('pluvian.env')
+    const script = job?.script ?? []
+    const removed = script.indexOf('rm -f pluvian.env')
+    expect(removed).not.toBe(-1)
+    expect(removed).toBeLessThan(script.indexOf(CHECK_COMMAND))
+  })
+
   it("every command they emit names the package's CURRENT major (a stale major once shipped @1, which was never on npm)", () => {
     expect(CHECK_COMMAND).toBe(`npx @erkos/pluvian@${major} check`)
     for (const text of [GITHUB_ACTIONS, GITLAB_CI, CI_TEMPLATE_HINT]) {
