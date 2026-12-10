@@ -248,15 +248,20 @@ the version number. Check everything first:
 4. The version is not on npm yet: `npm view @erkos/pluvian@<version> version`
    fails with E404 (exit 1). A printed version means it is already
    published: stop.
-5. The extension tokens still work: with the user's go-ahead, dispatch
-   `gh workflow run publisher-verify.yml`, then run
-   `gh run list --workflow publisher-verify.yml --limit 1 --json databaseId,createdAt,status,conclusion`
-   until it shows a run created after the dispatch (the previous run
-   shows first), and wait on that one with
-   `gh run watch <databaseId> --exit-status`. It checks `VSCE_PAT` and
-   `OVSX_PAT`, which the release's `publish-marketplace` and
-   `publish-open-vsx` jobs need, and installs vsce and ovsx the way those
-   jobs do.
+5. Both environments exist and are limited. For `npm` and for
+   `extension-stores`, run
+   `gh api repos/erkos-hq/pluvian/environments/<name>/deployment-branch-policies --jq '.branch_policies[]|"\(.type) \(.name)"'`.
+   `npm` must print `tag v*` and nothing else; `extension-stores` the same,
+   plus `branch main` until the stored tokens are deleted. A 404 means it is
+   missing, and GitHub would create it on the release without any limit: stop.
+   Then the user checks the three trusted publishers against the table under
+   "Release CI pipeline shape": npm's with `npm trust list @erkos/pluvian`,
+   which must show one entry, for `release.yml` with environment `npm`,
+   created within 2 days or already published with (it needs their npm login
+   and 2FA), the stores' on their pages. An npm entry
+   without an environment may publish just as well and leave npm open to the
+   store jobs, so nothing else will show it. No dry run checks the sign-in
+   itself: the services accept it from `release.yml` only.
 6. The user has said to tag.
 
 Then tag that exact commit and push only the tag:
@@ -270,10 +275,10 @@ If the workflow's `gate` job fails on the tag, fix nothing by re-tagging:
 re-run the failed job (`gh run rerun <run-id> --failed`) when the failure
 is transient; otherwise the version number is spent, and the fix ships as
 the next patch version. The publish jobs run in parallel after the gate,
-so one target can fail while the others publish: an expired `VSCE_PAT`
-stops `publish-marketplace` alone. That does not spend the version: the
-user fixes the cause (rotates the token in the `extension-stores`
-environment, say), then `gh run rerun <run-id> --failed` re-runs only the
+so one target can fail while the others publish: a wrong workflow name in the
+Marketplace's trusted publisher stops `publish-marketplace` alone. That does
+not spend the version: the user fixes the cause (corrects the field on the
+store's page, say), then `gh run rerun <run-id> --failed` re-runs only the
 failed job and `github-release`, which waits for both stores. The re-run
 takes the same VSIX or `dist/` the build job uploaded in the first attempt
 (GitHub keeps it 90 days unless the repository sets less; a re-run is
@@ -306,9 +311,10 @@ matrix and no macOS signing/notarization** — earlier drafts had those; they
 are obsolete and must not be reintroduced (see ADR §2a before ever adding
 a native binary).
 
-The publish workflow uses **npm Trusted Publishing (OIDC)** — no stored
-`NPM_TOKEN`. npm exchanges the GitHub Actions OIDC token for a short-lived
-publish token at publish time. **`.github/workflows/release.yml` is the
+The publish workflow uses **Trusted Publishing (OIDC)** for npm and both
+stores — no stored token. GitHub signs a statement of which repository,
+workflow and environment a job runs in, and the service exchanges it for a
+short-lived publish token. **`.github/workflows/release.yml` is the
 source of truth; read it, and never "sync" it to an older copy in this
 skill** (an earlier copy here said Node 24 and had no extension job). It has
 seven jobs, triggered by a `v*` tag; all but `github-release`, which needs no
@@ -340,16 +346,19 @@ sets `merge-multiple: true`: without it a build job that outputs two IDs could
 write outside the download folder, over `package.json` or
 `node_modules/.bin/vsce`, through an artifact named `..`:
 
-- **`publish`** (`id-token: write`): checks out the tag, puts `dist/` in place,
-  copies the root README (what `prepack` does) and runs `npm publish
-  --ignore-scripts --access public --provenance`. No install. Do not change it
-  to publish a tarball from a build job: npm takes `publishConfig` (a proxy, a
-  CA) from the package.json inside the tarball before it signs in, so a
-  hijacked build dependency could read the sign-in.
-- **`publish-marketplace`** (`VSCE_PAT`) and **`publish-open-vsx`**
-  (`OVSX_PAT`): `npm ci --ignore-scripts` in `packages/vscode` (vsce and ovsx
-  are exact devDependencies there, with their own dependencies locked),
-  verify the token, publish the VSIX as it is.
+- **`publish`** (`id-token: write`, environment `npm`): checks out the tag,
+  puts `dist/` in place, copies the root README (what `prepack` does) and runs
+  `npm publish --ignore-scripts --access public --provenance`. No install. Do
+  not change it to publish a tarball from a build job: npm takes
+  `publishConfig` (a proxy, a CA) from the package.json inside the tarball
+  before it signs in, so a hijacked build dependency could read the sign-in.
+- **`publish-marketplace`** and **`publish-open-vsx`** (`id-token: write`,
+  environment `extension-stores`): `npm ci --ignore-scripts` in
+  `packages/vscode` (vsce and ovsx are exact devDependencies there, with their
+  own dependencies locked), then publish the VSIX as it is, with
+  `vsce publish --oidc` and `ovsx publish --trusted-publishing --oidcAudience
+  https://open-vsx.org`. Keep that last option: without it the store chooses the
+  address GitHub signs for, and could ask for a statement the Marketplace takes.
 - **`github-release`** (`contents: write`): attaches the same VSIX, after both
   stores (`gh release create --generate-notes` when the release does not
   exist yet).
@@ -357,20 +366,53 @@ write outside the download folder, over `package.json` or
 The Marketplace, Open VSX and the GitHub release get the file the smoke test
 ran on, on a re-run too.
 
-**The two tokens belong in the GitHub environment `extension-stores`**
-(Settings → Environments), limited to the tag pattern `v*` and the branch
-`main` (the two dispatchable workflows run from `main`), and not among the
-repository secrets, which a workflow on any branch can read. A job with
-`environment:` still sees a repository secret of the same name, so the
-release works before they are moved; it is only less protected.
+**The three registrations.** Each service must trust exactly this. A wrong
+value fails the publish; an empty environment may not, and leaves a gap:
+
+| Where | Repository | Workflow | Environment |
+|---|---|---|---|
+| npmjs.com: package → Settings → Trusted publishing | `erkos-hq` / `pluvian` | `release.yml` | `npm` |
+| Marketplace: publisher `erkos` → Trusted Publishing | `erkos-hq` / `pluvian` | `release.yml` | `extension-stores` |
+| open-vsx.org: Settings → Trusted Publishers | `erkos-hq` / `pluvian` | `release.yml` | `extension-stores` |
+
+**Never leave the environment empty at a service, or let another job use
+`npm`.** A job with `id-token: write` can ask GitHub for a statement addressed
+to any service. The repository and workflow are the same for every job here, so
+the environment is all that stops the code in a store job (vsce, ovsx and their
+dependencies) from publishing to npm. The two stores share one, so a store job
+could publish to the other store.
+
+**npm's entry cannot be edited, and a new one expires if it has not published
+within 2 days** ([npm's docs](https://docs.npmjs.com/trusted-publishers)). So
+when it has to change, the user does it on the day of the release, after the
+release PR is merged and before the tag:
+
+```bash
+npm trust list @erkos/pluvian                 # shows the old entry's id
+npm trust revoke @erkos/pluvian --id=<id>
+npm trust github @erkos/pluvian --repo erkos-hq/pluvian --file release.yml --env npm --allow-publish
+```
+
+`--allow-publish` is needed; on npmjs.com, tick `npm publish` (a new entry there
+allows only `npm stage publish` by default).
+
+Both environments (Settings → Environments) are limited to the tag pattern
+`v*`; `extension-stores` also allows the branch `main`, for the two
+dispatchable workflows that still use the stored `VSCE_PAT` and `OVSX_PAT`.
+Those two are repository secrets, which a workflow on any branch can read, so
+do not keep them longer than needed. After the first release that publishes to
+both stores by OIDC, the user revokes both tokens at the stores (a deleted
+secret's token still works) and deletes both secrets and that `main` entry; a PR
+deletes `publisher-verify.yml` and `ovsx-publish-existing.yml`.
 
 Notes (each is a real failure mode — do not relearn):
 - **Trusted Publisher must be configured on npmjs.com** (Package → Settings →
   Trusted publishing): repository owner=`erkos-hq`, name=`pluvian`,
-  workflow filename=`release.yml`, allowed action=`npm publish`. npm does
+  workflow filename=`release.yml`, environment=`npm`, allowed
+  action=`npm publish`. npm does
   **not** validate these fields when you save them — a mismatch only
-  surfaces at publish time as `ENEEDAUTH`. Re-verify before each release if
-  anyone touched the repo path or workflow filename.
+  surfaces at publish time as `ENEEDAUTH`. Re-verify before each release
+  (checklist item 5).
 - **`permissions: id-token: write` is mandatory.** Without it the OIDC token
   isn't issued and `npm publish` fails auth. The `contents: read` is for
   checkout. Do not broaden to `write-all`.
@@ -393,10 +435,9 @@ Notes (each is a real failure mode — do not relearn):
   `--provenance` is on and the npm page gets the sigstore attestation from
   `v1.9.24` onward. Past releases (v1.9.1–v1.9.23) keep their pre-provenance
   state on npm — attestation is not retroactive.
-- **`v*` tag triggers it.** Pushing a `vX.Y.Z` tag fires `release.yml`. Works
-  on hosted runners (`ubuntu-latest`) AND self-hosted runners — unlike
-  GitLab (where trusted publishing was shared-runner-only). See
-  `docs/dev/setup-runner.md`.
+- **`v*` tag triggers it.** Pushing a `vX.Y.Z` tag fires `release.yml`. The
+  publish jobs must stay on GitHub-hosted runners (`ubuntu-latest`): npm's
+  trusted publishing does not support self-hosted ones (its docs, 2026-12).
 - **Tag = version.** The `v*` tag must match `package.json`. Never publish
   from an untagged or dirty tree.
 

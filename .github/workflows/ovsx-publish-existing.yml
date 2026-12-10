@@ -1,5 +1,7 @@
 # One-off: publish the VSIX from an existing GitHub release to Open VSX.
-# Used when the release was tagged before the Open VSX pipeline existed.
+# Used when the release was tagged before the Open VSX pipeline existed. It is
+# the last user of OVSX_PAT besides publisher-verify.yml: delete it with that
+# token (release.yml signs in with OIDC, which Open VSX accepts from there only).
 name: ovsx-publish-existing
 
 on:
@@ -16,7 +18,7 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    environment: extension-stores # holds OVSX_PAT, as in release.yml
+    environment: extension-stores # the one a job may use a stored secret in
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,8 +42,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
-      # ovsx reads OVSX_PAT from the environment (as in release.yml), so the
-      # token is not passed on the command line.
+      # ovsx reads OVSX_PAT from the environment variable, so the token is not
+      # passed on the command line.
       - name: Publish to Open VSX
         run: node_modules/.bin/ovsx publish "/tmp/pluvian-${TAG#v}.vsix"
         working-directory: packages/vscode

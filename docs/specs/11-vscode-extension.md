@@ -1,12 +1,12 @@
 # 11 — VS Code Extension (in-editor findings)
 
-Status: **P1 BUILT (2026-09-03), unpublished.** `packages/vscode` exists —
-diagnostics, watchers, command, status bar, staged-closure VSIX packaging +
-smoke gate in CI. Marketplace/Open VSX publishing is P3 (publisher account,
-`VSCE_PAT`, OVSX token — not started). ~~Designed, not built.~~
+Status: **BUILT, and published on the Marketplace and Open VSX** (P1
+2026-09-03, P2 2026-11-24, P3 since). `packages/vscode` has diagnostics,
+watchers, command, status bar, staged-closure VSIX packaging + smoke gate in
+CI. ~~Designed, not built.~~
 ~~Build is gated on the rebrand name decision~~ (superseded 2026-09-01 —
 pluvian locked; manifest name `pluvian-vscode`, publisher `erkos`,
-final marketplace id decided at P3). Everything below is the as-built
+marketplace id `erkos.pluvian-vscode`). Everything below is the as-built
 design; deviations from the original text are marked inline.
 
 ## The problem
@@ -196,11 +196,13 @@ warnings, no upside for a single-engine product.)
 
 1. **Build:** `vsce package` (esbuild-bundled, `.vscodeignore`-trimmed VSIX).
 2. **Publish (CI):** `release.yml`, lockstep with the npm release tag. One job
-   builds and smoke-tests the VSIX with no token; `publish-marketplace`
-   (`VSCE_PAT`) and `publish-open-vsx` (`OVSX_PAT`) wait for the gate and
-   upload that same file. The tokens come from the `extension-stores`
+   builds and smoke-tests the VSIX with no credential; `publish-marketplace`
+   (`vsce publish --oidc`) and `publish-open-vsx`
+   (`ovsx publish --trusted-publishing`, with the store's address fixed by
+   `--oidcAudience`) wait for the gate and upload that same file. They use no
+   stored token: each store trusts `release.yml` run in the `extension-stores`
    environment.
-3. **Marketplace + Open VSX** (`ovsx publish`, separate token) — covers
+3. **Marketplace + Open VSX** (`ovsx publish`, its own registration) — covers
    VSCodium, Cursor, and Windsurf users, which is where AI-Terraform authors
    disproportionately are.
 4. **VSIX attached to the GitHub release** for manual/sideloading.
@@ -227,12 +229,13 @@ warnings, no upside for a single-engine product.)
   `# pluvian:ignore <ruleId>: <reason>` above the block — pure
   `codeactions.ts` + provider wiring; never the suppress-everything form;
   the reason placeholder is mandatory by design). **P2 is complete.**
-- **P3:** CI publish pipeline (Marketplace + Open VSX), listing icon/README.
+- **P3:** CI publish pipeline (Marketplace + Open VSX): ✅ DONE. Listing
+  README: still the placeholder.
 
 ## Open decisions (at build time)
 
 - ~~Placeholder publisher/id if rebrand still unresolved when P1 starts~~
-  (resolved: `erkos` / `pluvian-vscode`; final marketplace id at P3).
+  (resolved: `erkos` / `pluvian-vscode`).
 - Whether couldNotEvaluate diagnostics default-on in-editor or output-channel
   only — **resolved 2026-09-03: default-on, severity Hint** (setting
   `pluvian.showCouldNotEvaluate`), per the "gaps must be visible" discipline.

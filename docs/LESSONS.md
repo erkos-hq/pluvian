@@ -853,3 +853,11 @@ REST update verbs — the rulesets API is PUT-based.
   folder checked (copies of repository fixtures, inputs missing their root file): the engine
   ran an empty project and they matched their own empty baseline. **KEEP:** assert per case that
   it checks something, and compare the number of checks run as well as the findings.
+
+## 2026-12-10 — release — an OIDC sign-in is not one credential for one service
+
+- **AVOID:** replacing a stored token with `id-token: write` as a like-for-like swap. The
+  permission lets the job ask GitHub for a statement addressed to any service, so a job that
+  should reach one store can sign in everywhere the same workflow file is trusted (here, npm).
+  **KEEP:** give each service that matters its own GitHub environment, register that environment
+  at the service, and let a test say which job may use it.

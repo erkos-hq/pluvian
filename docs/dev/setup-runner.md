@@ -10,7 +10,7 @@
 | Repo goes private | Optional — 2,000 hosted min/mo may still be plenty; self-host if you exceed it. |
 | You want faster/heavier CI on your own hardware | Yes — runs on your machine, no queue, no minute counting. |
 
-Unlike GitLab (where npm trusted publishing only worked on shared runners), **GitHub trusted publishing works on self-hosted runners too** — so there's no hybrid split: every job, including `publish`, can run on a self-hosted runner.
+**Keep the publish jobs of `release.yml` on GitHub-hosted runners.** npm's trusted publishing supports only cloud-hosted runners ([npm's docs](https://docs.npmjs.com/trusted-publishers), 2026-12), so only the other jobs can move to a self-hosted one.
 
 ## Prerequisites (on the host machine)
 
@@ -80,7 +80,7 @@ Confirm under Settings → Billing → Actions that hosted-minutes stop climbing
 
 ## Why this is optional now (vs the old GitLab constraint)
 
-On GitLab, npm trusted publishing worked **only** on shared runners — so the original guide split gate jobs to a self-hosted runner and kept `publish` on shared (the "hybrid" dance). **GitHub has no such constraint**: trusted publishing (OIDC) works on hosted *and* self-hosted runners. With a public repo you get unlimited hosted minutes anyway, so self-hosting is a pure opt-in for cost/speed — not an escape hatch.
+On GitLab, npm trusted publishing worked **only** on shared runners — so the original guide split gate jobs to a self-hosted runner and kept `publish` on shared (the "hybrid" dance). The same split applies on GitHub: npm accepts the sign-in from GitHub-hosted runners only. With a public repo you get unlimited hosted minutes anyway, so self-hosting is a pure opt-in for cost/speed — not an escape hatch.
 
 ## See also
 

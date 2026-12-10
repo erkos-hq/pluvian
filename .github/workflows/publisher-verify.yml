@@ -1,11 +1,13 @@
-# Publisher credential check, dispatchable. Run it after creating or rotating
-# VSCE_PAT / OVSX_PAT, and before a release. Each job fails with a clear
-# message if its token lacks publish rights for the `erkos`
-# publisher/namespace.
+# Checks the two stored store tokens, VSCE_PAT and OVSX_PAT, on dispatch. Each
+# job fails with a clear message if its token lacks publish rights for the
+# `erkos` publisher/namespace.
 #
-# Same shape as release.yml's publish jobs: one token per job, from the
-# `extension-stores` environment, and the tool from packages/vscode's lockfile
-# with no install script run. So it also tries that install on a runner.
+# release.yml does not use these tokens: it signs in with OIDC. They are kept
+# until a release has published that way; delete this workflow with them. It
+# cannot check the OIDC sign-in: the stores accept that from release.yml only.
+#
+# One token per job, and the tool from packages/vscode's lockfile with no
+# install script run.
 name: publisher-verify
 
 on:
