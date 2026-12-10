@@ -625,12 +625,16 @@ describe('check (end-to-end)', () => {
     // Up to 2.5.0 the comment on line 1 also silenced the second `locals`
     // block and the resource whose labels have no quotes (both reported on the
     // wrong line), and the one on `bastion` did nothing (a copy was above it).
+    // Text in a string or a heredoc counted as a comment: it silenced
+    // `api_password` and `after_example`.
     const r = await check(fixture('ignore-own-line'), '0.0.1')
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(r.value.violations.map((v) => `${v.resource}:${v.line}`)).toEqual([
+      'aws_security_group.after_example:46',
       'aws_security_group.unquoted:11',
       'local.db_password:6',
+      'local.api_password:38',
     ])
   })
 

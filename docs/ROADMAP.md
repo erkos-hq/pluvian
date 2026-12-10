@@ -2501,6 +2501,32 @@ How to read them on `main`:
   on a literal `deny` / `egress = true`; an unresolved one is treated as an
   inbound allow, so a public port-22 entry whose action is `var.action` is a
   violation. Fix: mark it `admitsUnknown` as Azure does (could-not-evaluate).
+- **Only the first `terraform` block of a file is read** — OPEN, MEDIUM, a
+  silent pass on valid Terraform (pre-existing; found 2026-12-10 while fixing
+  "an argument that hides blocks is an error", `DECISIONS.md`).
+  `normalizeSettings` takes `parsed.terraform[0]`. Terraform accepts several
+  such blocks in one file and puts them together (`parser_config.go`, v1.9.8),
+  so a `backend "s3"` with `encrypt = false`, or a `required_providers`, in
+  the second one is never checked. Fix: read every block, each with its own
+  line.
+- **An argument beside a nested block of the same name hides the block** —
+  OPEN, a silent pass on a file Terraform refuses (pre-existing; same round).
+  hcl2json keeps the argument only: `ingress = []` beside `ingress { … }`
+  gives a security group with no ingress. At the top level of a file this is
+  an error since 2.5.1. Fix: the same, for the blocks inside a block.
+- **An argument that hides a file's blocks is not looked for in a file that
+  cannot be read whole** — OPEN, LOW (same round). `resource = 1` in a file
+  with a heredoc whose marker is not ASCII, or has an invisible character
+  next to it, still hides every resource of the file. Terraform refuses the
+  argument. Fix: teach `codeMask` those markers, or refuse any file where
+  hcl2json gives a block type something that is not blocks.
+- **A block with a label too many is not checked** — OPEN, LOW, a silent
+  pass on a file Terraform refuses (pre-existing; same round).
+  `resource "aws_security_group" "a" "b" { … }` is read as a resource with
+  no arguments. Fix: an error, as above.
+- **Of two resources with one type and name in a file, only the first is
+  read** — OPEN, LOW, a silent pass on a file Terraform refuses
+  (pre-existing; same round). Fix: check each, or an error, as above.
 
 ---
 

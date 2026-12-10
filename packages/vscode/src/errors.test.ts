@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest'
+import * as fs from 'fs'
+import * as os from 'os'
 import * as path from 'path'
 import type { EngineError } from '@erkos/pluvian'
+import { runCheck } from './engine-bridge'
 import { describeError, describeThrown, hclRange, mapError } from './errors'
 
 const ROOT = path.join(path.sep, 'work', 'infra')
@@ -68,6 +71,42 @@ describe('mapError — every operational failure points at the file to fix', () 
     const item = mapError({ kind: 'ParseFailed', file, detail: 'boom' }, ctx)
     expect(item.file).toBe(file)
     expect(item.range).toEqual({ line: 1, column: 1, endLine: 1, endColumn: 1 })
+  })
+
+  // The engine's own error for an argument that hides blocks (`parse.ts`).
+  it('marks an argument named like a block type', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-argument-'))
+    try {
+      fs.writeFileSync(
+        path.join(dir, 'pluvian.json'),
+        '{ "spec": "spec.ts", "terraform": "." }',
+      )
+      fs.writeFileSync(
+        path.join(dir, 'spec.ts'),
+        `import { rule, AwsResource } from '@erkos/pluvian'
+export const spec = [
+  rule().resource(AwsResource.S3Bucket).mustBeSet('bucket').message('m'),
+]
+`,
+      )
+      fs.writeFileSync(
+        path.join(dir, 'main.tf'),
+        'locals {}\n\n  resource = 1\n',
+      )
+      const outcome = await runCheck(dir)
+      if (outcome.ok) throw new Error('the check passed')
+      const item = mapError(outcome.error, { projectRoot: dir })
+      expect(item.file).toBe(path.join(dir, 'main.tf'))
+      expect(item.range).toEqual({
+        line: 3,
+        column: 3,
+        endLine: 3,
+        endColumn: 11,
+      })
+      expect(item.message).toContain('"resource" is a block type')
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('a relative parse-failure path is resolved against the project root', () => {

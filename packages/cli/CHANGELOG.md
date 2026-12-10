@@ -114,6 +114,23 @@ these cases.
 - Findings can be on another line than before, so a tool that compares them by
   line can report them as new.
 
+### Fixed — text in a file that could hide a finding
+
+- **`pluvian:ignore` in a string or a heredoc.** Only a comment counts now. Before,
+  an example in a heredoc silenced the next block, and
+  `locals { password = "… # pluvian:ignore: x" }` silenced itself.
+- **An argument named like a block type, outside any block** (`resource = 1`). The
+  parser keeps the argument and drops every `resource` block of that file, so the
+  check passed without looking at them. Such a file is now an error that names the
+  line (exit code 2). The same goes for `data`, `module`, `variable`, `output`,
+  `locals`, `provider` and `terraform`. Terraform does not accept such a file either.
+  Not covered: a file with a heredoc pluvian cannot follow to its end (a marker that
+  is not plain ASCII, or an invisible character next to it).
+
+**Before you upgrade:** a check that passed can fail in these two cases. In rare
+cases a check that failed can pass: where text in a string or a heredoc was taken for
+an ignore comment, it could keep a real one after it from counting.
+
 ### Fixed — the VS Code extension's store page (extension only)
 
 The extension's page on the Marketplace and Open VSX still said it was an

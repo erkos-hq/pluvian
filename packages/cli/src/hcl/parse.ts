@@ -7,7 +7,7 @@ import { traceLabel, tracePath, traceRootDir, traceRootPath } from './trace'
 import { bindCallArguments, callFromOutside } from './call-args'
 import { ROOT_SCOPE } from './unwritten'
 import { SharedTexts, TEXTS } from './outside'
-import { readBlocks, lineFinder, LineFinder } from './block-lines'
+import { Blocks, LineFinder, linesOf, readBlocks } from './block-lines'
 import {
   NormalizedResource,
   NormalizedOutput,
@@ -127,7 +127,8 @@ export interface IgnoreDirective {
  *  comment. Supports an optional ruleId: `# pluvian:ignore rule-5: <reason>`
  *  to suppress only that rule. Without a ruleId, suppresses ALL findings.
  *  A rule's `.id()` has no dot; pluvian's own `pluvian.module-following` does.
- *  Anchored at `^\s*` so a token inside a string value does NOT false-match. */
+ *  Nothing but spaces may stand before it. That it is a comment, and not a line
+ *  of a string or a heredoc, is for `scanIgnores` to check. */
 const IGNORE_OWN_LINE_RE =
   /^\s*(#|\/\/)\s*pluvian:ignore(?:\s+([a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*))?(?::\s*(.*))?$/i
 
@@ -135,7 +136,7 @@ const IGNORE_OWN_LINE_RE =
 const IGNORE_TRAILING_RE =
   /(#|\/\/)\s*pluvian:ignore(?:\s+([a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*))?(?::\s*(.*))?$/i
 
-/** The blocks an ignore directive can target. */
+/** The blocks pluvian reads, and an ignore directive can target. */
 const BLOCK_TYPES = [
   'resource',
   'data',
@@ -168,10 +169,8 @@ const isPlainComment = (line: string): boolean =>
  *     block-start line at or after the comment.
  *  2. Trailing: `resource "x" "y" { # pluvian:ignore` → targets THIS line
  *     (the block-start line the comment trails).
- * A `pluvian:ignore` token inside a string value (e.g.
- * `description = "# pluvian:ignore"`) is NOT matched — the own-line regex
- * is anchored at `^\s*`, and the trailing regex only runs on block-start
- * lines. Returns directives keyed by `fileRel` + targeted line (`parseDir`
+ * A `pluvian:ignore` in a string or a heredoc is text, not a comment, and is
+ * NOT matched. Returns directives keyed by `fileRel` + targeted line (`parseDir`
  * leaves the file empty, `filed` sets it).
  * Every directive directly above a block (only plain comment lines between) or
  * trailing its first line counts, so each accepted rule keeps its own reason.
@@ -179,12 +178,18 @@ const isPlainComment = (line: string): boolean =>
  * block before: it counts only when nothing else has targeted the block yet, so
  * such leftovers do not add up.
  */
-export function scanIgnores(text: string, fileRel: string): IgnoreDirective[] {
-  if (!/pluvian:ignore/i.test(text)) return []
-  const { headers, exact } = readBlocks(text)
+export function scanIgnores(
+  text: string,
+  fileRel: string,
+  { headers, code, exact }: Blocks = readBlocks(text),
+): IgnoreDirective[] {
   // Where the lines are a guess, one block's directive could silence another.
-  if (!exact) return []
+  if (!exact || !/pluvian:ignore/i.test(text)) return []
   const lines = text.split(/\r?\n/)
+  // The same lines with only their comments left, everything else blank.
+  const comments = text
+    .replace(/[^\n]/g, (c, at: number) => (code[at] === c ? ' ' : c))
+    .split(/\r?\n/)
   // The lines findings are on, and where in them the header starts: it may
   // stand after a comment.
   const columns = new Map(
@@ -215,12 +220,16 @@ export function scanIgnores(text: string, fileRel: string): IgnoreDirective[] {
   }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? ''
+    const comment = comments[i] ?? ''
     // Own-line: `#`/`//` is the first non-whitespace → targets next block.
     // On a header's line it is the end of a comment before the header: nobody's.
-    const own = columns.has(i + 1) ? null : IGNORE_OWN_LINE_RE.exec(line)
+    const own =
+      columns.has(i + 1) || comment.search(/\S/) !== line.search(/\S/)
+        ? null
+        : IGNORE_OWN_LINE_RE.exec(line)
     // Trailing: on a block-start line → targets this line.
     const trailing = isBlockStart(i)
-      ? IGNORE_TRAILING_RE.exec(line.slice(columns.get(i + 1) ?? 0))
+      ? IGNORE_TRAILING_RE.exec(comment.slice(columns.get(i + 1) ?? 0))
       : null
     const m = own ?? trailing
     if (!m) continue
@@ -245,6 +254,22 @@ const filed = (
   file: string,
 ): IgnoreDirective[] => directives.map((d) => ({ ...d, file }))
 
+/**
+ * What is wrong with a file that has an argument named like a block type
+ * outside any block (`resource = 1`), in the parser's own form. hcl2json gives
+ * both under one key and keeps the argument only, so every such block of the
+ * file would go unchecked. Terraform accepts no argument there.
+ */
+function hidingArgument(file: string, blocks: Blocks): string | undefined {
+  const found = blocks.topLevelArguments.find((a) =>
+    BLOCK_TYPES.includes(a.name),
+  )
+  if (!found) return undefined
+  const { name, line, column } = found
+  const place = `${path.basename(file)}:${line},${column + 1}-${column + 1 + name.length}`
+  return `${place}: Unsupported argument; "${name}" is a block type. As an argument outside any block it would hide the file's ${name} blocks, and Terraform does not accept it.`
+}
+
 /** Parse every `.tf` under `dir` (no normalization). */
 async function parseDir(
   dir: string,
@@ -258,11 +283,14 @@ async function parseDir(
       // exception escaping the Result contract.
       const text = fs.readFileSync(file, 'utf8')
       const parsed = (await hcl2json(path.basename(file), text)) as Hcl2JsonRoot
+      const blocks = readBlocks(text)
+      const detail = hidingArgument(file, blocks)
+      if (detail) return err({ kind: 'ParseFailed', file, detail })
       out.push({
         file,
         parsed,
-        lineOf: lineFinder(text),
-        directives: scanIgnores(text, ''),
+        lineOf: linesOf(blocks.headers),
+        directives: scanIgnores(text, '', blocks),
       })
     } catch (e) {
       return err({

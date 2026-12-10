@@ -1521,3 +1521,75 @@ describe("parseTf — a finding's line is the block's own", () => {
     ])
   })
 })
+
+// hcl2json gives an argument and the blocks of the same name under one key,
+// and keeps the argument only: `resource = 1` hid every resource in its file.
+// Terraform takes no argument outside a block, so such a file is an error.
+describe('parseTf — an argument outside any block', () => {
+  const OPEN = 'resource "aws_security_group" "open" {\n}\n'
+
+  it.each([
+    'resource',
+    'data',
+    'output',
+    'variable',
+    'module',
+    'provider',
+    'terraform',
+    'locals',
+  ])('`%s = …` is refused, with its place', async (name) => {
+    const dir = scratch({ 'main.tf': `${OPEN}\n  ${name} = {}\n` })
+    const r = await parseTf(dir, dir)
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.error).toEqual({
+      kind: 'ParseFailed',
+      file: path.join(dir, 'main.tf'),
+      detail: `main.tf:4,3-${3 + name.length}: Unsupported argument; "${name}" is a block type. As an argument outside any block it would hide the file's ${name} blocks, and Terraform does not accept it.`,
+    })
+  })
+
+  it('also in a module that is followed', async () => {
+    const dir = scratch({
+      'main.tf': 'module "m" {\n  source = "./mod"\n}\n',
+      'mod/main.tf': `resource = 1\n${OPEN}`,
+    })
+    const r = await parseTf(dir, dir)
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.error).toMatchObject({
+      kind: 'ParseFailed',
+      file: path.join(dir, 'mod', 'main.tf'),
+    })
+  })
+
+  // Every argument of every file is looked at, not the first one only.
+  it.each([
+    [
+      'after one that hides nothing',
+      { 'main.tf': `note = 1\nresource = 1\n${OPEN}` },
+      'main.tf:2,1-9: ',
+    ],
+    [
+      'in the second file',
+      { 'a.tf': 'locals {\n}\n', 'b.tf': `resource = 1\n${OPEN}` },
+      'b.tf:1,1-9: ',
+    ],
+  ])('also %s', async (_, files, place) => {
+    const dir = scratch(files)
+    const r = await parseTf(dir, dir)
+    expect(r.ok).toBe(false)
+    if (r.ok || r.error.kind !== 'ParseFailed') return
+    expect(r.error.detail.startsWith(place)).toBe(true)
+  })
+
+  it('not inside a block, and not with a name that hides nothing', async () => {
+    const dir = scratch({
+      'main.tf': `note = 1\nresources = 1\nResource = 1\n${OPEN}resource "aws_s3_bucket" "b" {\n  provider = aws.dr\n  data     = {}\n}\n`,
+    })
+    const r = await parseTf(dir, dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.resources.map((x) => x.name).sort()).toEqual(['b', 'open'])
+  })
+})
