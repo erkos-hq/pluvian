@@ -177,14 +177,53 @@ have such rules.
   Terraform does not read it either.
 
 **Before you upgrade:** a check can newly pass, and the number of passed checks can
-be lower: these rules now count per directory, not per file. Something new is
-reported in three rare cases only: a hidden file held something a rule asks for; one
+be lower: these rules now count per directory, not per file. This fix reports
+something new in three rare cases only: a hidden file held something a rule asks for; one
 file has two `required_providers`, and one of them names a provider without a
 version; or a later `terraform` block of an override file sets `required_version`
 to nothing (`= null`), which is now reported on that block. Remove the ignore
 comments you wrote for these false alarms: they would now waive a real finding on
 their block, and the false alarm in the other file no longer fails the check beside
 it.
+
+### Fixed — a local module was judged as if it were a root
+
+Terraform reads a root and the modules it calls as one configuration: it uses the
+backend of the root and ignores one in a module, and it checks the version
+constraints of all of them. pluvian asked each local module for what belongs in the
+root.
+
+- **Missed:** a root without a `terraform` block passed `denyLocalBackend` when the
+  module it calls declares a backend, though the state of that root is in a local
+  file. It is now reported on the root's directory (in `soc2`, `pciDss` and
+  `dataProtection`).
+- **Reported by mistake:** every local module that has a `terraform` block but no
+  backend (`denyLocalBackend`), or a backend that is not encrypted
+  (`requireEncryptedBackend`). Both rules now look at the root only.
+- **Reported by mistake:** a module whose `terraform` block has a loose
+  `required_version` or provider version, or none, where the root that calls it pins
+  it (`requireExactTerraformVersion`, `denyFloatingProviderVersion`). Loose versions
+  are what HashiCorp advises for a module. A provider counts as pinned by the root
+  only if both have the same `source`. Where the root does not pin a version, its
+  modules are judged as before. A version that only a module pins does not count for
+  a root with a `terraform` block; a root without one is, as before, not asked for
+  versions when a module it calls has such a block.
+- A finding on a root that is the project's own directory (`"terraform": "."`) and
+  has no `terraform` block had an empty file name. It is now `.`, also in the JSON
+  and SARIF reports.
+
+**Before you upgrade:** a check can newly fail where a root has no `terraform` block,
+also when its backend is in a `.tf.json` file, which pluvian does not read. Give the
+root a `terraform` block with its backend (moved there from a `.tf.json` file, if it
+is in one) and, where your rules ask for them, its versions: a root with such a block
+is asked for those too. An ignore comment cannot waive this finding, as there is no
+block to put it on.
+
+A check can newly pass, and the number of passed checks can be lower. With
+`coreSecurity` or `nist80053`, which do not forbid local state, a root without a
+backend now passes also when a module it calls declares one that is not encrypted. If
+you also run Terraform in the directory of a module, list it in `terraform` in
+`pluvian.json`: only there is its backend checked.
 
 ### Fixed — the VS Code extension's store page (extension only)
 

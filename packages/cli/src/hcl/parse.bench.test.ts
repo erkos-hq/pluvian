@@ -56,7 +56,7 @@ describe('parseTf + evaluate — performance on a large synthetic repo (#22)', (
       p.value.resources,
       p.value.outputs,
       p.value.bindings,
-      p.value.settings,
+      [p.value.settings],
       p.value.moduleCalls,
     )
     const t2 = Date.now()

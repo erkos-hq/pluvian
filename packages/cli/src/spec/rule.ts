@@ -615,8 +615,9 @@ export class RuleBuilder {
    * Flags when it is absent or uses a floating constraint (bare `X.Y.Z`,
    * `~>`, `>=`, …) — the TF engine would drift on `terraform init`. One exact
    * pin in any file of the directory is enough; an override file that sets a
-   * version needs its own. Zero-arg; use with `.allResources()` (settings rules
-   * target the terraform block).
+   * version needs its own. A pin in the root counts for the local modules it
+   * calls. Zero-arg; use with `.allResources()` (settings rules target the
+   * terraform block).
    */
   requireExactTerraformVersion(): this {
     this._conditions.push({ kind: 'requireExactTerraformVersion' })
@@ -627,8 +628,10 @@ export class RuleBuilder {
    * Flag the named providers whose `required_providers` version constraint is
    * floating (bare, `>=`, `>`) or absent. `=` (exact) and `~>` (pessimistic —
    * blocks a major bump) pass. An absent provider entry is a violation (the
-   * provider is not pinned at all). Pass provider names as strings (e.g.
-   * `'aws'`, `'google'`) — they're the keys under `required_providers`.
+   * provider is not pinned at all). A pin in the root counts for the local
+   * modules it calls, if it is for the same `source`. Pass provider names as
+   * strings (e.g. `'aws'`, `'google'`) — they're the keys under
+   * `required_providers`.
    */
   denyFloatingProviderVersion(...names: (string & {})[]): this {
     this._conditions.push({ kind: 'denyFloatingProviderVersion', names })
@@ -643,6 +646,7 @@ export class RuleBuilder {
    * `denyLocalBackend`'s job. Fires on a declared backend whose `encrypt`
    * is not literally true (including `local`, which has no encrypt concept).
    * An `encrypt` that is itself a var ref degrades to could-not-evaluate.
+   * Looks at the root only: Terraform ignores a backend in a module it calls.
    * Zero-arg; use with `.allResources()`.
    */
   requireEncryptedBackend(): this {
@@ -653,7 +657,8 @@ export class RuleBuilder {
   /**
    * Forbid a `local` backend (or no backend — Terraform defaults to local).
    * Local state is unencrypted, unshared, and unlocked — a catastrophic
-   * leak / corruption risk for any team. Use to enforce remote state. Zero-arg.
+   * leak / corruption risk for any team. Use to enforce remote state. Looks at
+   * the root only: Terraform ignores a backend in a module it calls. Zero-arg.
    */
   denyLocalBackend(): this {
     this._conditions.push({ kind: 'denyLocalBackend' })

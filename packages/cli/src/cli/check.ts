@@ -15,7 +15,7 @@ import {
   NormalizedResource,
   NormalizedOutput,
   NormalizedBinding,
-  NormalizedTerraformSettings,
+  NormalizedRootSettings,
   NormalizedModuleCall,
 } from '../hcl/model'
 
@@ -69,7 +69,7 @@ export async function check(
   const resources: NormalizedResource[] = []
   const outputs: NormalizedOutput[] = []
   const bindings: NormalizedBinding[] = []
-  const settings: NormalizedTerraformSettings[] = []
+  const settings: NormalizedRootSettings[] = []
   const moduleCalls: NormalizedModuleCall[] = []
   const ignores: IgnoreDirective[] = []
   const ungoverned: UngovernedResource[] = []
@@ -82,7 +82,7 @@ export async function check(
     resources.push(...parsed.value.resources)
     outputs.push(...parsed.value.outputs)
     bindings.push(...parsed.value.bindings)
-    settings.push(...parsed.value.settings)
+    settings.push(parsed.value.settings)
     moduleCalls.push(...parsed.value.moduleCalls)
     ignores.push(...parsed.value.ignores)
     ungoverned.push(...parsed.value.ungoverned)

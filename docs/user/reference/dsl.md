@@ -163,6 +163,8 @@ pluvian is **not** a general secret scanner (use gitleaks) — these are structu
 
 The rules on `terraform` settings (version, providers, backend) read all `terraform` blocks of a directory together, as Terraform does. A version, backend or provider list that no file has is reported in each file with such a block; a provider missing from the list, on the list. An override file (`override.tf`, `*_override.tf`) is judged by what it sets, and does not give the other files what they lack. Files whose name starts with a dot are not read, as in Terraform.
 
+A root and the local modules it calls are one configuration. Only the root's backend counts, as Terraform ignores one in a module; a root without a `terraform` block has none. A version that the root pins is pinned for its modules too (a provider only if the `source` is the same). Where the root does not pin one, each module with a `terraform` block that does not pin it either is reported too. A root without a `terraform` block is not asked for versions when a module it calls has such a block. A directory in which you run Terraform must be listed in `terraform` in `pluvian.json`, also when another root calls it as a module.
+
 ### Bindings / outputs
 
 | Method                                | Fires when                                                            |
