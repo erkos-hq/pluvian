@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { parseTf, ModuleSkip } from './parse'
+import { parseTf, ModuleSkip, ParseOutput } from './parse'
 import { NormalizedResource } from './model'
 import { SharedTexts } from './outside'
 
@@ -45,6 +45,11 @@ const scratch = (files: Record<string, string>): string => {
   dirs.push(s.cleanup)
   return s.dir
 }
+
+/** The directories with a `terraform` block: the root's, if it has one, and its
+ *  modules'. */
+const settingsOf = ({ settings }: ParseOutput) =>
+  [settings, ...settings.modules].filter((s) => s.blocks.length > 0)
 
 const ENV = 'env/prd'
 const scan = (dir: string) => parseTf(path.join(dir, ENV), dir)
@@ -1457,7 +1462,7 @@ describe("parseTf — a finding's line is the block's own", () => {
       output: named(v.outputs, 'secret')?.line,
       variable: named(v.bindings, 'password')?.line,
       local: named(v.bindings, 'token')?.line,
-      settings: main(v.settings).map((s) => s.line),
+      settings: main(settingsOf(v)).map((s) => s.line),
       call: v.moduleCalls.find((m) => m.label === 'remote')?.line,
       skip: skipByLabel(v.skips, 'remote')?.line,
     }).toEqual({
@@ -1499,7 +1504,7 @@ describe("parseTf — a finding's line is the block's own", () => {
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(
-      r.value.settings.map((s) => [
+      settingsOf(r.value).map((s) => [
         `${s.file}:${s.line}`,
         ...s.blocks.map((b) => `${b.file}:${b.line}`),
       ]),
@@ -1524,10 +1529,35 @@ describe("parseTf — a finding's line is the block's own", () => {
     const r = await parseTf(dir, dir)
     expect(r.ok).toBe(true)
     if (!r.ok) return
-    expect(r.value.settings.map((s) => s.blocks.map((b) => b.file))).toEqual([
-      ['m/backend.tf (m[a])', 'm/versions.tf (m[a])'],
-      ['m/backend.tf (m[b])', 'm/versions.tf (m[b])'],
-    ])
+    expect(settingsOf(r.value).map((s) => s.blocks.map((b) => b.file))).toEqual(
+      [
+        ['m/backend.tf (m[a])', 'm/versions.tf (m[a])'],
+        ['m/backend.tf (m[b])', 'm/versions.tf (m[b])'],
+      ],
+    )
+  })
+
+  // Without one the rules on it were skipped when a module had such a block.
+  it('a root without a `terraform` block has an entry', async () => {
+    const dir = scratch({
+      'main.tf': 'module "m" {\n  source = "./m"\n}\n',
+      'm/main.tf': 'terraform {\n}\n',
+      'env/main.tf': 'module "m" {\n  source = "../m"\n}\n',
+    })
+    for (const [root, module] of [
+      ['.', 'm/main.tf (m)'],
+      ['env', 'env › m/main.tf (m)'],
+    ] as const) {
+      const r = await parseTf(path.join(dir, root), dir)
+      expect(r.ok).toBe(true)
+      if (!r.ok) return
+      expect(r.value.settings).toMatchObject({
+        blocks: [],
+        file: root,
+        line: 1,
+      })
+      expect(settingsOf(r.value).map((s) => s.file)).toEqual([module])
+    }
   })
 
   it('knows an override file by its name, as Terraform does', async () => {
@@ -1545,7 +1575,7 @@ describe("parseTf — a finding's line is the block's own", () => {
     const r = await parseTf(dir, dir)
     expect(r.ok).toBe(true)
     if (!r.ok) return
-    const blocks = r.value.settings.flatMap((s) => s.blocks)
+    const blocks = settingsOf(r.value).flatMap((s) => s.blocks)
     expect(blocks.filter((b) => b.override).map((b) => b.file)).toEqual([
       'my_override.tf',
       'override.tf',
@@ -1676,7 +1706,7 @@ it('parseTf — a hidden file is not read', async () => {
   expect(r.ok).toBe(true)
   if (!r.ok) return
   expect(r.value.resources.map((x) => x.name).sort()).toEqual(['b', 'm'])
-  expect(r.value.settings.map((s) => s.blocks)).toEqual([[]])
+  expect(settingsOf(r.value)).toEqual([])
 })
 
 it('parseTf — other unusual names are read', async () => {

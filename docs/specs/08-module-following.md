@@ -108,6 +108,11 @@ in a later tranche.
    expanded) has no `each.*`. Carried: a compound argument that does not
    settle to a plain value (`merge(var.tags, { … })`) is still read in the
    child's scope (ROADMAP, "Compound module-call arguments").
+   *As shipped (2.5.1):* the rules on `terraform` settings do not judge each
+   call on its own. A root and the modules it calls are one configuration:
+   only the root's backend counts, and a version the root pins counts for its
+   modules (`versionedIn` in `engine/evaluate.ts`). Where the root does not
+   pin one, each call is judged on its versions as before.
 4. **Where you point pluvian** — with following, you point it at the **env
    repo** (the `module {}` calls) and it descends into the local module
    dirs. This finally makes the `env/{dev,prd}` layout — the one that gave

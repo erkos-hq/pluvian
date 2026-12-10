@@ -74,10 +74,10 @@ export const traceLabel = escaper('()[]')
  * A bare root DIRECTORY used as a `file` (the synthesized default
  * `terraform {}` settings entry): escaped like a root hop, and never ending in
  * `.tf` — so it can equal neither a root file's raw path (ends `.tf`) nor a
- * module trace (ends `)`).
+ * module trace (ends `)`). The project's own directory is `.`.
  */
 export const traceRootDir = (rootRel: string): string => {
-  const e = traceRootPath(rootRel)
+  const e = traceRootPath(rootRel) || '.'
   return e.endsWith('.tf') ? `${e}/` : e
 }
 

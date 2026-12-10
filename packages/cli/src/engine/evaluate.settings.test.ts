@@ -11,7 +11,9 @@ const valid = (b: ReturnType<typeof rule>): Rule =>
 
 /** The settings of a directory with one file. */
 const normalizeSettings = (parsed: never, file: string, text: string) =>
-  settingsOf([{ parsed, file, lineOf: lineFinder(text), override: false }])
+  settingsOf([{ parsed, file, lineOf: lineFinder(text), override: false }]).map(
+    (s) => ({ ...s, modules: [] }),
+  )
 
 const exactTf = valid(
   rule()
@@ -172,8 +174,8 @@ describe('normalizeSettings — extraction', () => {
       {
         requiredVersion: '= 1.7.5',
         requiredProviders: [
-          { name: 'aws', version: '~> 5.0' },
-          { name: 'google', version: '4.2.0' },
+          { name: 'aws', source: 'hashicorp/aws', version: '~> 5.0' },
+          { name: 'google', source: 'hashicorp/google', version: '4.2.0' },
         ],
         backends: [],
         file: 'main.tf',
@@ -201,7 +203,7 @@ describe('settings pass — no terraform block (synthetic default)', () => {
     // from normalizeSettings. parseTf synthesizes a default entry (no
     // backend, no required_version) so settings-surface rules still fire.
     // Here we simulate that: pass a synthetic default directly to evaluate.
-    const synthetic = [{ blocks: [], file: 'main.tf', line: 1 }]
+    const synthetic = [{ blocks: [], file: 'main.tf', line: 1, modules: [] }]
     const encRule = valid(
       rule()
         .allResources()
@@ -368,22 +370,29 @@ const RULES = [
 const tf = (...lines: string[]) => `terraform {\n${lines.join('\n')}\n}\n`
 const VERSION = 'required_version = "= 1.7.5"'
 const PROVIDERS =
-  'required_providers {\naws = { version = "~> 5.0" }\ngoogle = { version = "= 4.2.0" }\n}'
+  'required_providers {\naws = { version = "~> 5.0" }\ngoogle = { source = "hashicorp/google", version = "= 4.2.0" }\n}'
 const backend = (type: string, body = '') => `backend "${type}" {\n${body}\n}`
 const S3 = backend('s3', 'encrypt = true')
 
-/** What the rules say about a directory: `<rule>:<file>:<line>`, `?` when it is
- *  unknown. */
-const saidOf = async (files: Record<string, string>) => {
-  const parsed = await Promise.all(
-    Object.entries(files).map(async ([file, text]) => ({
-      file,
-      parsed: (await parse(file, text)) as never,
-      lineOf: lineFinder(text),
-      override: file.endsWith('_override.tf'),
-    })),
+type Files = Record<string, string>
+const settingsIn = async (files: Files) =>
+  settingsOf(
+    await Promise.all(
+      Object.entries(files).map(async ([file, text]) => ({
+        file,
+        parsed: (await parse(file, text)) as never,
+        lineOf: lineFinder(text),
+        override: file.endsWith('_override.tf'),
+      })),
+    ),
   )
-  const r = evaluate(RULES, [], [], [], settingsOf(parsed))
+
+/** What the rules say about a root and the modules it calls, each a directory:
+ *  `<rule>:<file>:<line>`, `?` when it is unknown. */
+const saidOf = async (files: Files, ...modules: Files[]) => {
+  const [root = { blocks: [], file: 'root', line: 1 }] = await settingsIn(files)
+  const called = (await Promise.all(modules.map(settingsIn))).flat()
+  const r = evaluate(RULES, [], [], [], [{ ...root, modules: called }])
   return {
     found: [
       ...r.violations.map((v) => `${v.ruleId}:${v.file}:${v.line}`),
@@ -784,8 +793,236 @@ describe('`terraform` blocks in several files of a directory', () => {
   })
 })
 
+// Terraform reads a root and the modules it calls as one configuration. Each
+// module was judged as if it were a root.
+describe('a root and the modules it calls', () => {
+  const ROOT = { 'main.tf': tf(VERSION, PROVIDERS, S3) }
+  const loose = 'required_version = ">= 1.5"'
+  const aws = (entry: string) => `required_providers {\naws = { ${entry} }\n}`
+  const said = async (root: Files, ...modules: Files[]) =>
+    (await saidOf(root, ...modules)).found
+
+  describe('the backend is that of the root', () => {
+    it.each([
+      ['no backend', ''],
+      ['one that is not encrypted', backend('s3', 'encrypt = false')],
+      ['one that may not be encrypted', backend('s3', 'encrypt = var.e')],
+      ['a local one', backend('local')],
+    ])('a module with %s is no finding', async (_, its) => {
+      const r = await saidOf(ROOT, { 'm.tf': tf(VERSION, PROVIDERS, its) })
+      expect(r).toEqual({ found: [], details: [], passed: 6 })
+    })
+
+    it('that of a module does not count for the root', async () => {
+      const module = { 'm.tf': tf(VERSION, PROVIDERS, S3) }
+      expect(await said({ 'main.tf': tf(VERSION, PROVIDERS) }, module)).toEqual(
+        ['remote:main.tf:1'],
+      )
+      // Also when the root has no `terraform` block: its state is local.
+      expect(await said({}, module)).toEqual(['remote:root:1'])
+    })
+  })
+
+  describe('an exact version in the root counts for its modules', () => {
+    it.each([
+      ['a loose one', loose],
+      ['none', ''],
+      ['one set to null', 'required_version = null'],
+    ])('with %s', async (_, its) => {
+      const module = { 'm.tf': tf(its), 'm_override.tf': tf(its) }
+      const r = await saidOf(ROOT, module, module)
+      expect(r).toEqual({ found: [], details: [], passed: 8 })
+    })
+
+    it('only if nothing in the root is loose', async () => {
+      const module = { 'm.tf': tf(loose, PROVIDERS) }
+      const root = (version: string) => ({
+        'main.tf': tf(version, PROVIDERS, S3),
+      })
+      expect(await said(root(loose), module)).toEqual([
+        'tf:main.tf:1',
+        'tf:m.tf:1',
+      ])
+      expect(await said(root(''), module)).toEqual([
+        'tf:main.tf:1',
+        'tf:m.tf:1',
+      ])
+      expect(
+        await said({ ...ROOT, 'x_override.tf': tf(loose) }, module),
+      ).toEqual(['tf:x_override.tf:1', 'tf:m.tf:1'])
+      expect(
+        await said({ ...root(loose), 'x_override.tf': tf(VERSION) }, module),
+      ).toEqual(['tf:main.tf:1', 'tf:m.tf:1'])
+    })
+
+    it('one in a module does not count for the others', async () => {
+      const exact = { 'a.tf': tf(VERSION, PROVIDERS) }
+      const module = { 'm.tf': tf(loose, PROVIDERS) }
+      const root = { 'main.tf': tf(PROVIDERS, S3) }
+      expect(await said(root, exact, module)).toEqual([
+        'tf:main.tf:1',
+        'tf:m.tf:1',
+      ])
+    })
+  })
+
+  describe('a provider pinned in the root is pinned in its modules', () => {
+    it.each([
+      ['a loose version', aws('version = ">= 4.0"')],
+      ['no version', aws('source = "hashicorp/aws"')],
+      ['no entry', 'required_providers {\n}'],
+      ['no list', ''],
+      [
+        'the source written in full',
+        aws('source = "registry.terraform.io/HashiCorp/aws", version = "5.0"'),
+      ],
+      [
+        'the host in capitals',
+        aws('source = "Registry.Terraform.IO/hashicorp/aws", version = "5.0"'),
+      ],
+      ['a short source', aws('source = "aws", version = "5.0"')],
+    ])('with %s', async (_, its) => {
+      const r = await saidOf(ROOT, { 'm.tf': tf(VERSION, its) })
+      expect(r).toEqual({ found: [], details: [], passed: 6 })
+    })
+
+    it.each([
+      ['of another owner', 'acme/aws'],
+      ['of another registry', 'registry.opentofu.org/hashicorp/aws'],
+    ])('unless it is a provider %s', async (_, source) => {
+      const google = 'google = { version = "~> 5.0" }'
+      const list = (its: string, version: string) =>
+        `required_providers {\naws = { source = "${its}", version = "${version}" }\n${google}\n}`
+      const found = ['providers:m.tf:1']
+      const root = (its: string) => ({
+        'main.tf': tf(VERSION, S3, list(its, '~> 5.0')),
+      })
+      const module = (its: string) => ({ 'm.tf': tf(list(its, '>= 4.0')) })
+      expect(await said(root('hashicorp/aws'), module(source))).toEqual(found)
+      expect(await said(root(source), module('hashicorp/aws'))).toEqual(found)
+      expect(await said(root(source), module(source))).toEqual([])
+    })
+
+    // Terraform refuses such a source. It was a crash that named no file.
+    it.each(['{ toString = 1 }', '[{ toString = 1 }]', 'null', '1'])(
+      'a source that is no text, %s, is no provider',
+      async (source) => {
+        const its = aws(`source = ${source}, version = ">= 4.0"`)
+        expect(await said(ROOT, { 'm.tf': tf(its) })).toEqual([
+          'providers:m.tf:1',
+        ])
+        // Nor the same one as another of those.
+        const root = {
+          'main.tf': tf(VERSION, S3, aws('source = 2, version = "~> 5.0"')),
+        }
+        const r = await saidOf(root, { 'm.tf': tf(its) })
+        expect(r.details[1]).toContain('aws (">= 4.0")')
+      },
+    )
+
+    it('unless it is another provider of that name', async () => {
+      const other = aws('source = "acme/aws", version = ">= 4.0"')
+      const r = await saidOf(ROOT, { 'm.tf': tf(other) })
+      expect(r.found).toEqual(['providers:m.tf:1'])
+      expect(r.details).toEqual([
+        'floating/absent provider version constraints: aws (">= 4.0")',
+      ])
+      // Without an entry, a module's `aws` is HashiCorp's.
+      const fork = {
+        'main.tf': tf(
+          VERSION,
+          S3,
+          'required_providers {\naws = { source = "acme/aws", version = "~> 5.0" }\ngoogle = { version = "~> 5.0" }\n}',
+        ),
+      }
+      expect(await said(fork, { 'm.tf': tf('') })).toEqual(['providers:m.tf:1'])
+      expect(await said(fork, { 'm.tf': tf(other) })).toEqual([])
+    })
+
+    it('only that one', async () => {
+      const root = { 'main.tf': tf(VERSION, S3, aws('version = "~> 5.0"')) }
+      const r = await saidOf(root, {
+        'm.tf': tf(
+          'required_providers {\naws = { version = ">= 4.0" }\ngoogle = { version = ">= 3.0" }\n}',
+        ),
+      })
+      expect(r.found).toEqual(['providers:main.tf:1', 'providers:m.tf:1'])
+      expect(r.details).toEqual([
+        'floating/absent provider version constraints: google (not pinned in required_providers)',
+        'floating/absent provider version constraints: google (">= 3.0")',
+      ])
+    })
+
+    it('only if nothing in the root says otherwise', async () => {
+      const module = { 'm.tf': tf(aws('version = ">= 4.0"'), '') }
+      const google = 'google = { version = "~> 5.0" }'
+      const both = (entry: string) =>
+        `required_providers {\naws = { ${entry} }\n${google}\n}`
+      const root = (entry: string) => ({
+        'main.tf': tf(VERSION, S3, both(entry)),
+      })
+      expect(await said(root('version = ">= 5.0"'), module)).toEqual([
+        'providers:main.tf:1',
+        'providers:m.tf:1',
+      ])
+      const replaced = (entry: string) => ({
+        ...root('version = "~> 5.0"'),
+        'x_override.tf': tf(aws(entry)),
+      })
+      expect(await said(replaced('version = ">= 5.0"'), module)).toEqual([
+        'providers:x_override.tf:1',
+        'providers:m.tf:1',
+      ])
+      expect(
+        await said(replaced('source = "acme/aws", version = "= 5.0"'), module),
+      ).toEqual(['providers:m.tf:1'])
+      expect(
+        await said(
+          {
+            'main.tf': tf(VERSION, S3, `required_providers {\n${google}\n}`),
+            'x_override.tf': tf(aws('version = "~> 5.0"')),
+          },
+          module,
+        ),
+      ).toEqual(['providers:main.tf:1', 'providers:m.tf:1'])
+    })
+
+    it('one pinned in a module is not pinned in the root', async () => {
+      const root = { 'main.tf': tf(VERSION, S3) }
+      const module = { 'm.tf': tf(PROVIDERS) }
+      expect(await said(root, module)).toEqual(['providers:main.tf:1'])
+    })
+  })
+
+  // It says nothing about versions: those of its modules are in force.
+  it('a root without a `terraform` block is judged on the backend only', async () => {
+    const r = await saidOf(
+      {},
+      { 'a.tf': tf(VERSION, PROVIDERS) },
+      { 'b.tf': tf(loose, aws('version = ">= 4.0"')) },
+    )
+    expect(r.found).toEqual(['tf:b.tf:1', 'providers:b.tf:1', 'remote:root:1'])
+    expect(r.passed).toBe(3)
+  })
+
+  it('one in an override file is a `terraform` block', async () => {
+    const root = { 'main.tf': '', 'x_override.tf': tf(loose, S3) }
+    const module = { 'm.tf': tf(VERSION, PROVIDERS) }
+    expect(await said(root, module)).toEqual([
+      'tf:x_override.tf:1',
+      'providers:x_override.tf:1',
+    ])
+  })
+
+  it('a root without any is judged on all', async () => {
+    const r = await saidOf({}, { 'a.tf': 'locals {\n}\n' })
+    expect(r.found).toEqual(['tf:root:1', 'providers:root:1', 'remote:root:1'])
+    expect(r.passed).toBe(1)
+  })
+})
+
 describe('a settings finding carries what its rule says', () => {
-  const none = [{ blocks: [], file: 'main.tf', line: 3 }]
+  const none = [{ blocks: [], file: 'main.tf', line: 3, modules: [] }]
 
   it('its effect and rationale', () => {
     const warns = valid(

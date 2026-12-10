@@ -296,6 +296,8 @@ export interface NormalizedTerraformBlock {
   /** Undefined when the block has no `required_providers`. */
   readonly requiredProviders?: readonly {
     readonly name: string
+    /** The provider it stands for: see `providerSource`. */
+    readonly source: string
     /** Undefined when the entry gives none. */
     readonly version?: string
   }[]
@@ -306,6 +308,17 @@ export interface NormalizedTerraformBlock {
   readonly line: number
   /** It is in an override file: what it says replaces what the others say. */
   readonly override: boolean
+}
+
+/**
+ * The provider a `required_providers` entry stands for, in one form: Terraform
+ * reads `aws`, `hashicorp/aws`, the full address and no source at all as the
+ * same one. Empty for a source that is no text, which Terraform refuses.
+ */
+export function providerSource(name: string, source: unknown = name): string {
+  if (typeof source !== 'string') return ''
+  const short = source.toLowerCase().replace(/^registry\.terraform\.io\//, '')
+  return short.includes('/') ? short : `hashicorp/${short}`
 }
 
 /**
@@ -323,6 +336,16 @@ export interface NormalizedTerraformSettings {
   /** The first block's, or the directory when there is no block. */
   readonly file: string
   readonly line: number
+}
+
+/**
+ * A root's settings and those of the modules it calls: one configuration for
+ * Terraform, which checks the versions of all of them and uses the backend of
+ * the root only.
+ */
+export interface NormalizedRootSettings extends NormalizedTerraformSettings {
+  /** At any depth: one for each call of a module with a `terraform` block. */
+  readonly modules: readonly NormalizedTerraformSettings[]
 }
 
 /**

@@ -61,7 +61,7 @@ async function check(
     v.resources,
     v.outputs,
     v.bindings,
-    v.settings,
+    [v.settings],
     v.moduleCalls,
   )
 }
@@ -552,7 +552,7 @@ resource "aws_iam_user_policy" "p" {
           r.value.resources,
           r.value.outputs,
           r.value.bindings,
-          r.value.settings,
+          [r.value.settings],
           r.value.moduleCalls,
         ),
       ),

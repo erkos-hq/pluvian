@@ -584,6 +584,21 @@ describe('check (end-to-end)', () => {
     expect(r.value.passed).toBe(6)
   })
 
+  it('judges a root and the modules it calls as one configuration', async () => {
+    // Each module was judged as if it were a root: it was reported for having no
+    // backend, and for versions that the root pins. And the backend of a module
+    // counted for a root without a `terraform` block.
+    const r = await check(fixture('terraform-modules'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(
+      r.value.violations.map((v) => `${v.ruleId} ${v.file}:${v.line}`),
+    ).toEqual([
+      'exact-terraform waived › modules/network/versions.tf (network):4',
+      'remote-state bare:1',
+    ])
+  })
+
   it('flags a connection block that hardcodes a secret (#18)', async () => {
     // The "bad" instance has a plaintext private_key + password in its
     // connection block; the "good" one references var.ssh_key.

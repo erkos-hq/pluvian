@@ -9,6 +9,7 @@ import {
   NormalizedOutput,
   NormalizedBinding,
   NormalizedBackend,
+  NormalizedRootSettings,
   NormalizedTerraformBlock,
   NormalizedTerraformSettings,
   NormalizedModuleCall,
@@ -16,6 +17,7 @@ import {
   NormalizedValue,
   address,
   displayAddress,
+  providerSource,
 } from '../hcl/model'
 import {
   buildGraph,
@@ -1668,16 +1670,42 @@ function placesWithout(
 }
 
 /**
+ * The directories whose versions are judged: a root and the modules it calls.
+ * Terraform checks the constraints of all of them, so one that the root pins is
+ * pinned for its modules too. Not the other way round: the root is where a
+ * version is pinned. A root without a `terraform` block says nothing about
+ * versions: only its modules are judged, if one has such a block.
+ */
+function versionedIn(
+  root: NormalizedRootSettings,
+): readonly NormalizedTerraformSettings[] {
+  return root.blocks.length === 0 && root.modules.length > 0
+    ? root.modules
+    : [root, ...root.modules]
+}
+
+/**
  * Settings-surface: `required_version` must be an EXACT pin (`= X.Y.Z`).
- * Absent or any non-`=` constraint (bare/`~>`/`>=`) is the violation.
- * Terraform checks the constraint of every block, so one exact pin is enough;
- * without one, each block's constraint is reported, on its own line. The
- * constraints of an override file replace the others: it needs a pin of its own.
+ * Absent or any non-`=` constraint (bare/`~>`/`>=`) is the violation. See
+ * `versionedIn` for what counts for the modules of a root.
  */
 function evalRequireExactTerraformVersion(
   _c: RequireExactTerraformVersion,
-  s: NormalizedTerraformSettings,
+  root: NormalizedRootSettings,
 ): SettingsOutcome[] {
+  const rootPins = terraformVersionOf(root).every((o) => o.kind === 'pass')
+  return versionedIn(root).flatMap((s): SettingsOutcome[] =>
+    rootPins ? [{ kind: 'pass', at: s }] : terraformVersionOf(s),
+  )
+}
+
+/**
+ * The Terraform version of one directory. Terraform checks the constraint of
+ * every block, so one exact pin is enough; without one, each block's constraint
+ * is reported, on its own line. The constraints of an override file replace the
+ * others: it needs a pin of its own.
+ */
+function terraformVersionOf(s: NormalizedTerraformSettings): SettingsOutcome[] {
   const unset =
     'terraform.required_version is not set — the TF engine is not pinned'
   const group = (b: NormalizedTerraformBlock) => (b.override ? b.file : '')
@@ -1706,15 +1734,48 @@ function evalRequireExactTerraformVersion(
 
 /**
  * Settings-surface: each named provider must be present in required_providers
- * with a PINNED constraint (`=` or `~>`). Absent or floating → violation. One
- * that is floating or has no version is reported on its own block, all of a
- * block's in one violation. An absent one is on the first `required_providers`
- * outside override files; without one there, in every file that lacks it, on
- * the file's own list if it has one.
+ * with a PINNED constraint (`=` or `~>`). Absent or floating → violation. See
+ * `versionedIn` for what counts for the modules of a root.
  */
 function evalDenyFloatingProviderVersion(
   c: DenyFloatingProviderVersion,
+  root: NormalizedRootSettings,
+): SettingsOutcome[] {
+  const asked = new Map(c.names.map((name) => [name, pinnedSource(root, name)]))
+  return versionedIn(root).flatMap((s) => providerVersionsOf(s, asked))
+}
+
+/** The source of the provider that a directory has under a name, if it pins it:
+ *  not when one of its entries is not pinned, or is for another provider, or
+ *  when the source is no text. */
+function pinnedSource(
   s: NormalizedTerraformSettings,
+  name: string,
+): string | undefined {
+  const entries = (blocks: readonly NormalizedTerraformBlock[]) =>
+    blocks
+      .flatMap((b) => b.requiredProviders ?? [])
+      .filter((p) => p.name === name)
+  const [first] = entries(mainBlocks(s))
+  const allPinned = entries(s.blocks).every(
+    (p) =>
+      p.source === first?.source &&
+      p.version !== undefined &&
+      isPinnedConstraint(p.version),
+  )
+  return (allPinned && first?.source) || undefined
+}
+
+/**
+ * The providers of one directory. One that is floating or has no version is
+ * reported on its own block, all of a block's in one violation. An absent one is
+ * on the first `required_providers` outside override files; without one there,
+ * in every file that lacks it, on the file's own list if it has one. `asked` has
+ * the names to look for, each with the source that the root pins.
+ */
+function providerVersionsOf(
+  s: NormalizedTerraformSettings,
+  asked: ReadonlyMap<string, string | undefined>,
 ): SettingsOutcome[] {
   const main = mainBlocks(s)
   const list = main.find((b) => b.requiredProviders)
@@ -1728,20 +1789,20 @@ function evalDenyFloatingProviderVersion(
     if (there) there.push(what)
     else failing.set(at, [what])
   }
-  for (const name of c.names) {
+  for (const [name, rootSource] of asked) {
     const entries = (b: NormalizedTerraformBlock) =>
       (b.requiredProviders ?? []).filter((p) => p.name === name)
     const has = (b: NormalizedTerraformBlock) => entries(b).length > 0
     const absent = `${name} (not pinned in required_providers)`
-    if (list) {
-      if (!main.some(has)) fail(list, absent)
-    } else {
-      for (const at of placesWithout(s, has)) {
+    // Without an entry, the name stands for HashiCorp's provider.
+    if (!main.some(has) && rootSource !== providerSource(name)) {
+      for (const at of list ? [list] : placesWithout(s, has)) {
         fail(listIn.get(at.file) ?? at, absent)
       }
     }
     for (const b of s.blocks) {
-      for (const { version } of entries(b)) {
+      for (const { source, version } of entries(b)) {
+        if (source === rootSource) continue
         if (version === undefined) fail(b, absent)
         else if (!isPinnedConstraint(version)) fail(b, `${name} ("${version}")`)
       }
@@ -1766,7 +1827,8 @@ const ENCRYPTED_AT_REST_BACKENDS: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Settings-surface: a declared state backend must be encrypted. No backend →
+ * Settings-surface: a declared state backend must be encrypted. Only the root's
+ * is in use: Terraform ignores one in a module that it calls. No backend →
  * pass (a module repo's concern is its consumer's; `denyLocalBackend` asks
  * for one). A backend in `ENCRYPTED_AT_REST_BACKENDS` passes. Otherwise
  * `encrypt = true` passes; `encrypt` not literally true → violation; `encrypt`
@@ -1807,7 +1869,8 @@ function backendEncryption(be: NormalizedBackend): ConditionOutcome {
 
 /**
  * Settings-surface: forbid a `local` backend (or no backend — Terraform
- * defaults to local). Local state is unencrypted, unshared, and unlocked.
+ * defaults to local). Local state is unencrypted, unshared, and unlocked. Only
+ * the root's is in use: Terraform ignores one in a module that it calls.
  */
 function evalDenyLocalBackend(
   _c: DenyLocalBackend,
@@ -2151,7 +2214,7 @@ export function evaluate(
   resources: NormalizedResource[],
   outputs: NormalizedOutput[] = [],
   bindings: NormalizedBinding[] = [],
-  settings: NormalizedTerraformSettings[] = [],
+  settings: NormalizedRootSettings[] = [],
   moduleCalls: NormalizedModuleCall[] = [],
 ): CheckReport {
   const violations: Violation[] = []
@@ -2312,8 +2375,8 @@ export function evaluate(
 
   // Settings pass — settings-targeted conditions (requireExactTerraformVersion
   // / denyFloatingProviderVersion / requireEncryptedBackend /
-  // denyLocalBackend) apply to the `terraform` blocks of each directory,
-  // together. Address: `terraform`.
+  // denyLocalBackend) apply to the `terraform` blocks of each root, together
+  // with those of the modules it calls. Address: `terraform`.
   for (const rule of rules) {
     for (const s of settings) {
       for (const condition of rule.conditions) {

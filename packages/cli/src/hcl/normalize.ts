@@ -23,6 +23,7 @@ import {
   NormalizedTerraformBlock,
   NormalizedTerraformSettings,
   NormalizedBackend,
+  providerSource,
 } from './model'
 import {
   MEMO,
@@ -3138,7 +3139,7 @@ export interface SettingsFile {
 /**
  * Normalize the `terraform {}` blocks of a directory: `required_version` (the
  * TF engine constraint string), `required_providers` (per-provider
- * `{ name, version }` constraints) and the backend. A separate surface;
+ * `{ name, source, version }` constraints) and the backend. A separate surface;
  * version-pinning and state rules govern it. Returns one entry for all the
  * blocks together, as Terraform reads them, or none when there is no such
  * block.
@@ -3177,9 +3178,10 @@ function terraformBlocks({
       requiredProviders: Array.isArray(providers)
         ? providers.flatMap((list) =>
             Object.entries(asObject(list)).map(([name, spec]) => {
-              const { version } = asObject(spec)
+              const { source, version } = asObject(spec)
               return {
                 name,
+                source: providerSource(name, source),
                 version: typeof version === 'string' ? version : undefined,
               }
             }),

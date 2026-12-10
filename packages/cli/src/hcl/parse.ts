@@ -12,6 +12,7 @@ import {
   NormalizedResource,
   NormalizedOutput,
   NormalizedBinding,
+  NormalizedRootSettings,
   NormalizedTerraformSettings,
   NormalizedModuleCall,
   PolicyInfo,
@@ -87,7 +88,7 @@ export interface ParseOutput {
   readonly skips: ModuleSkip[]
   readonly outputs: NormalizedOutput[]
   readonly bindings: NormalizedBinding[]
-  readonly settings: NormalizedTerraformSettings[]
+  readonly settings: NormalizedRootSettings
   readonly moduleCalls: NormalizedModuleCall[]
   readonly ignores: IgnoreDirective[]
   /** Resources pluvian saw but could NOT govern (type not in the vocabulary).
@@ -101,6 +102,11 @@ export interface ParseOutput {
    *  `policy = module.<label>.<output>` resolves. Parse-internal — the engine
    *  ignores it. */
   readonly moduleOutputPolicies: Map<string, PolicyInfo>
+}
+
+/** What the followed modules of a directory give: settings for each call. */
+interface FollowedModules extends Omit<ParseOutput, 'settings'> {
+  readonly settings: NormalizedTerraformSettings[]
 }
 
 /**
@@ -374,7 +380,7 @@ async function followModules(
    *  in (child's aliases override). Threaded to `normalize` and the recursive
    *  `followModules` for GDPR/LGPD residency rules. */
   inheritedRegions?: ProviderRegionMap,
-): Promise<Result<ParseOutput, EngineError>> {
+): Promise<Result<FollowedModules, EngineError>> {
   const out: NormalizedResource[] = []
   const skips: ModuleSkip[] = []
   const outputs: NormalizedOutput[] = []
@@ -714,18 +720,29 @@ export async function parseTf(
   const resources: NormalizedResource[] = []
   const outputs: NormalizedOutput[] = []
   const bindings: NormalizedBinding[] = []
-  const settings: NormalizedTerraformSettings[] = []
   const moduleCalls: NormalizedModuleCall[] = []
   const ignores: IgnoreDirective[] = []
   const ungoverned: UngovernedResource[] = []
   const relOf = (file: string): string =>
     toPosix(path.relative(projectRoot, file))
-  // Direct terraform settings in this root: one entry for all its files.
-  settings.push(
-    ...normalizeSettings(
-      parsedFiles.value.map((f) => ({ ...f, file: relOf(f.file) })),
-    ),
+  // The terraform settings of this root: one entry, for all its files and the
+  // modules it calls. Without a `terraform {}` block it has the implicit
+  // defaults (no backend = local, no required_version = floating). Without an
+  // entry the rules on them would silently not fire — a false negative.
+  const [own] = normalizeSettings(
+    parsedFiles.value.map((f) => ({ ...f, file: relOf(f.file) })),
   )
+  const settings: NormalizedRootSettings = {
+    ...(own ?? {
+      blocks: [],
+      // A bare directory name: it must equal neither a followed module's
+      // trace (`modules/sg/main.tf (sg)` as a DIR) nor a root file's path
+      // (a dir called `y.tf`) — see `traceRootDir`.
+      file: traceRootDir(rootRel),
+      line: 1,
+    }),
+    modules: followed.value.settings,
+  }
   for (const { file, parsed, lineOf, directives } of parsedFiles.value) {
     const rel = relOf(file)
     resources.push(
@@ -756,26 +773,9 @@ export async function parseTf(
   resources.push(...followed.value.resources)
   outputs.push(...followed.value.outputs)
   bindings.push(...followed.value.bindings)
-  settings.push(...followed.value.settings)
   moduleCalls.push(...followed.value.moduleCalls)
   ignores.push(...followed.value.ignores)
   ungoverned.push(...followed.value.ungoverned)
-
-  // If NO terraform {} block was found in any file (root or followed module),
-  // synthesize a default entry so settings-surface rules still evaluate
-  // against the implicit defaults (no backend = local, no required_version =
-  // floating). Without this, requireEncryptedBackend / denyLocalBackend /
-  // requireExactTerraformVersion would silently not fire — a false negative.
-  if (settings.length === 0) {
-    settings.push({
-      blocks: [],
-      // A bare directory name: it must equal neither a followed module's
-      // trace (`modules/sg/main.tf (sg)` as a DIR) nor a root file's path
-      // (a dir called `y.tf`) — see `traceRootDir`.
-      file: traceRootDir(rootRel),
-      line: 1,
-    })
-  }
 
   return ok({
     resources,

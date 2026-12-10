@@ -1159,7 +1159,10 @@ own-the-WASM future mitigation.
   declared there is could-not-evaluate (`j02`, `j03`). Fix: read `.tf.json`
   files too (Terraform's JSON syntax), or at least report that they were
   skipped; and read a variable with no declaration in the module as
-  could-not-evaluate, not as a root variable with no value.
+  could-not-evaluate, not as a root variable with no value. The settings
+  rules are concerned too: a backend in `backend.tf.json` counts as missing,
+  and versions in `override.tf.json` that replace the root's go unseen (since
+  2.5.1 also for the modules, which the root's versions count for).
 - **More `denyLiteral` silent passes the 2.5.0 gate round found** — OPEN
   (pre-existing: `main` passes them too, so the flip did not add them; step
   8c, corpus `gate8c/…`). A `null` argument to a `nullable = false` variable
@@ -2515,18 +2518,30 @@ How to read them on `main`:
   what the other has. The `terraform` blocks of a directory are now read
   together. On the 26 dogfood repos (677 directories), 72 findings of the
   `soc2`, `nist80053`, `pciDss` and `dataProtection` presets went away.
-- **A followed module is judged as if it were a root** — OPEN, MEDIUM, false
-  violations and a silent pass (pre-existing; found 2026-12-10 with the item
-  above). Terraform uses the backend of the root only and ignores one in a
-  module it calls. `denyLocalBackend` asks every followed module for one: on
-  the 26 dogfood repos, 1,032 findings in each of the three presets that have
-  the rule. The other way round, a root with no `terraform` block at all
-  passes when a module it calls declares a backend, though its state is
-  local (since 2.5.1 also when the module has its settings in several
-  files). Also, an exact `required_version` in the root pins every module
-  (all constraints are checked), yet a loose one in a module is flagged.
-  Fix: judge the backend on the root only, with or without a `terraform`
-  block; let the root's exact version count for its modules.
+- ✅ **A followed module is judged as if it were a root** — FIXED in 2.5.1
+  (false violations and a silent pass, pre-existing; found 2026-12-10 with the
+  item above). Terraform uses the backend of the root only and checks the
+  versions of the whole configuration. The backend rules now look at the root
+  only, with or without a `terraform` block, and a version the root pins
+  counts for its modules. On the 26 dogfood repos, 1,032 findings in each of
+  the three presets with `denyLocalBackend` went away, and 49 roots without a
+  `terraform` block are newly reported.
+- **A provider the project does not use counts as not pinned** — OPEN,
+  MEDIUM, a false violation (pre-existing; found 2026-12-10 with the item
+  above). `denyFloatingProviderVersion('aws', 'google', 'azurerm')`, as in
+  `soc2`, flags an AWS-only project for `google` and `azurerm`. So no project
+  on one cloud passes `soc2`, unless it lists and pins providers it does not
+  use. Likely fix: ask for an entry only where the provider is in use (a
+  resource, data source or `provider` block, in the root or a module).
+- **`pluvian init` lists modules outside `modules/` as roots** — OPEN, LOW,
+  false violations (pre-existing; same round). For a root `.` that calls
+  `./network` it writes `[".", "./network"]`, so the module is judged as a
+  root too ("no backend declared"). Fix: leave out a directory that another
+  one calls as a module, or name those directories in the output.
+- **A module `source` that is an object with a `toString` key stops the
+  check** — OPEN, LOW (pre-existing; same round). `module "m" { source = {
+  toString = 1 } }` gives "unexpected error: TypeError", with exit code 2 and
+  no file name. Terraform refuses it as well.
 - **A provider version written as `aws = "~> 5.0"` counts as missing** —
   OPEN, LOW, a false violation (pre-existing; same round). Terraform still
   accepts this old form in `required_providers`

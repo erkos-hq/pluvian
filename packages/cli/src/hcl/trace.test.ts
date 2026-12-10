@@ -195,6 +195,8 @@ describe('traceRootDir — a bare root directory never looks like a file or a tr
   it('ordinary directories are unchanged', () => {
     expect(traceRootDir('env/prd')).toBe('env/prd')
     expect(traceRootDir('.')).toBe('.')
+    // The project's own directory: a finding with no file name at all.
+    expect(traceRootDir('')).toBe('.')
   })
 
   it('never ends in `.tf` (a root FILE) or `)` (a module trace)', () => {
