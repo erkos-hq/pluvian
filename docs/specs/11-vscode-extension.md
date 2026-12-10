@@ -229,8 +229,9 @@ warnings, no upside for a single-engine product.)
   `# pluvian:ignore <ruleId>: <reason>` above the block — pure
   `codeactions.ts` + provider wiring; never the suppress-everything form;
   the reason placeholder is mandatory by design). **P2 is complete.**
-- **P3:** CI publish pipeline (Marketplace + Open VSX): ✅ DONE. Listing
-  README: still the placeholder.
+- **P3: ✅ DONE.** CI publish pipeline (Marketplace + Open VSX), listing
+  icon/README. `README.md` is the store page; `readme.test.ts` ties it to the
+  manifest's commands and settings.
 
 ## Open decisions (at build time)
 
