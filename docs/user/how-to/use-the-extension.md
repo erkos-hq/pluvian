@@ -55,7 +55,8 @@ palette entry explains how to scaffold one instead of erroring.
   view updates on the next save, same as CI. Faster: put the cursor on a
   finding and hit `Cmd+.` (💡) — the Quick Fix inserts a **rule-scoped**
   directive (`# pluvian:ignore <ruleId>: <reason>`) above the block; fill
-  the `<reason>` placeholder and save.
+  the `<reason>` placeholder and save. Several findings on one block take one
+  comment each. Ungoverned hints get no Quick Fix: no rule is behind them.
 
 ## Editor and CI never disagree
 

@@ -77,10 +77,10 @@ resource "aws_security_group" "next" {
   }
 }
 
-# "Not inside the block": two directives stacked above one block, only the
-# first counts, so required-tags stays.
-# pluvian:ignore require-storage-encryption: legacy DB — INFRA-482
-# pluvian:ignore required-tags: tagged by the CMDB
+# "Suppress several specific rules": two directives stacked above one block,
+# each for its own rule. Suppressed.
+# pluvian:ignore require-storage-encryption: legacy DB — encryption migration tracked in INFRA-482
+# pluvian:ignore required-tags: tags come from the CMDB until the migration
 resource "aws_db_instance" "stacked" {
   storage_encrypted = false
 }

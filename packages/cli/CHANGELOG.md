@@ -50,8 +50,34 @@ whether re-reading their spec is warranted.
   2026; they now run Node 26, the version pluvian's own CI tests on (the GitLab
   examples use `node:26`).
 
-If you copied an earlier example, update it the same way. The engine, the CLI
-and their output are unchanged.
+If you copied an earlier example, update it the same way. These changes are to
+the examples only, not to the engine or the CLI.
+
+### Fixed — several `# pluvian:ignore` comments on one block all count
+
+- **Several comments on one block.** Only the first comment on a block had any
+  effect, and pluvian printed nothing about the others. The extension's Quick
+  Fix adds one comment per rule, so accepting a second finding on the same block
+  did nothing. Every comment directly above the block now counts, and so does one
+  at the end of its first line. A comment further away, such as one left over
+  from a deleted block, still counts only when it is the first.
+- **Modules pluvian did not read.** A comment for `pluvian.module-following` now
+  works. The dot in the name was not accepted, so the comment the Quick Fix wrote
+  for that hint had no effect.
+- **No Quick Fix on an ungoverned type.** That hint comes from no rule, so a
+  comment could not remove it. `pluvian.showUngoverned` turns these hints off.
+
+**Before you upgrade:** comments that did nothing can start to work, so a check
+that failed can pass.
+
+- A second comment on a block now silences the rule it names. If it names no
+  rule (`# pluvian:ignore: <reason>`), it silences every rule on that block.
+- A `# pluvian:ignore pluvian.module-following` comment now hides the notice that
+  a module was not read.
+
+To see the difference, run `check --format json` before and after you change
+`version` in `pluvian.json`, and compare the findings. (With the old version still
+there, the new CLI runs the old one.)
 
 ### Fixed — the VS Code extension's store page (extension only)
 

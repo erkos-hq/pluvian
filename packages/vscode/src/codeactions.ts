@@ -4,6 +4,25 @@
 // the NEXT block-start at-or-after it, so inserting immediately above the
 // block always targets exactly that resource — even when other comments or
 // directives already sit above it.
+import { UNGOVERNED } from './diagnostics'
+
+/**
+ * The findings to offer the fix on: the first one of each rule. Not an
+ * ungoverned type: it is no rule's finding, so the engine has nothing to
+ * ignore there (the `pluvian.showUngoverned` setting hides it).
+ */
+export function ignorable<T extends { readonly code?: unknown }>(
+  diagnostics: readonly T[],
+): { readonly ruleId: string; readonly diagnostic: T }[] {
+  const byRule = new Map<string, T>()
+  for (const diagnostic of diagnostics) {
+    const { code } = diagnostic
+    if (typeof code !== 'string' || !code || code === UNGOVERNED) continue
+    if (!byRule.has(code)) byRule.set(code, diagnostic)
+  }
+  return [...byRule].map(([ruleId, diagnostic]) => ({ ruleId, diagnostic }))
+}
+
 export interface IgnoreEdit {
   /** 1-based line the directive is inserted BEFORE. */
   readonly insertBeforeLine: number

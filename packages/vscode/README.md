@@ -54,9 +54,7 @@ of the extension, so there is nothing else to install.
   `pluvian` output channel lists them.
 - **Accepting a finding:** put the cursor on it and press `Ctrl+.` (`Cmd+.` on
   macOS). This adds a `# pluvian:ignore` comment for that rule above the
-  resource. Fill in the reason: it stays in the code for reviewers. Only one such
-  comment counts per resource, so to accept several findings on it, write
-  `# pluvian:ignore: <reason>` yourself, which covers all its rules.
+  resource. Fill in the reason: it stays in the code for reviewers.
 - **Half-typed files:** while a file does not parse, the last findings stay and
   the error is marked where it is.
 

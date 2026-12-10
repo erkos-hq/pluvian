@@ -603,8 +603,8 @@ describe('check (end-to-end)', () => {
     // docs/user/how-to/handle-exceptions.md as printed there. Above the block,
     // at the end of its first line, or rule-scoped: suppressed. Inside a
     // block: it covers the NEXT block, so `in_block` stays flagged and `next`
-    // is silenced. Two stacked above one block: only the first counts. The
-    // controls (no directive) show the rules fire on those shapes.
+    // is silenced. Two stacked above one block: both count. The controls (no
+    // directive) show the rules fire on those shapes.
     const r = await check(fixture('ignore-docs-examples'), '0.0.1')
     expect(r.ok).toBe(true)
     if (!r.ok) return
@@ -614,7 +614,6 @@ describe('check (end-to-end)', () => {
       'aws_db_instance.control_db require-storage-encryption',
       'aws_db_instance.control_db required-tags',
       'aws_db_instance.legacy required-tags',
-      'aws_db_instance.stacked required-tags',
       'aws_s3_bucket.control_bucket no-public-acl',
       'aws_security_group.control_sg no-public-ssh',
       'aws_security_group.in_block no-public-ssh',
