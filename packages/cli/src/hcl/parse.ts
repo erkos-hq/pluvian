@@ -125,17 +125,29 @@ export interface IgnoreDirective {
 /** An own-line `# pluvian:ignore[: reason]` / `// pluvian:ignore[: reason]`
  *  comment. Supports an optional ruleId: `# pluvian:ignore rule-5: <reason>`
  *  to suppress only that rule. Without a ruleId, suppresses ALL findings.
+ *  A rule's `.id()` has no dot; pluvian's own `pluvian.module-following` does.
  *  Anchored at `^\s*` so a token inside a string value does NOT false-match. */
 const IGNORE_OWN_LINE_RE =
-  /^\s*(#|\/\/)\s*pluvian:ignore(?:\s+([a-z][a-z0-9-]*))?(?::\s*(.*))?$/i
+  /^\s*(#|\/\/)\s*pluvian:ignore(?:\s+([a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*))?(?::\s*(.*))?$/i
 
 /** A trailing comment on a block-start line (same semantics as own-line). */
 const IGNORE_TRAILING_RE =
-  /(#|\/\/)\s*pluvian:ignore(?:\s+([a-z][a-z0-9-]*))?(?::\s*(.*))?$/i
+  /(#|\/\/)\s*pluvian:ignore(?:\s+([a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*))?(?::\s*(.*))?$/i
 
 /** A top-level block header — the target of an ignore directive. */
 const BLOCK_START_RE =
   /^\s*(?:resource|data|output|variable|module|provider|terraform|locals)\b/
+
+/**
+ * A comment line that may stand between a directive and its block. Commented-out
+ * code (it has a brace) and the end of a block comment may not: a directive
+ * above those was written for something else.
+ */
+const isPlainComment = (line: string): boolean =>
+  /^\s*(?:#|\/\/)/.test(line) &&
+  // Followed by a space or nothing: `modules/*/main.tf` in a reason is a path.
+  !/\*\/(?:\s|$)/.test(line) &&
+  (IGNORE_OWN_LINE_RE.test(line) || !/[{}]/.test(line))
 
 /**
  * Scan raw text for `pluvian:ignore` directives. Two forms:
@@ -147,35 +159,54 @@ const BLOCK_START_RE =
  * `description = "# pluvian:ignore"`) is NOT matched — the own-line regex
  * is anchored at `^\s*`, and the trailing regex only runs on block-start
  * lines. Returns directives keyed by physical file rel path + targeted line.
+ * Every directive directly above a block (only plain comment lines between) or
+ * trailing its first line counts, so each accepted rule keeps its own reason.
+ * One further away may be left over from a deleted block, or sit inside the
+ * block before: it counts only when nothing else has targeted the block yet, so
+ * such leftovers do not add up.
  */
 export function scanIgnores(text: string, fileRel: string): IgnoreDirective[] {
   const lines = text.split(/\r?\n/)
+  // The next block below each line, and whether only plain comments stand
+  // between. Read from the bottom up, so no line is searched from twice.
+  const next: ({ line: number; direct: boolean } | undefined)[] = []
+  let below: { line: number; direct: boolean } | undefined
+  for (let i = lines.length - 1; i >= 0; i--) {
+    next[i] = below
+    const line = lines[i] ?? ''
+    if (BLOCK_START_RE.test(line)) below = { line: i + 1, direct: true }
+    else if (below?.direct && !isPlainComment(line))
+      below = { line: below.line, direct: false }
+  }
+
   const out: IgnoreDirective[] = []
+  const targeted = new Set<number>()
+  const add = (line: number, ruleId?: string, reason?: string): void => {
+    out.push({ file: fileRel, line, ruleId, reason })
+    // pluvian's own id waives no rule, so it takes no rule's place.
+    if (!ruleId?.includes('.')) targeted.add(line)
+  }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? ''
-    const isBlockStart = BLOCK_START_RE.test(line)
     // Own-line: `#`/`//` is the first non-whitespace → targets next block.
     const own = IGNORE_OWN_LINE_RE.exec(line)
     // Trailing: on a block-start line → targets this line.
-    const trailing = isBlockStart ? IGNORE_TRAILING_RE.exec(line) : null
+    const trailing = BLOCK_START_RE.test(line)
+      ? IGNORE_TRAILING_RE.exec(line)
+      : null
     const m = own ?? trailing
     if (!m) continue
     const ruleId = m[2]?.trim() || undefined
     const reason = m[3]?.trim() || undefined
-    if (own) {
-      // Find the next block-start line at or after the comment line.
-      for (let j = i; j < lines.length; j++) {
-        if (BLOCK_START_RE.test(lines[j] ?? '')) {
-          if (!out.some((d) => d.line === j + 1))
-            out.push({ file: fileRel, line: j + 1, ruleId, reason })
-          break
-        }
-      }
-    } else if (trailing) {
-      // The comment is ON the block-start line → target this line.
-      if (!out.some((d) => d.line === i + 1))
-        out.push({ file: fileRel, line: i + 1, ruleId, reason })
+    if (trailing) {
+      add(i + 1, ruleId, reason)
+      continue
     }
+    const block = next[i]
+    if (!block) continue
+    // The directive's own line too: it can be the one that ends a block comment.
+    const direct = block.direct && isPlainComment(line)
+    if (direct || !targeted.has(block.line)) add(block.line, ruleId, reason)
   }
   return out
 }

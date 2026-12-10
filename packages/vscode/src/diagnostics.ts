@@ -31,6 +31,9 @@ export interface VisibilityOptions {
   readonly showUngoverned: boolean
 }
 
+/** The rule id shown on an ungoverned type: a note, not a rule's finding. */
+export const UNGOVERNED = 'pluvian.ungoverned'
+
 /** Synthetic file for project-level findings (requireResource conditions). */
 export const PROJECT_FILE = '<project>'
 
@@ -162,7 +165,7 @@ export function mapReport(
         file: physicalFile(g.file),
         line: g.line,
         severity: 'hint',
-        ruleId: 'pluvian.ungoverned',
+        ruleId: UNGOVERNED,
         message: `${oneLine(`${g.type}.${g.name}`, 300)} is not in pluvian's vocabulary — no rule can govern it`,
       })
     }

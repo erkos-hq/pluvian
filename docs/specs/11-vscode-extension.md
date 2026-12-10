@@ -178,9 +178,13 @@ both the pin and its bundled engine version:
 
 The only code action: on a finding, offer *Insert `# pluvian:ignore`* — inserts
 `# pluvian:ignore <ruleId>: <reason placeholder>` on the block, which the
-engine already honors on the next run (check.ts applies directives by physical
-file + block-start line). The reason placeholder forces the human to justify —
-the directive is a decision, not a dismiss button.
+engine already honors on the next run (matched by the exact file or module
+trace and the block-start line). The reason placeholder forces the human to justify —
+the directive is a decision, not a dismiss button. Several findings on one
+block take one directive each. An ungoverned hint gets no Quick Fix: it is no
+rule's finding, so there is nothing to ignore. `quick-fix.test.ts` applies the
+fix to violations, could-not-evaluate findings, a finding in a module file and a
+module that was not read, and runs the engine again: the finding must be gone.
 
 ## Versioning
 

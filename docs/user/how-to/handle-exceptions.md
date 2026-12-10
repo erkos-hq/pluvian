@@ -37,9 +37,9 @@ It suppresses findings on that whole block.
 
 The `reason` is free text after the colon. Use it to record _why_ the exception exists (a ticket ref, a risk-acceptance note) — it shows up in code review.
 
-A `<ruleId>` is the id the spec gives the rule with `.id('…')`, or `rule-<N>` (the rule's place in the spec) for a rule without one; `--format json` shows each finding's `ruleId`. A place changes when rules are added or reordered, so give a rule of your own an `.id()` before you waive it (see [add a custom rule](./add-a-custom-rule.md)).
+A `<ruleId>` is the id the spec gives the rule with `.id('…')`, or `rule-<N>` (the rule's place in the spec) for a rule without one; `--format json` shows each finding's `ruleId`. A place changes when rules are added or reordered, so give a rule of your own an `.id()` before you waive it (see [add a custom rule](./add-a-custom-rule.md)). A module pluvian did not read is reported under `pluvian.module-following`, which works here too (after 2.5.0).
 
-**Not inside the block.** An own-line directive applies to the next top-level block below it. Written inside a block — above a nested block such as `ingress`, or above an attribute — it does not cover that block: it waives the _next_ block in the file and leaves the intended one flagged. And one directive per block: when two are stacked above the same block, only the first counts.
+**Not inside the block.** An own-line directive applies to the next top-level block below it. Written inside a block — above a nested block such as `ingress`, or above an attribute — it does not cover that block: it waives the _next_ block in the file and leaves the intended one flagged. So does one left behind above a block you deleted or commented out: remove it with the block. (Of such comments further away, only the first reaches the next block.)
 
 ## Examples
 
@@ -63,6 +63,18 @@ resource "aws_db_instance" "legacy" {
 ```
 
 Other rules on `aws_db_instance.legacy` (e.g. tag rules, public-access rules) still evaluate normally.
+
+**Suppress several specific rules** — one directive per rule, each with its own reason:
+
+```hcl
+# pluvian:ignore require-storage-encryption: legacy DB — encryption migration tracked in INFRA-482
+# pluvian:ignore required-tags: tags come from the CMDB until the migration
+resource "aws_db_instance" "stacked" {
+  storage_encrypted = false
+}
+```
+
+Put them directly above the block, with no blank line. Other `#` or `//` comments may stand between them, but not commented-out code (any comment with a `{` or `}`, unless it is an ignore comment itself). One more at the end of the block's first line counts too. Up to 2.5.0, only the first one counted.
 
 **No narrower scope than a block.** A directive covers a whole top-level block: it cannot single out one `ingress` block or one attribute. To keep the rest of a block checked, name the rule (`# pluvian:ignore <ruleId>: <reason>`), so every other rule still runs on it.
 

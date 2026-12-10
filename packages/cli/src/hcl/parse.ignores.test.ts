@@ -132,4 +132,183 @@ resource "aws_s3_bucket" "x" {}`
     const dirs = scanIgnores(text, 'main.tf')
     expect(dirs[0]?.ruleId).toBe('no-public-ssh')
   })
+
+  it('keeps every directive stacked above one block, each with its own rule', () => {
+    const text = `# pluvian:ignore no-public-ssh: bastion host
+# pluvian:ignore ownership-tags: tagged by the platform team
+resource "aws_security_group" "bastion" {}`
+    expect(
+      scanIgnores(text, 'main.tf').map(({ line, ruleId, reason }) => ({
+        line,
+        ruleId,
+        reason,
+      })),
+    ).toEqual([
+      { line: 3, ruleId: 'no-public-ssh', reason: 'bastion host' },
+      {
+        line: 3,
+        ruleId: 'ownership-tags',
+        reason: 'tagged by the platform team',
+      },
+    ])
+  })
+
+  it('keeps a directive above the block and one trailing its first line', () => {
+    const text = `# pluvian:ignore ownership-tags: tagged elsewhere
+resource "aws_security_group" "b" { # pluvian:ignore no-public-ssh: bastion
+}`
+    expect(
+      scanIgnores(text, 'main.tf').map(({ line, ruleId }) => [line, ruleId]),
+    ).toEqual([
+      [2, 'ownership-tags'],
+      [2, 'no-public-ssh'],
+    ])
+  })
+
+  // A directive reaches the next block however far away it is, so one left over
+  // from a deleted block, or written inside the block before, reaches this one.
+  // Only the first of those counts: leftovers must not add up.
+  it.each([
+    [
+      'above commented-out blocks',
+      `# pluvian:ignore rule-a: old bastion
+# resource "aws_security_group" "old" {
+# }
+
+# pluvian:ignore: sandbox
+# resource "aws_security_group" "sandbox" {
+# }
+
+resource "aws_security_group" "prod" {}`,
+    ],
+    [
+      'above commented-out blocks, with no blank line',
+      `# pluvian:ignore rule-a: old bastion
+# resource "aws_security_group" "old" {
+# }
+# pluvian:ignore: sandbox
+//locals {
+//}
+resource "aws_security_group" "prod" {}`,
+    ],
+    [
+      'inside the block before',
+      `resource "aws_security_group" "a" {
+  # pluvian:ignore rule-a: x
+  name = "a"
+  # pluvian:ignore: y
+}
+resource "aws_security_group" "prod" {}`,
+    ],
+    [
+      'in a block comment',
+      `/*
+# pluvian:ignore rule-a: x
+# pluvian:ignore: y
+*/
+resource "aws_security_group" "prod" {}`,
+    ],
+  ])(
+    'counts only the first directive that is not directly above: %s',
+    (_n, t) => {
+      expect(scanIgnores(t, 'main.tf').map((d) => d.ruleId)).toEqual(['rule-a'])
+    },
+  )
+
+  it.each([
+    '# OLD: resource "x" "y" {',
+    '# resource aws_security_group old {',
+    '# locals\n# {',
+    '# check "health" {',
+    '#   ingress {}',
+    '# }',
+    '//*/',
+    '# */',
+    '# */ x = 1',
+    '',
+    'x = 1',
+  ])('what is not a plain comment keeps leftovers apart: "%s"', (code) => {
+    const text = `# pluvian:ignore rule-a: x
+${code}
+# pluvian:ignore: y
+${code}
+resource "aws_security_group" "prod" {}`
+    expect(scanIgnores(text, 'main.tf').map((d) => d.ruleId)).toEqual([
+      'rule-a',
+    ])
+  })
+
+  it('a directive that closes a block comment is not directly above', () => {
+    const text = `/*
+# pluvian:ignore rule-a: x
+# pluvian:ignore: y */
+resource "aws_security_group" "prod" {}`
+    expect(scanIgnores(text, 'main.tf').map((d) => d.ruleId)).toEqual([
+      'rule-a',
+    ])
+  })
+
+  it('braces or a path in a reason do not keep directives apart', () => {
+    const text = `# pluvian:ignore rule-a: see {ticket}
+# pluvian:ignore rule-b: see modules/*/main.tf
+resource "aws_security_group" "prod" {}`
+    expect(scanIgnores(text, 'main.tf').map((d) => d.ruleId)).toEqual([
+      'rule-a',
+      'rule-b',
+    ])
+  })
+
+  // Up to 2.5.0 a dotted id was no directive, so it never took the first place.
+  it('a leftover for an unread module does not push out the next one', () => {
+    const text = `# pluvian:ignore pluvian.module-following: removed module
+
+# pluvian:ignore rule-a: reviewed
+
+resource "aws_security_group" "prod" {}`
+    expect(scanIgnores(text, 'main.tf').map((d) => d.ruleId)).toContain(
+      'rule-a',
+    )
+  })
+
+  it("still counts the block's own directives after a leftover one", () => {
+    const text = `# pluvian:ignore rule-a: leftover
+
+# pluvian:ignore rule-b: x
+# resource limits are set by the platform team
+// pluvian:ignore rule-c: y
+resource "aws_security_group" "prod" { # pluvian:ignore rule-d: z
+}`
+    expect(scanIgnores(text, 'main.tf').map((d) => d.ruleId)).toEqual([
+      'rule-a',
+      'rule-b',
+      'rule-c',
+      'rule-d',
+    ])
+  })
+
+  it("reads pluvian's own rule id, which has a dot", () => {
+    const text = `# pluvian:ignore pluvian.module-following: reviewed in its own repo
+module "net" { source = "git::https://example.com/net.git" }`
+    expect(scanIgnores(text, 'main.tf')).toEqual([
+      {
+        file: 'main.tf',
+        line: 2,
+        ruleId: 'pluvian.module-following',
+        reason: 'reviewed in its own repo',
+      },
+    ])
+    const trailing = `module "net" { # pluvian:ignore pluvian.module-following: x
+}`
+    expect(scanIgnores(trailing, 'main.tf')[0]?.ruleId).toBe(
+      'pluvian.module-following',
+    )
+  })
+
+  it.each(['a.', '.a', 'a..b', 'a b'])(
+    'a malformed rule id (%s) is no directive: it must not become "all rules"',
+    (id) => {
+      const text = `# pluvian:ignore ${id}: x\nresource "aws_s3_bucket" "x" {}`
+      expect(scanIgnores(text, 'main.tf')).toEqual([])
+    },
+  )
 })

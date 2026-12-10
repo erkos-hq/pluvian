@@ -18,7 +18,7 @@ import {
 } from './project-state'
 import { debounce } from './debounce'
 import { discoverProjects } from './discover'
-import { ignoreEdit } from './codeactions'
+import { ignorable, ignoreEdit } from './codeactions'
 
 const DEBOUNCE_MS = 500
 
@@ -294,15 +294,11 @@ export function activate(context: vscode.ExtensionContext): void {
             d.range.start.line <= range.end.line &&
             d.range.end.line >= range.start.line,
         )
-      const seen = new Set<string>()
       const actions: vscode.CodeAction[] = []
-      for (const diag of diags) {
-        const ruleId = typeof diag.code === 'string' ? diag.code : undefined
-        if (!ruleId || seen.has(ruleId)) continue
-        seen.add(ruleId)
+      for (const { ruleId, diagnostic } of ignorable(diags)) {
         const edit = ignoreEdit(
           document.getText().split('\n'),
-          diag.range.start.line + 1,
+          diagnostic.range.start.line + 1,
           ruleId,
         )
         const action = new vscode.CodeAction(
