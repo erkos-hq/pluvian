@@ -61,7 +61,6 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "package": "node esbuild.js && node scripts/package.mjs",
-    "publish": "node esbuild.js && node scripts/package.mjs --publish",
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
@@ -75,6 +74,7 @@
     "@vscode/vsce": "4.1.1",
     "esbuild": "^0.28.0",
     "eslint": "^10.8.0",
+    "ovsx": "1.4.0",
     "prettier": "^3.4.2",
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.65.0",

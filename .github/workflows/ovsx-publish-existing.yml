@@ -16,10 +16,17 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    environment: extension-stores # holds OVSX_PAT, as in release.yml
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
+      # ovsx from the lockfile, no install script run (as in release.yml).
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: packages/vscode
       # The tag reaches the shell as an environment variable, never pasted
       # into the script (`${{ inputs.tag }}` in `run:` would let the input
       # run commands, and a later step holds OVSX_PAT), and must be vX.Y.Z.
@@ -29,19 +36,15 @@ jobs:
             echo "::error::the tag input must be vX.Y.Z"
             exit 1
           fi
-          gh release download "$TAG" --repo erkos-hq/pluvian --pattern '*.vsix' --dir /tmp
-          ls -la /tmp/*.vsix
+          gh release download "$TAG" --repo erkos-hq/pluvian --pattern "pluvian-${TAG#v}.vsix" --dir /tmp
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
-      # ovsx is pinned exactly: this step runs with the Open VSX token.
-      # Renovate bumps it (renovate.json customManagers), as in release.yml.
       # ovsx reads OVSX_PAT from the environment (as in release.yml), so the
       # token is not passed on the command line.
       - name: Publish to Open VSX
-        run: |
-          for vsix in /tmp/*.vsix; do
-            npx --yes ovsx@1.4.0 publish "$vsix"
-          done
+        run: node_modules/.bin/ovsx publish "/tmp/pluvian-${TAG#v}.vsix"
+        working-directory: packages/vscode
         env:
+          TAG: ${{ inputs.tag }}
           OVSX_PAT: ${{ secrets.OVSX_PAT }}

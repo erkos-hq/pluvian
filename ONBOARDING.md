@@ -61,8 +61,9 @@ architectural change).
 - **Windows "dubious ownership"** from git: run
   `git config --global --add safe.directory <repo-path>`.
 - **GitLab push auth:** needs a credential (PAT / OS credential manager).
-- **npm publish auth:** `npm login`, or a granular automation token in
-  `.npmrc`. See `.claude/skills/pluvian-release/SKILL.md`.
+- **npm publish auth:** none to set up. Releases publish from CI
+  (`release.yml`, npm trusted publishing), never from a local machine. See
+  `.claude/skills/pluvian-release/SKILL.md`.
 
 ## 4. How to run
 

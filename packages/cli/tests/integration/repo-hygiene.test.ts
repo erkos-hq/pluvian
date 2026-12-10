@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { execFileSync } from 'child_process'
+import { execFileSync, spawnSync } from 'child_process'
 import * as fs from 'fs'
+import * as os from 'os'
 import * as path from 'path'
 import { isScalar, parse as parseYaml, parseDocument, visit } from 'yaml'
 import { GITHUB_ACTIONS, GITLAB_CI } from '../../src/templates/ci-templates'
@@ -81,9 +82,9 @@ describe('.gitleaks.toml', () => {
 // escaped keys, flow style and escapes resolve before a value is checked (line
 // matching was tried first; the gates found one bypass after another), merge
 // keys are resolved too, and a syntax error or a duplicate key fails the
-// parse. Where Renovate reads the raw text (the `# vX.Y.Z` after a pinned SHA,
-// the `npx` pins its regex manager tracks), each value is checked against the
-// raw text of its own node, so a copy elsewhere cannot vouch for it. The
+// parse. Where Renovate reads the raw text (the `# vX.Y.Z` after a pinned SHA),
+// each value is checked against the raw text of its own node, so a copy
+// elsewhere cannot vouch for it. The
 // hidden-character check reads the raw text too.
 type Finding = { where: string; value: unknown }
 
@@ -423,22 +424,6 @@ function injectionPoints(source: string): Finding[] {
   )
 }
 
-// The form renovate.json's custom manager tracks, read from renovate.json so
-// the two cannot drift: `npx --yes <package>@<x.y.z>` and white space.
-const RENOVATE_NPX = (() => {
-  const config = JSON.parse(
-    fs.readFileSync(path.join(REPO_ROOT, 'renovate.json'), 'utf8'),
-  ) as { customManagers?: { matchStrings?: string[] }[] }
-  const matchString = (config.customManagers ?? [])
-    .flatMap((m) => m.matchStrings ?? [])
-    .find((m) => m.startsWith('npx --yes '))
-  if (matchString === undefined) {
-    throw new Error('renovate.json has no `npx --yes` custom manager')
-  }
-  return new RegExp(matchString, 'g')
-})()
-const PINNED_NPX =
-  /\bnpx --yes ((?:@[a-z0-9-]+\/)?[a-z0-9.-]+@\d+\.\d+\.\d+)(?=\s|$)/g
 const joinContinuations = (text: string) => text.replace(/\\\r?\n/g, '')
 
 // npm, pnpm, yarn and bun under their usual names (and `corepack <tool>@…`),
@@ -522,23 +507,24 @@ const commands = (text: string) =>
     .split(/[;&|\n]+/)
 
 /**
- * A script that runs a package tool other than in the tracked, exact npx form,
- * after joining backslash-continued lines as the shell does: an `npx` that is
- * not (wherever it stands, quoted or not); a command naming a runner (see
+ * A script that fetches a package tool by name, after joining
+ * backslash-continued lines as the shell does: an `npx` (wherever it stands,
+ * quoted or not; even `npx x@1.2.3` resolves that tool's own dependencies
+ * fresh on every run, outside any lockfile); a command naming a runner (see
  * RUNNERS) with a word from RUN_VERBS or GLOBAL_FLAGS anywhere in it, run
  * through `xargs`, or with an install word followed by anything but flags (a
  * name given by `$(…)` counts: commands are split at `;`, `&`, `|` and line
  * ends only, see `commands`); `pnpx`, `pnx`, `bunx`; or an `npm:` or `jsr:`
  * specifier (`deno run npm:…`). Names are matched in any case: macOS and
- * Windows runners find `NPX` and `npm.CMD`.
+ * Windows runners find `NPX` and `npm.CMD`. A tool installed from a lockfile
+ * runs as `node_modules/.bin/<tool>`.
  */
 function loosePackageRuns(source: string): Finding[] {
   return scriptTexts(parse(source)).filter(({ value }) => {
     if (typeof value !== 'string') return true
     const joined = joinContinuations(value)
-    const npx = (joined.match(/\bnpx\b/gi) ?? []).length
-    const pinned = (joined.match(PINNED_NPX) ?? []).length
-    const other = commands(joined).some((command) => {
+    if (/\bnpx\b/i.test(joined)) return true
+    return commands(joined).some((command) => {
       const words: string[] = command.toLowerCase().match(/[\w.@/:-]+/g) ?? []
       const runner = words.some((w) => RUNNERS.test(baseName(w)))
       const installsByName = words.some(
@@ -557,34 +543,7 @@ function loosePackageRuns(source: string): Finding[] {
             )))
       )
     })
-    return npx !== pinned || other
   })
-}
-
-/**
- * Each exact `npx` pin that renovate.json's regex does not find in the raw
- * text of the node holding it (quoted with the version last, written with an
- * escape, split by a backslash): it would pass the check above and never be
- * bumped. Each pin is counted, and only its own node's text vouches for it.
- */
-function untrackedNpxPins(source: string): string[] {
-  const untracked: string[] = []
-  visit(parseDocument(source, { merge: true }), {
-    Scalar(_, node) {
-      if (typeof node.value !== 'string' || !node.range) return
-      const tracked = [
-        ...source
-          .slice(node.range[0], node.range[1] + 1)
-          .matchAll(RENOVATE_NPX),
-      ].map((m) => `${m.groups?.depName ?? ''}@${m.groups?.currentValue ?? ''}`)
-      for (const m of joinContinuations(node.value).matchAll(PINNED_NPX)) {
-        const i = tracked.indexOf(m[1] ?? '')
-        if (i === -1) untracked.push(m[1] ?? '')
-        else tracked.splice(i, 1)
-      }
-    },
-  })
-  return untracked
 }
 
 /** Every string the parsed workflow holds, keys included. */
@@ -703,6 +662,134 @@ function ghWithoutRepo(source: string): Finding[] {
               .map((part) => ({ where, value: part.trim() })),
           ),
   )
+}
+
+/** The GitHub environment that holds the two store tokens. */
+const STORES_ENVIRONMENT = 'extension-stores'
+
+/**
+ * The secrets a job names inside `${{ … }}` (`GITHUB_TOKEN` aside: its rights
+ * are the permissions). A job that takes the whole context (`secrets: inherit`,
+ * `toJSON(secrets)`, `secrets[…]`) has every secret.
+ */
+function secretsOf(workflow: unknown, job: unknown): string[] {
+  const expressions = strings([job, record(workflow).env]).flatMap((text) =>
+    [...text.matchAll(/\$\{\{([\s\S]*?)\}\}/g)].map((m) => m[1] ?? ''),
+  )
+  const named = expressions.flatMap((expression) => [
+    ...[...expression.matchAll(/(?<![\w.-])secrets\.([\w-]+)/gi)].map(
+      (m) => m[1] ?? '',
+    ),
+    ...(/(?<![\w.-])secrets\b(?!\.\w)/i.test(expression)
+      ? ['every secret']
+      : []),
+  ])
+  return [
+    ...new Set([
+      ...named.filter((name) => name.toUpperCase() !== 'GITHUB_TOKEN'),
+      ...(record(job).secrets === 'inherit' ? ['every secret'] : []),
+    ]),
+  ]
+}
+
+/** The write permissions of a job's token (`id-token: write` signs in to npm). */
+function writesOf(workflow: unknown, job: unknown): string[] {
+  const { permissions = record(workflow).permissions } = record(job)
+  return permissions === 'write-all'
+    ? ['write-all']
+    : Object.entries(record(permissions))
+        .filter(([, access]) => access === 'write')
+        .map(([scope]) => `${scope}: write`)
+}
+
+/** What a job could publish with: each secret and each write permission. */
+const credentials = (workflow: unknown, job: unknown) => [
+  ...writesOf(workflow, job),
+  ...secretsOf(workflow, job),
+]
+
+/** A job holding more than one credential: code run with one can read the other. */
+function sharedCredentials(source: string): Finding[] {
+  const workflow = parse(source)
+  return jobsOf(workflow)
+    .map(([id, job]) => ({
+      where: `jobs.${id}`,
+      value: credentials(workflow, job),
+    }))
+    .filter(
+      ({ value }) =>
+        value.length > 1 ||
+        value.includes('every secret') ||
+        value.includes('write-all'),
+    )
+}
+
+/** A job that names a secret outside the environment the tokens are kept in. */
+function secretsOutsideEnvironment(source: string): Finding[] {
+  const workflow = parse(source)
+  return jobsOf(workflow)
+    .filter(([, job]) => {
+      const { environment } = record(job)
+      const name = record(environment).name ?? environment
+      return name !== STORES_ENVIRONMENT
+    })
+    .map(([id, job]) => ({
+      where: `jobs.${id}`,
+      value: secretsOf(workflow, job),
+    }))
+    .filter(({ value }) => value.length > 0)
+}
+
+/**
+ * A command that runs package code, or reads a package's settings, in a job
+ * holding a credential. Such code can read the job's credentials from the
+ * runner's memory, or change what a later step runs, so the order of the steps
+ * does not protect them. Allowed, each on a line of its own:
+ *  - `npm ci --ignore-scripts`;
+ *  - `npm publish --ignore-scripts` of the checkout it runs in. Not of a
+ *    `.tgz`: npm takes `publishConfig` from the package.json inside it, a
+ *    proxy and a CA included, before it signs in;
+ *  - `vsce` and `ovsx` from the lockfile, to publish or verify a token.
+ * Refused: any other npm (or pnpm, yarn, bun) command, `node`, a shell or
+ * Python by name, pipx, and any other tool in `node_modules/.bin`. An action,
+ * or a script file run by its path, is not seen.
+ */
+const ALLOWED_BESIDE_CREDENTIALS = [
+  /^npm ci(?!.* --no-ignore-scripts)(?: --[\w-]+)* --ignore-scripts(?: --[\w-]+)*$/,
+  /^npm publish(?!.* --no-ignore-scripts)(?: --access public| --[\w-]+)* --ignore-scripts(?: --access public| --[\w-]+)*$/,
+  /^node_modules\/\.bin\/(?:vsce|ovsx) verify-pat [\w-]+$/,
+  /^node_modules\/\.bin\/(?:vsce publish --packagePath|ovsx publish) "?[^\s"'`()]+\.vsix"?(?: --skip-duplicate)?$/,
+]
+function packageCodeBesideCredentials(source: string): Finding[] {
+  const workflow = parse(source)
+  return jobsOf(workflow)
+    .filter(([, job]) => credentials(workflow, job).length > 0)
+    .flatMap(([id, job]) => steps({ jobs: { [id]: job } }))
+    .flatMap(({ where, step }) => {
+      // Comment lines go first: an apostrophe in one would otherwise open a
+      // quote that hides the commands after it.
+      const script = joinContinuations(String(step.run ?? ''))
+        .split(/\r?\n/)
+        .filter((line) => !/^\s*#/.test(line))
+        .join('\n')
+      return commands(script)
+        .map((command) => command.trim())
+        .filter((command) => {
+          const words = command.toLowerCase().match(/[\w.@/:-]+/g) ?? []
+          const runs = words.some(
+            (w) =>
+              w.includes('node_modules/') ||
+              RUNNERS.test(baseName(w)) ||
+              /^(?:node|npx|deno|pipx?|python3?|bash|sh|zsh)$/.test(
+                baseName(w),
+              ),
+          )
+          return (
+            runs && !ALLOWED_BESIDE_CREDENTIALS.some((re) => re.test(command))
+          )
+        })
+        .map((value) => ({ where, value }))
+    })
 }
 
 describe('workflow checks', () => {
@@ -1008,14 +1095,10 @@ describe('workflow checks', () => {
 
   it.each([
     [
-      'a second, unpinned npx',
-      '      - run: npx --yes ovsx@1.4.0 verify-pat erkos && npx ovsx@1 publish\n',
+      'npx at an exact version',
+      '      - run: npx --yes @vscode/vsce@4.1.1 verify-pat erkos\n',
     ],
-    ['npx without --yes', '      - run: npx ovsx@1.4.0 publish\n'],
-    [
-      'a major-only version',
-      '      - run: npx --yes @vscode/vsce@4 verify-pat erkos\n',
-    ],
+    ['npx without --yes', '      - run: npx ovsx publish\n'],
     [
       'npm exec',
       '      - run: npm exec --yes -- @vscode/vsce@4.1.1 verify-pat\n',
@@ -1123,9 +1206,10 @@ describe('workflow checks', () => {
 
   it.each([
     [
-      'an exact, tracked npx',
-      '      - run: npx --yes @vscode/vsce@4.1.1 verify-pat erkos\n',
+      'a tool from the lockfile',
+      '      - run: npm ci --ignore-scripts && node_modules/.bin/vsce verify-pat erkos\n',
     ],
+    ['npm pack of the package itself', '      - run: npm pack\n'],
     [
       'npm run, install and publish',
       '      - run: |\n          npm install --no-audit\n          npm run package\n          npm publish --access public\n',
@@ -1141,35 +1225,6 @@ describe('workflow checks', () => {
     ['pipx install', '      - run: pipx install semgrep==1.188.0\n'],
   ])('accepts %s', (_name, body) => {
     expect(loosePackageRuns(steps(body))).toEqual([])
-  })
-
-  it.each([
-    ['quoted, with the version last', '      - run: "npx --yes evil@1.0.0"\n'],
-    ['an escaped digit', '      - run: "npx --yes evil@1.0.\\x30 publish"\n'],
-    [
-      'a copy in the step name',
-      '      - name: npx --yes evil@1.0.0 x\n        run: "npx --yes evil@1.0.\\x30 publish"\n',
-    ],
-    [
-      'a copy in a YAML comment',
-      '      # npx --yes evil@1.0.0 x\n      - run: "npx --yes evil@1.0.\\x30 publish"\n',
-    ],
-    [
-      'a pin split by a backslash',
-      '      - run: |\n          npx --yes \\\n          evil@1.0.0 publish\n',
-    ],
-    [
-      'a second, escaped copy of the same pin',
-      '      - run: "npx --yes evil@1.0.0 x; npx --yes evil@1.0.\\x30 y"\n',
-    ],
-  ])('finds an npx pin renovate.json does not track: %s', (_name, body) => {
-    expect(untrackedNpxPins(steps(body))).not.toEqual([])
-  })
-
-  it('accepts an npx pin renovate.json tracks', () => {
-    expect(
-      untrackedNpxPins(steps('      - run: npx --yes ovsx@1.4.0 publish\n')),
-    ).toEqual([])
   })
 
   it.each([
@@ -1484,6 +1539,106 @@ describe('workflow checks', () => {
     expect(ghWithoutRepo(job)).toEqual([])
     expect(ghWithoutRepo(top)).toEqual([])
   })
+
+  const job = (head: string, run = 'echo hi') =>
+    `on: push\npermissions:\n  contents: read\njobs:\n  j:\n    runs-on: ubuntu-latest\n${head}    steps:\n      - run: ${run}\n`
+  const TOKEN = '    env:\n      T: ${{ secrets.VSCE_PAT }}\n'
+
+  it.each([
+    [
+      'two secrets',
+      '    env:\n      A: ${{ secrets.VSCE_PAT }}\n      B: ${{ secrets.OVSX_PAT }}\n',
+    ],
+    [
+      'a secret and a write token',
+      `    permissions:\n      contents: write\n${TOKEN}`,
+    ],
+    [
+      'two write permissions',
+      '    permissions:\n      contents: write\n      id-token: write\n',
+    ],
+    ['write-all', '    permissions: write-all\n'],
+    ['every secret', '    env:\n      T: ${{ toJSON(secrets) }}\n'],
+    [
+      'a secret picked by a matrix',
+      '    env:\n      T: ${{ secrets[matrix.token] }}\n',
+    ],
+  ])('finds a job holding more than one credential: %s', (_name, head) => {
+    expect(sharedCredentials(job(head))).not.toEqual([])
+  })
+
+  it.each([
+    ['none', ''],
+    ['one secret', TOKEN],
+    [
+      'one write permission and the token it belongs to',
+      '    permissions:\n      contents: write\n    env:\n      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n',
+    ],
+  ])('accepts a job holding %s', (_name, head) => {
+    expect(sharedCredentials(job(head))).toEqual([])
+  })
+
+  it.each([
+    ['no environment', ''],
+    ['another environment', '    environment: extension-store\n'],
+    ['an empty environment', "    environment: ''\n"],
+  ])('finds a secret used with %s', (_name, head) => {
+    expect(secretsOutsideEnvironment(job(`${head}${TOKEN}`))).not.toEqual([])
+  })
+
+  it.each([
+    [
+      `a secret in ${STORES_ENVIRONMENT}`,
+      `    environment: extension-stores\n${TOKEN}`,
+    ],
+    [
+      'the environment as a mapping',
+      `    environment:\n      name: extension-stores\n${TOKEN}`,
+    ],
+    ['prose about secrets', '    name: scan for secrets (no secrets. Done)\n'],
+  ])('accepts %s', (_name, head) => {
+    expect(secretsOutsideEnvironment(job(head))).toEqual([])
+  })
+
+  it.each([
+    'npm install --no-audit',
+    'npm ci',
+    'npm ci --no-audit',
+    'npm run publish',
+    'npm test',
+    'npm publish --access public',
+    'npm publish ./dir --ignore-scripts',
+    'npm publish ./npm/erkos-pluvian-1.0.0.tgz --ignore-scripts --access public',
+    'node scripts/package.mjs',
+    'echo hi && npm run build',
+    'npx --yes ovsx@1.4.0 publish',
+    'node_modules/.bin/esbuild src/extension.ts',
+    'node_modules/.bin/vsce package',
+    'node_modules/.bin/vsce publish minor',
+    'node_modules/.bin/ovsx publish --skip-duplicate',
+    'node_modules/.bin/ovsx publish "$(npm run -s package)"',
+    'npm ci --ignore-scripts --no-ignore-scripts',
+    'bash scripts/release.sh',
+    'pipx install semgrep',
+    "|\n          # don't repackage here\n          npm run build\n          echo 'done'",
+  ])('finds package code beside a credential: %s', (run) => {
+    expect(packageCodeBesideCredentials(job(TOKEN, run))).not.toEqual([])
+    expect(packageCodeBesideCredentials(job('', run))).toEqual([])
+  })
+
+  it.each([
+    'npm ci --ignore-scripts --no-audit --no-fund',
+    'npm ci --no-audit --ignore-scripts',
+    'npm publish --ignore-scripts --access public --provenance',
+    'npm publish --access public --ignore-scripts',
+    'node_modules/.bin/vsce publish --packagePath a.vsix',
+    'node_modules/.bin/ovsx verify-pat erkos',
+    'gh release upload v1 a.vsix --repo o/r',
+    'cp ../../README.md README.md',
+    '|\n          # npm run package ran before this\n          echo hi',
+  ])('accepts beside a credential: %s', (run) => {
+    expect(packageCodeBesideCredentials(job(TOKEN, run))).toEqual([])
+  })
 })
 
 describe('GitHub workflows', () => {
@@ -1538,16 +1693,9 @@ describe('GitHub workflows', () => {
   )
 
   it.each(files)(
-    '%s runs every package tool in its script text as an exact npx x.y.z, in the form renovate.json tracks',
+    '%s fetches no package tool by name (npx, npm exec, npm install <name>): tools come from a lockfile',
     (file) => {
       expect(loosePackageRuns(source(file)), file).toEqual([])
-    },
-  )
-
-  it.each(files)(
-    "%s writes every npx pin where renovate.json's manager finds it (so it is bumped)",
-    (file) => {
-      expect(untrackedNpxPins(source(file)), file).toEqual([])
     },
   )
 
@@ -1573,11 +1721,267 @@ describe('GitHub workflows', () => {
   )
 
   it.each(files)(
+    '%s gives a job one publish credential at most (code run with one could read the other)',
+    (file) => {
+      expect(sharedCredentials(source(file)), file).toEqual([])
+    },
+  )
+
+  it.each(files)(
+    `%s takes secrets only in a job with the environment ${STORES_ENVIRONMENT}`,
+    (file) => {
+      expect(secretsOutsideEnvironment(source(file)), file).toEqual([])
+    },
+  )
+
+  it.each(files)(
+    '%s runs no package code in a job that holds a publish credential',
+    (file) => {
+      expect(packageCodeBesideCredentials(source(file)), file).toEqual([])
+    },
+  )
+
+  it.each(files)(
     '%s puts no ${{ … }} expression into script text (pass values through env: and quote the variable)',
     (file) => {
       expect(injectionPoints(source(file)), file).toEqual([])
     },
   )
+})
+
+// release.yml runs only on a tag, and a tag publishes for good, so a mistake in
+// it first shows when it is too late. Each job that holds a credential is
+// therefore compared whole with the copy reviewed here (the Actions' commits
+// aside, which Renovate bumps): changing one means changing both.
+const PUBLISH_JOBS = `
+publish:
+  needs: [gate, build-cli]
+  runs-on: ubuntu-latest
+  permissions: { contents: read, id-token: write }
+  defaults: { run: { working-directory: packages/cli } }
+  steps:
+    - uses: actions/checkout
+      with: { persist-credentials: false }
+    - uses: actions/setup-node
+      with: { node-version: '26', registry-url: 'https://registry.npmjs.org' }
+    - uses: actions/download-artifact
+      with:
+        artifact-ids: \${{ needs.build-cli.outputs.artifact-id }}
+        merge-multiple: true
+        path: packages/cli/dist
+    - run: cp ../../README.md README.md
+    - run: npm publish --ignore-scripts --access public --provenance
+
+publish-marketplace:
+  needs: [gate, build-extension]
+  runs-on: ubuntu-latest
+  environment: extension-stores
+  defaults: { run: { working-directory: packages/vscode } }
+  steps:
+    - uses: actions/checkout
+      with: { persist-credentials: false }
+    - uses: actions/setup-node
+      with: { node-version: '26' }
+    - run: npm ci --ignore-scripts --no-audit --no-fund
+    - uses: actions/download-artifact
+      with:
+        artifact-ids: \${{ needs.build-extension.outputs.artifact-id }}
+        merge-multiple: true
+        path: packages/vscode/vsix
+    - name: Verify the Marketplace token
+      run: node_modules/.bin/vsce verify-pat erkos
+      env: { VSCE_PAT: '\${{ secrets.VSCE_PAT }}' }
+    - name: Publish to the Marketplace
+      run: node_modules/.bin/vsce publish --packagePath "vsix/pluvian-\${GITHUB_REF_NAME#v}.vsix" --skip-duplicate
+      env: { VSCE_PAT: '\${{ secrets.VSCE_PAT }}' }
+
+publish-open-vsx:
+  needs: [gate, build-extension]
+  runs-on: ubuntu-latest
+  environment: extension-stores
+  defaults: { run: { working-directory: packages/vscode } }
+  steps:
+    - uses: actions/checkout
+      with: { persist-credentials: false }
+    - uses: actions/setup-node
+      with: { node-version: '26' }
+    - run: npm ci --ignore-scripts --no-audit --no-fund
+    - uses: actions/download-artifact
+      with:
+        artifact-ids: \${{ needs.build-extension.outputs.artifact-id }}
+        merge-multiple: true
+        path: packages/vscode/vsix
+    - name: Verify the Open VSX token
+      run: node_modules/.bin/ovsx verify-pat erkos
+      env: { OVSX_PAT: '\${{ secrets.OVSX_PAT }}' }
+    - name: Publish to Open VSX
+      run: node_modules/.bin/ovsx publish "vsix/pluvian-\${GITHUB_REF_NAME#v}.vsix" --skip-duplicate
+      env: { OVSX_PAT: '\${{ secrets.OVSX_PAT }}' }
+
+github-release:
+  needs: [gate, build-extension, publish-marketplace, publish-open-vsx]
+  runs-on: ubuntu-latest
+  permissions: { contents: write }
+  steps:
+    - uses: actions/download-artifact
+      with:
+        artifact-ids: \${{ needs.build-extension.outputs.artifact-id }}
+        merge-multiple: true
+        path: vsix
+    - name: Attach VSIX to the GitHub release
+      run: |
+        vsix="vsix/pluvian-\${GITHUB_REF_NAME#v}.vsix"
+        gh release upload "$GITHUB_REF_NAME" "$vsix" --clobber ||
+          gh release create "$GITHUB_REF_NAME" --generate-notes "$vsix"
+      env:
+        GH_TOKEN: \${{ github.token }}
+        GH_REPO: \${{ github.repository }}
+`
+
+describe('the release', () => {
+  const read = (file: string) =>
+    parse(fs.readFileSync(path.join(WORKFLOWS, file), 'utf8'))
+  const release = read('release.yml')
+  const jobs = record(record(release).jobs)
+  const stepsOf = (id: string) => list(record(jobs[id]).steps).map(record)
+  const uses = (step: Record<string, unknown>, action: string) =>
+    String(step.uses ?? '').startsWith(`actions/${action}@`)
+  const reviewed = record(parse(PUBLISH_JOBS))
+
+  it('holds credentials in the four reviewed jobs only', () => {
+    const holding = Object.keys(jobs).filter(
+      (id) => credentials(release, jobs[id]).length > 0,
+    )
+    expect(holding).toEqual(Object.keys(reviewed))
+  })
+
+  it.each(Object.keys(reviewed))('%s is the job that was reviewed', (id) => {
+    const steps = stepsOf(id).map((step) =>
+      step.uses === undefined
+        ? step
+        : { ...step, uses: String(step.uses).replace(/@.*$/, '') },
+    )
+    expect({ ...record(jobs[id]), steps }).toEqual(reviewed[id])
+  })
+
+  // Skipped or tolerated failures: `if: always()` runs a job after a failed
+  // gate, `continue-on-error` lets the gate pass one.
+  it('sets no condition and tolerates no failure', () => {
+    // Nothing else at the top: `env` or `defaults` there would reach the jobs.
+    expect({ ...record(release), jobs: undefined }).toEqual({
+      name: 'release',
+      on: { push: { tags: ['v*'] } },
+      permissions: { contents: 'read' },
+    })
+    for (const [id, job] of Object.entries(jobs)) {
+      for (const part of [record(job), ...stepsOf(id)]) {
+        expect(part, id).not.toHaveProperty('if')
+        expect(part, id).not.toHaveProperty('continue-on-error')
+      }
+    }
+  })
+
+  it("runs ci.yml's test job in the gate, the corpus aside", () => {
+    const runs = (job: unknown) =>
+      steps({ jobs: { job } }).flatMap(({ step }) => step.run ?? [])
+    const ci = record(record(read('ci.yml')).jobs).test
+    expect(runs(jobs.gate).slice(1)).toEqual(
+      runs(ci).filter((run) => run !== 'npm run test:corpus'),
+    )
+  })
+
+  // npm takes the registry, a proxy and a CA from here before it signs in.
+  it('publishes npm with no setting but the access in publishConfig', () => {
+    const { publishConfig } = JSON.parse(
+      fs.readFileSync(
+        path.join(REPO_ROOT, 'packages', 'cli', 'package.json'),
+        'utf8',
+      ),
+    ) as { publishConfig: unknown }
+    expect(publishConfig).toEqual({ access: 'public' })
+  })
+
+  // The step is bash, as on the runner; a Windows checkout may not have it.
+  it.skipIf(process.platform === 'win32').each([
+    ['both packages', 'v1.2.3', '1.2.3', '1.2.3', 0],
+    ['neither package', 'v1.2.4', '1.2.3', '1.2.3', 1],
+    ['the cli only', 'v1.2.3', '1.2.3', '1.2.2', 1],
+    ['the extension only', 'v1.2.3', '1.2.2', '1.2.3', 1],
+  ])(
+    'the gate first compares the tag with the packages: %s at its version',
+    (_name, tag, cli, vscode, status) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-gate-'))
+      try {
+        for (const [name, version] of Object.entries({ cli, vscode })) {
+          fs.mkdirSync(path.join(root, name))
+          fs.writeFileSync(
+            path.join(root, name, 'package.json'),
+            JSON.stringify({ version }),
+          )
+        }
+        const check = String(stepsOf('gate').find((step) => step.run)?.run)
+        const run = spawnSync('bash', ['-e', '-c', check], {
+          cwd: path.join(root, 'cli'),
+          env: { ...process.env, GITHUB_REF_NAME: tag },
+        })
+        expect(run.status).toBe(status)
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.each([
+    ['build-cli', 'packages/cli/dist'],
+    ['build-extension', 'packages/vscode/pluvian-*.vsix'],
+  ])('%s hands over %s, by artifact ID', (id, uploaded) => {
+    const upload = stepsOf(id).at(-1) ?? {}
+    expect(uses(upload, 'upload-artifact')).toBe(true)
+    expect(record(upload.with)).toMatchObject({
+      path: uploaded,
+      'if-no-files-found': 'error',
+    })
+    expect(record(jobs[id]).outputs).toEqual({
+      'artifact-id': `\${{ steps.${String(upload.id)}.outputs.artifact-id }}`,
+    })
+  })
+
+  it('uploads the VSIX the smoke test ran on (packaged before it, uploaded after)', () => {
+    const order = stepsOf('build-extension').flatMap((step) =>
+      uses(step, 'upload-artifact')
+        ? ['upload']
+        : (String(step.run ?? '').match(/npm run (?:package|smoke)\b/g) ?? []),
+    )
+    expect(order).toEqual(['npm run package', 'npm run smoke', 'upload'])
+  })
+
+  it('installs the publish tools as CI does on every PR', () => {
+    const installs = (workflow: unknown) =>
+      steps(workflow)
+        .map(({ step }) => step)
+        .filter((step) => /^npm ci\b/.test(String(step.run ?? '')))
+    const ci = installs(read('ci.yml')).map((step) => step.run)
+    const used = fs
+      .readdirSync(WORKFLOWS)
+      .filter((file) => file !== 'ci.yml')
+      .flatMap((file) => installs(read(file)))
+    expect(used.length).toBeGreaterThan(0)
+    for (const step of used) {
+      expect(ci).toContain(step.run)
+    }
+  })
+
+  it('pins the publish tools exactly', () => {
+    const { devDependencies } = JSON.parse(
+      fs.readFileSync(
+        path.join(REPO_ROOT, 'packages', 'vscode', 'package.json'),
+        'utf8',
+      ),
+    ) as { devDependencies: Record<string, string> }
+    for (const tool of ['@vscode/vsce', 'ovsx']) {
+      expect(devDependencies[tool], tool).toMatch(/^\d+\.\d+\.\d+$/)
+    }
+  })
 })
 
 // The core gate principle (doc 07): CI's `semgrep` job runs the security-scan
@@ -1625,8 +2029,8 @@ describe("CI's semgrep job", () => {
   })
 
   // What ships (src, bin), the dev scripts, which run git and npm, and the
-  // files at a package's root, which run in CI (esbuild.js while the release
-  // job holds the Marketplace token).
+  // files at a package's root, which run in CI (esbuild.js builds what the
+  // release publishes).
   it("scans each package's src, bin and scripts directories and the code at its root", () => {
     const packages = path.join(REPO_ROOT, 'packages')
     const dirs = fs

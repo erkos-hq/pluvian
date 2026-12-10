@@ -110,6 +110,13 @@ jobs:
         run: npm run package
       - name: Smoke — bundled engine checks demo/ from the extracted VSIX
         run: npm run smoke
+      # The release's publish jobs install vsce and ovsx with this command, and
+      # they run only on a tag: a lockfile `npm ci` refuses, or a tool that
+      # needs its install script to start, must fail here first. Last, because
+      # `npm ci` replaces node_modules.
+      - name: The publish tools install from the lockfile, without scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node_modules/.bin/vsce --version && node_modules/.bin/ovsx --version
 
   # ── security-scan agent's tools, run authoritatively ──
   audit:
@@ -147,8 +154,8 @@ jobs:
       # .github/workflows (an unpinned action, `${{ github.event.* }}` or
       # `${{ inputs.* }}` in a script), next to repo-hygiene.test.ts. It scans
       # what ships (src, bin), the dev scripts, which run git and npm, and the
-      # files at each package's root, which run in CI (esbuild.js while the
-      # release job holds the Marketplace token).
+      # files at each package's root, which run in CI (esbuild.js builds what
+      # the release publishes).
       - run: pipx install semgrep==1.188.0
       - name: semgrep scan
         run: |
