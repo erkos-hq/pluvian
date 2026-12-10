@@ -8,6 +8,7 @@ import {
   NormalizedResource,
   NormalizedOutput,
   NormalizedBinding,
+  NormalizedBackend,
   NormalizedTerraformSettings,
   NormalizedModuleCall,
   IngressRule,
@@ -1628,51 +1629,83 @@ function evalPlaintextLocalSecret(
 const isPinnedConstraint = (v: string): boolean =>
   /^\s*=/.test(v) || /^\s*~>/.test(v)
 
+/** What a settings rule says, and the line of the `terraform` block it is
+ *  about. */
+type SettingsOutcome = ConditionOutcome & { readonly line: number }
+
+/** A file's backends, each with the line of its `terraform` block. */
+const backendsIn = (
+  s: NormalizedTerraformSettings,
+): (NormalizedBackend & { readonly line: number })[] =>
+  s.blocks.flatMap(({ backends, line }) =>
+    backends.map((b) => ({ ...b, line })),
+  )
+
 /**
  * Settings-surface: `required_version` must be an EXACT pin (`= X.Y.Z`).
  * Absent or any non-`=` constraint (bare/`~>`/`>=`) is the violation.
+ * Terraform checks the constraint of every block, so one exact pin is enough;
+ * without one, each block's constraint is reported, on its own line.
  */
 function evalRequireExactTerraformVersion(
   _c: RequireExactTerraformVersion,
   s: NormalizedTerraformSettings,
-): ConditionOutcome {
-  if (!s.requiredVersion)
-    return {
-      kind: 'violation',
-      detail:
-        'terraform.required_version is not set — the TF engine is not pinned',
-    }
-  if (!/^\s*=/.test(s.requiredVersion))
-    return {
-      kind: 'violation',
-      detail: `terraform.required_version "${s.requiredVersion}" is not an exact pin (use "= X.Y.Z")`,
-    }
-  return { kind: 'pass' }
+): SettingsOutcome[] {
+  const constraints = s.blocks.flatMap(({ requiredVersion, line }) =>
+    requiredVersion ? [{ requiredVersion, line }] : [],
+  )
+  if (constraints.length === 0)
+    return [
+      {
+        kind: 'violation',
+        line: s.line,
+        detail:
+          'terraform.required_version is not set — the TF engine is not pinned',
+      },
+    ]
+  if (constraints.some((c) => /^\s*=/.test(c.requiredVersion)))
+    return [{ kind: 'pass', line: s.line }]
+  return constraints.map(({ requiredVersion, line }) => ({
+    kind: 'violation',
+    line,
+    detail: `terraform.required_version "${requiredVersion}" is not an exact pin (use "= X.Y.Z")`,
+  }))
 }
 
 /**
  * Settings-surface: each named provider must be present in required_providers
- * with a PINNED constraint (`=` or `~>`). Absent or floating → violation.
+ * with a PINNED constraint (`=` or `~>`). Absent or floating → violation. A
+ * floating one is reported on its own block, all of a block's in one violation;
+ * an absent one on the first block with a `required_providers`.
  */
 function evalDenyFloatingProviderVersion(
   c: DenyFloatingProviderVersion,
   s: NormalizedTerraformSettings,
-): ConditionOutcome {
-  const failing: string[] = []
-  for (const name of c.names) {
-    const entry = s.requiredProviders.find((p) => p.name === name)
-    if (!entry) {
-      failing.push(`${name} (not pinned in required_providers)`)
-    } else if (!isPinnedConstraint(entry.version)) {
-      failing.push(`${name} ("${entry.version}")`)
-    }
+): SettingsOutcome[] {
+  const listLine = (s.blocks.find((b) => b.requiredProviders) ?? s).line
+  const failing = new Map<number, string[]>()
+  const fail = (line: number, what: string): void => {
+    const there = failing.get(line)
+    if (there) there.push(what)
+    else failing.set(line, [what])
   }
-  if (failing.length > 0)
-    return {
-      kind: 'violation',
-      detail: `floating/absent provider version constraints: ${failing.join(', ')}`,
-    }
-  return { kind: 'pass' }
+  for (const name of c.names) {
+    const entries = s.blocks.flatMap(({ requiredProviders = [], line }) =>
+      requiredProviders
+        .filter((p) => p.name === name)
+        .map(({ version }) => ({ version, line })),
+    )
+    if (entries.length === 0)
+      fail(listLine, `${name} (not pinned in required_providers)`)
+    for (const { version, line } of entries)
+      if (!isPinnedConstraint(version)) fail(line, `${name} ("${version}")`)
+  }
+  if (failing.size === 0) return [{ kind: 'pass', line: s.line }]
+  return [...failing].map(([line, what]) => ({
+    kind: 'violation',
+    line,
+    detail: `floating/absent provider version constraints: ${what.join(', ')}`,
+  }))
 }
 
 /**
@@ -1696,15 +1729,19 @@ const ENCRYPTED_AT_REST_BACKENDS: ReadonlySet<string> = new Set([
 function evalRequireEncryptedBackend(
   _c: RequireEncryptedBackend,
   s: NormalizedTerraformSettings,
-): ConditionOutcome {
-  const be = s.backend
+): SettingsOutcome[] {
+  const backends = backendsIn(s)
   // Absence = pass (not a violation). A module repo intentionally declares
   // no backend — the backend is the env/layer consumer's concern. The rule
   // fires only when a backend IS declared but unencrypted. The "must declare
   // a backend" concern is `denyLocalBackend`'s job (opt-in, not in the base
   // coreSecurity preset). (Dogfood round 2: the old absence=violation semantic
   // caused a 40-60x false-positive storm on every module repo's versions.tf.)
-  if (!be) return { kind: 'pass' }
+  if (backends.length === 0) return [{ kind: 'pass', line: s.line }]
+  return backends.map((be) => ({ ...backendEncryption(be), line: be.line }))
+}
+
+function backendEncryption(be: NormalizedBackend): ConditionOutcome {
   // The service encrypts every state object at rest; the backend has no
   // switch for it (2.5.0 dogfood review: every `gcs` backend failed).
   if (ENCRYPTED_AT_REST_BACKENDS.has(be.type)) return { kind: 'pass' }
@@ -1728,16 +1765,26 @@ function evalRequireEncryptedBackend(
 function evalDenyLocalBackend(
   _c: DenyLocalBackend,
   s: NormalizedTerraformSettings,
-): ConditionOutcome {
-  const be = s.backend
-  if (!be || be.type === 'local')
-    return {
-      kind: 'violation',
-      detail: be
-        ? 'backend is "local" — use a remote, encrypted, locked backend'
-        : 'no backend declared — Terraform defaults to local state',
-    }
-  return { kind: 'pass' }
+): SettingsOutcome[] {
+  const backends = backendsIn(s)
+  if (backends.length === 0)
+    return [
+      {
+        kind: 'violation',
+        line: s.line,
+        detail: 'no backend declared — Terraform defaults to local state',
+      },
+    ]
+  return backends.map(({ type, line }) =>
+    type === 'local'
+      ? {
+          kind: 'violation',
+          line,
+          detail:
+            'backend is "local" — use a remote, encrypted, locked backend',
+        }
+      : { kind: 'pass', line },
+  )
 }
 
 /**
@@ -2218,12 +2265,13 @@ export function evaluate(
   }
 
   // Settings pass — settings-targeted conditions (requireExactTerraformVersion
-  // / denyFloatingProviderVersion) apply to every terraform settings block
-  // (one per root). Address: `terraform` / `terraform.provider.<name>`.
+  // / denyFloatingProviderVersion / requireEncryptedBackend /
+  // denyLocalBackend) apply to the `terraform` blocks of every file that has
+  // one, together. Address: `terraform`.
   for (const rule of rules) {
     for (const s of settings) {
       for (const condition of rule.conditions) {
-        const outcome =
+        const outcomes =
           condition.kind === 'requireExactTerraformVersion'
             ? evalRequireExactTerraformVersion(condition, s)
             : condition.kind === 'denyFloatingProviderVersion'
@@ -2232,35 +2280,35 @@ export function evaluate(
                 ? evalRequireEncryptedBackend(condition, s)
                 : condition.kind === 'denyLocalBackend'
                   ? evalDenyLocalBackend(condition, s)
-                  : null
-        if (outcome === null) continue
-        switch (outcome.kind) {
-          case 'violation':
-            violations.push({
-              ruleId: rule.id,
-              message: rule.message,
-              rationale: rule.rationale,
-              effect: rule.effect,
-              resource: 'terraform',
-              file: s.file,
-              line: s.line,
-              approvers: rule.approvers,
-              detail: outcome.detail,
-            })
-            break
-          case 'cannotEvaluate':
-            couldNotEvaluate.push({
-              ruleId: rule.id,
-              resource: 'terraform',
-              file: s.file,
-              line: s.line,
-              reason: outcome.reason,
-            })
-            break
-          case 'pass':
-            passed += 1
-            break
-        }
+                  : []
+        for (const outcome of outcomes)
+          switch (outcome.kind) {
+            case 'violation':
+              violations.push({
+                ruleId: rule.id,
+                message: rule.message,
+                rationale: rule.rationale,
+                effect: rule.effect,
+                resource: 'terraform',
+                file: s.file,
+                line: outcome.line,
+                approvers: rule.approvers,
+                detail: outcome.detail,
+              })
+              break
+            case 'cannotEvaluate':
+              couldNotEvaluate.push({
+                ruleId: rule.id,
+                resource: 'terraform',
+                file: s.file,
+                line: outcome.line,
+                reason: outcome.reason,
+              })
+              break
+            case 'pass':
+              passed += 1
+              break
+          }
       }
     }
   }

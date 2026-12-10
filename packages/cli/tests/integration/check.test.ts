@@ -557,6 +557,18 @@ describe('check (end-to-end)', () => {
     }
   })
 
+  it('reads every terraform block of a file, as one', async () => {
+    // The version, the backend and the providers are in a block each. Only the
+    // first was read: the backend passed, and the first block was reported for
+    // a missing backend and missing providers.
+    const r = await check(fixture('terraform-blocks'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.violations.map((v) => `${v.ruleId}:${v.line}`)).toEqual([
+      'encrypted-state:7',
+    ])
+  })
+
   it('flags a connection block that hardcodes a secret (#18)', async () => {
     // The "bad" instance has a plaintext private_key + password in its
     // connection block; the "good" one references var.ssh_key.

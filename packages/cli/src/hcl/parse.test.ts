@@ -1487,6 +1487,27 @@ describe("parseTf — a finding's line is the block's own", () => {
     ])
   })
 
+  it('every file and every followed module gives its `terraform` blocks', async () => {
+    const blocks = 'terraform {\n}\n\nterraform {\n}\n'
+    const dir = scratch({
+      'a.tf': `${blocks}module "m" {\n  source = "./m"\n}\n`,
+      'b.tf': `\n${blocks}`,
+      'm/main.tf': `\n\n${blocks}module "n" {\n  source = "./n"\n}\n`,
+      'm/n/main.tf': `\n\n\n${blocks}`,
+    })
+    const r = await parseTf(dir, dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(
+      r.value.settings.map((s) => [s.line, ...s.blocks.map((b) => b.line)]),
+    ).toEqual([
+      [1, 1, 4],
+      [2, 2, 5],
+      [3, 3, 6],
+      [4, 4, 7],
+    ])
+  })
+
   it('every instance of a `count` or `for_each` resource is on its line', async () => {
     const dir = scratch({
       'main.tf':

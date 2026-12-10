@@ -131,6 +131,31 @@ these cases.
 cases a check that failed can pass: where text in a string or a heredoc was taken for
 an ignore comment, it could keep a real one after it from counting.
 
+### Fixed — only the first `terraform` block of a file was read
+
+Terraform accepts several `terraform` blocks in one file and reads them as one.
+pluvian read the first only, which went wrong both ways:
+
+- **Missed:** a backend that is not encrypted, in a later block, passed
+  `requireEncryptedBackend` (in `coreSecurity` and four other presets). One whose
+  `encrypt` is a variable passed too; that is now reported as could-not-evaluate.
+- **Reported by mistake:** "no backend declared", "not pinned in
+  required_providers" and "required_version is not set", for settings a later block
+  has. Where that setting was itself wrong (a `local` backend, a floating version),
+  the check failed, but with the wrong reason and line.
+
+Now all blocks of a file count together, and a finding is on the line of the block
+it is about. One exact `required_version` is enough, in whichever block: Terraform
+checks them all. Without one, every block that has a version is reported.
+
+**Before you upgrade:** a check on such a file can newly fail, or newly pass. A
+`pluvian:ignore` above the first block does not cover a finding on a later one: put
+it above that block. One written inside a `terraform` block applies to the next
+block, as everywhere, so it can now waive a finding there: move it above the block
+it is for. A file with one `terraform` block is not affected, unless it
+has two backends or two `required_providers`, which Terraform refuses: each is now
+checked.
+
 ### Fixed — the VS Code extension's store page (extension only)
 
 The extension's page on the Marketplace and Open VSX still said it was an
