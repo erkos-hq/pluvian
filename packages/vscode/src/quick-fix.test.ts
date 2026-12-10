@@ -21,7 +21,15 @@ export const spec = [
     .denyAcl(Acl.PublicRead).message('Public bucket'),
 ]
 `
-const MAIN = `resource "aws_security_group" "bastion" {
+// Two blocks have copies above them, commented out both ways or in a heredoc:
+// the finding must be on the real one, or the comment lands on a copy.
+const MAIN = `# resource "aws_security_group" "bastion" {
+# }
+/*
+resource "aws_security_group" "bastion" {
+}
+*/
+/* kept */ resource "aws_security_group" "bastion" {
   name = "bastion"
   ingress {
     from_port   = 22
@@ -33,7 +41,14 @@ const MAIN = `resource "aws_security_group" "bastion" {
 
 variable "encrypted" {}
 
+output "example" {
+  value = <<EOT
 resource "aws_db_instance" "db" {
+}
+EOT
+}
+
+resource aws_db_instance db {
   storage_encrypted = var.encrypted
 }
 

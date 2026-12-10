@@ -31,6 +31,7 @@ import {
 } from './unwritten'
 import { ELEMENT_FROM_OUTSIDE, readsOutside } from './outside'
 import { codeMask } from './code-mask'
+import { lineFinder, LineFinder } from './block-lines'
 import { objectKeys } from './object-keys'
 
 /** hcl2json emits `{ resource: { type: { name: [block, ...] } } }`. */
@@ -2631,30 +2632,6 @@ function provisionersOf(block: Record<string, unknown> | undefined): string[] {
 const escapeRegExp = (s: string): string =>
   s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** Best-effort line of a `resource "type" "name"` block via text scan. */
-function findLine(text: string, type: string, name: string): number {
-  const lines = text.split(/\r?\n/)
-  const needle = new RegExp(
-    `resource\\s+"${escapeRegExp(type)}"\\s+"${escapeRegExp(name)}"`,
-  )
-  for (let i = 0; i < lines.length; i++) {
-    if (needle.test(lines[i] ?? '')) return i + 1
-  }
-  return 1
-}
-
-/** Best-effort line of a `data "type" "name"` block via text scan. */
-function findDataLine(text: string, type: string, name: string): number {
-  const lines = text.split(/\r?\n/)
-  const needle = new RegExp(
-    `data\\s+"${escapeRegExp(type)}"\\s+"${escapeRegExp(name)}"`,
-  )
-  for (let i = 0; i < lines.length; i++) {
-    if (needle.test(lines[i] ?? '')) return i + 1
-  }
-  return 1
-}
-
 /**
  * The provider alias a resource is pinned to (`provider = aws.dr` → "dr"), or
  * undefined for the default provider. hcl2json emits the value as
@@ -2760,7 +2737,7 @@ function normalizeOne(
 export function normalize(
   parsed: Hcl2JsonRoot,
   file: string,
-  rawText: string,
+  source: string | LineFinder,
   scope: Scope = new Map(),
   environmentOverride?: string,
   pd?: ProviderDefaults,
@@ -2789,6 +2766,7 @@ export function normalize(
   moduleOutputPolicies?: Map<string, PolicyInfo>,
 ): NormalizedResource[] {
   const out: NormalizedResource[] = []
+  const lineOf = lineFinder(source)
   const byType = parsed.resource ?? {}
 
   // Resolve a resource's provider alias: explicit `provider = aws.x` wins;
@@ -2860,7 +2838,7 @@ export function normalize(
                   name,
                   block,
                   file,
-                  findLine(rawText, type, name),
+                  lineOf('resource', [type, name]),
                   instScope,
                   environmentOverride,
                   pd,
@@ -2883,7 +2861,7 @@ export function normalize(
             name,
             block,
             file,
-            findLine(rawText, type, name),
+            lineOf('resource', [type, name]),
             scope,
             environmentOverride,
             pd,
@@ -2928,7 +2906,7 @@ export function normalize(
             name,
             block,
             file,
-            findLine(rawText, type, name),
+            lineOf('resource', [type, name]),
             instScope,
             environmentOverride,
             pd,
@@ -2966,7 +2944,7 @@ export function normalize(
           name,
           block,
           file,
-          findDataLine(rawText, type, name),
+          lineOf('data', [type, name]),
           dataScope,
           environmentOverride,
           pd,
@@ -2981,16 +2959,6 @@ export function normalize(
   }
 
   return out
-}
-
-/** Best-effort line of an `output "name"` block via text scan. */
-function findOutputLine(text: string, name: string): number {
-  const lines = text.split(/\r?\n/)
-  const needle = new RegExp(`output\\s+"${escapeRegExp(name)}"`)
-  for (let i = 0; i < lines.length; i++) {
-    if (needle.test(lines[i] ?? '')) return i + 1
-  }
-  return 1
 }
 
 /**
@@ -3011,9 +2979,10 @@ function findOutputLine(text: string, name: string): number {
 export function collectUngoverned(
   parsed: Hcl2JsonRoot,
   file: string,
-  rawText: string,
+  source: string | LineFinder,
 ): { type: string; name: string; file: string; line: number }[] {
   const out: { type: string; name: string; file: string; line: number }[] = []
+  const lineOf = lineFinder(source)
   for (const [type, byName] of Object.entries(parsed.resource ?? {})) {
     if (KNOWN_TYPES.has(type)) continue
     // Utility types (random_*, terraform_data) have no security surface —
@@ -3021,7 +2990,7 @@ export function collectUngoverned(
     // ROADMAP #4 (a visible tag-noise report would be worse than silent).
     if (UTILITY_TYPES.has(type)) continue
     for (const name of Object.keys(byName)) {
-      out.push({ type, name, file, line: findLine(rawText, type, name) })
+      out.push({ type, name, file, line: lineOf('resource', [type, name]) })
     }
   }
   for (const [type, byName] of Object.entries(parsed.data ?? {})) {
@@ -3033,7 +3002,7 @@ export function collectUngoverned(
         type: dataType,
         name,
         file,
-        line: findDataLine(rawText, type, name),
+        line: lineOf('data', [type, name]),
       })
     }
   }
@@ -3043,10 +3012,11 @@ export function collectUngoverned(
 export function normalizeOutputs(
   parsed: Hcl2JsonRoot,
   file: string,
-  rawText: string,
+  source: string | LineFinder,
   scope: Scope,
 ): NormalizedOutput[] {
   const out: NormalizedOutput[] = []
+  const lineOf = lineFinder(source)
   for (const [name, blocks] of Object.entries(parsed.output ?? {})) {
     const block = asObject(Array.isArray(blocks) ? blocks[0] : undefined)
     // Resolve through scope so a sole var/local ref to a secret bottoms out
@@ -3064,7 +3034,7 @@ export function normalizeOutputs(
     out.push({
       name,
       file,
-      line: findOutputLine(rawText, name),
+      line: lineOf('output', [name]),
       value,
       sensitive,
     })
@@ -3079,26 +3049,6 @@ function isScalarLiteral(v: unknown): boolean {
   return typeof v === 'number' || typeof v === 'boolean'
 }
 
-/** Best-effort line of a `variable "name"` block via text scan. */
-function findVariableLine(text: string, name: string): number {
-  const lines = text.split(/\r?\n/)
-  const needle = new RegExp(`variable\\s+"${escapeRegExp(name)}"`)
-  for (let i = 0; i < lines.length; i++) {
-    if (needle.test(lines[i] ?? '')) return i + 1
-  }
-  return 1
-}
-
-/** Best-effort line of a `locals {` block (all entries share it — per-entry
- *  line would need block-interior scanning; best-effort, like findLine fallback). */
-function findLocalsLine(text: string): number {
-  const lines = text.split(/\r?\n/)
-  for (let i = 0; i < lines.length; i++) {
-    if (/^\s*locals\s*\{/.test(lines[i] ?? '')) return i + 1
-  }
-  return 1
-}
-
 /**
  * Normalize the named-value bindings: `variable` blocks (carrying a
  * `sensitive` flag) and `locals` entries. A separate surface from resources
@@ -3110,9 +3060,10 @@ function findLocalsLine(text: string): number {
 export function normalizeBindings(
   parsed: Hcl2JsonRoot,
   file: string,
-  rawText: string,
+  source: string | LineFinder,
 ): NormalizedBinding[] {
   const out: NormalizedBinding[] = []
+  const lineOf = lineFinder(source)
   for (const [name, blocks] of Object.entries(parsed.variable ?? {})) {
     const block = asObject(Array.isArray(blocks) ? blocks[0] : undefined)
     let sensitive: boolean | 'unresolved' = false
@@ -3125,7 +3076,7 @@ export function normalizeBindings(
       kind: 'variable',
       name,
       file,
-      line: findVariableLine(rawText, name),
+      line: lineOf('variable', [name]),
       sensitive,
       ...(block.ephemeral === true ? { ephemeral: true as const } : {}),
       isLiteral: isScalarLiteral(block.default),
@@ -3133,14 +3084,13 @@ export function normalizeBindings(
     })
   }
   if (Array.isArray(parsed.locals)) {
-    const line = findLocalsLine(rawText)
-    for (const block of parsed.locals) {
+    for (const [nth, block] of parsed.locals.entries()) {
       for (const [name, value] of Object.entries(asObject(block))) {
         out.push({
           kind: 'local',
           name,
           file,
-          line,
+          line: lineOf('locals', [], nth),
           sensitive: false,
           isLiteral: isScalarLiteral(value),
         })
@@ -3148,15 +3098,6 @@ export function normalizeBindings(
     }
   }
   return out
-}
-
-/** Best-effort line of a `terraform {` block. */
-function findTerraformLine(text: string): number {
-  const lines = text.split(/\r?\n/)
-  for (let i = 0; i < lines.length; i++) {
-    if (/^\s*terraform\s*\{/.test(lines[i] ?? '')) return i + 1
-  }
-  return 1
 }
 
 /**
@@ -3169,7 +3110,7 @@ function findTerraformLine(text: string): number {
 export function normalizeSettings(
   parsed: Hcl2JsonRoot,
   file: string,
-  rawText: string,
+  source: string | LineFinder,
 ): NormalizedTerraformSettings[] {
   if (!Array.isArray(parsed.terraform) || parsed.terraform.length === 0)
     return []
@@ -3219,7 +3160,7 @@ export function normalizeSettings(
       requiredProviders,
       backend,
       file,
-      line: findTerraformLine(rawText),
+      line: lineFinder(source)('terraform'),
     },
   ]
 }

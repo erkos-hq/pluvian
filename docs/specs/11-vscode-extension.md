@@ -185,6 +185,7 @@ block take one directive each. An ungoverned hint gets no Quick Fix: it is no
 rule's finding, so there is nothing to ignore. `quick-fix.test.ts` applies the
 fix to violations, could-not-evaluate findings, a finding in a module file and a
 module that was not read, and runs the engine again: the finding must be gone.
+One block has commented-out copies above it: the fix must land on the real one.
 
 ## Versioning
 
