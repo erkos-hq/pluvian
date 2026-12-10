@@ -53,6 +53,13 @@ whether re-reading their spec is warranted.
 If you copied an earlier example, update it the same way. The engine, the CLI
 and their output are unchanged.
 
+### Fixed — the VS Code extension's store page (extension only)
+
+The extension's page on the Marketplace and Open VSX still said it was an
+unpublished placeholder, and that clicking the status bar opens a report (it
+runs the check again). It now explains what the extension does, how to start,
+what each marker means and both settings.
+
 ## 2.5.0
 
 A correctness release: verdicts move in both directions, so read **Migration**
