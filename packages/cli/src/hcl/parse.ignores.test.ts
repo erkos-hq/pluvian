@@ -73,6 +73,31 @@ terraform { required_version = "1.0" }`
     expect(dirs.map((d) => d.line)).toEqual([2, 5, 8])
   })
 
+  // It stops there: going on, it would silence the resource below.
+  it.each([
+    'resource "aws_s3_bucket" "x"',
+    'data "aws_ami" "x"',
+    'output "x"',
+    'variable "x"',
+    'module "x"',
+    'provider "aws"',
+    'terraform',
+    'locals',
+  ])('a directive above `%s` is for that block', (header) => {
+    const text = `# pluvian:ignore: x
+${header} {}
+resource "aws_security_group" "prod" {}`
+    expect(scanIgnores(text, 'main.tf').map((d) => d.line)).toEqual([2])
+  })
+
+  it.each(['moved', 'import'])('a `%s` block is passed over', (type) => {
+    const text = `# pluvian:ignore: x
+${type} {
+}
+resource "aws_security_group" "prod" {}`
+    expect(scanIgnores(text, 'main.tf').map((d) => d.line)).toEqual([4])
+  })
+
   it('does not match non-pluvian comments', () => {
     const text = `# todo: fix later
 resource "aws_s3_bucket" "x" {}`
@@ -311,4 +336,93 @@ module "net" { source = "git::https://example.com/net.git" }`
       expect(scanIgnores(text, 'main.tf')).toEqual([])
     },
   )
+
+  // A finding is on the real block's line, so a directive must reach that line.
+  describe('a header that does not start its line', () => {
+    const TEXT = `# pluvian:ignore rule-a: x
+/* kept */ resource "aws_security_group" "first" { # pluvian:ignore rule-b: y
+}
+resource "aws_security_group" "second" {}`
+
+    it('takes the directives above it and on it; the next block gets none', () => {
+      expect(
+        scanIgnores(TEXT, 'main.tf').map((d) => [d.line, d.ruleId]),
+      ).toEqual([
+        [2, 'rule-a'],
+        [2, 'rule-b'],
+      ])
+    })
+
+    it('also after the end of a longer comment', () => {
+      const text = TEXT.replace('/* kept */', '/*\n kept */')
+      expect(
+        scanIgnores(text, 'main.tf').map((d) => [d.line, d.ruleId]),
+      ).toEqual([
+        [3, 'rule-a'],
+        [3, 'rule-b'],
+      ])
+    })
+  })
+
+  // Text that only looks like a header still stops a directive, as before: one
+  // left above a block in a comment must not go on to silence the next block.
+  it('a directive above a block in a block comment does not reach the next one', () => {
+    const text = `# pluvian:ignore: sandbox
+/*
+resource "aws_security_group" "old" {
+}
+*/
+resource "aws_security_group" "prod" {}`
+    expect(scanIgnores(text, 'main.tf').map((d) => d.line)).toEqual([3])
+  })
+
+  describe('one in a comment before a header, on its line', () => {
+    const found = (text: string) =>
+      scanIgnores(text, 'main.tf').map((d) => [d.line, d.ruleId])
+
+    it.each([
+      '/* # pluvian:ignore: old */ ',
+      '/* "# pluvian:ignore: old" */ ',
+      '/*\n# pluvian:ignore: old */ ',
+    ])('counts for no block: %s', (before) => {
+      const text = `${before}resource "aws_s3_bucket" "logs" {
+}
+resource "aws_security_group" "open" {}`
+      expect(found(text)).toEqual([])
+    })
+
+    it('does not take the place of one for the block above', () => {
+      const text = `# pluvian:ignore rule-a: for logs
+/*
+# pluvian:ignore: old */ resource "aws_s3_bucket" "logs" {
+}
+resource "aws_security_group" "open" {}`
+      expect(found(text)).toEqual([[3, 'rule-a']])
+    })
+
+    it('does not widen the one at the end of the line to every rule', () => {
+      const text = `/*
+# pluvian:ignore: old */ resource "aws_security_group" "open" { # pluvian:ignore rule-a: x
+}`
+      expect(found(text)).toEqual([[2, 'rule-a']])
+    })
+  })
+
+  // Where the headers are a guess (`readBlocks`), a directive could silence a
+  // block it was not written for. The spaces are ones HCL trims and JavaScript
+  // may not: nobody sees them in a review.
+  it.each([
+    ['a marker that is not ASCII', '<<É\nx\nÉ'],
+    ['a no-break space after the end marker', '<<EOT\nx\nEOT\u00A0'],
+    ['a line that is the marker and U+FEFF', '<<EOT\nEOT\uFEFF\nEOT'],
+  ])('honors none in a file with %s', (_, heredoc) => {
+    const text = (value: string): string => `# pluvian:ignore: x
+resource "aws_s3_bucket" "logs" { # pluvian:ignore: y
+}
+output "o" {
+  value = ${value}
+}`
+    expect(scanIgnores(text('<<EOT\nx\nEOT'), 'main.tf')).toHaveLength(2)
+    expect(scanIgnores(text(heredoc), 'main.tf')).toEqual([])
+  })
 })

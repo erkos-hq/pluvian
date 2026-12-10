@@ -7,6 +7,7 @@ import { traceLabel, tracePath, traceRootDir, traceRootPath } from './trace'
 import { bindCallArguments, callFromOutside } from './call-args'
 import { ROOT_SCOPE } from './unwritten'
 import { SharedTexts, TEXTS } from './outside'
+import { readBlocks, lineFinder, LineFinder } from './block-lines'
 import {
   NormalizedResource,
   NormalizedOutput,
@@ -43,13 +44,13 @@ function findTfFiles(dir: string): string[] {
 
 const toPosix = (p: string): string => p.split(path.sep).join('/')
 
-const escapeRegExp = (s: string): string =>
-  s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
 interface ParsedFile {
   file: string
-  text: string
   parsed: Hcl2JsonRoot
+  lineOf: LineFinder
+  /** Its ignore directives, not yet filed: a module's file is read once, and
+   *  its directives are filed under the trace of every instance (`filed`). */
+  directives: readonly Omit<IgnoreDirective, 'file'>[]
 }
 
 /**
@@ -134,9 +135,21 @@ const IGNORE_OWN_LINE_RE =
 const IGNORE_TRAILING_RE =
   /(#|\/\/)\s*pluvian:ignore(?:\s+([a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*))?(?::\s*(.*))?$/i
 
-/** A top-level block header — the target of an ignore directive. */
-const BLOCK_START_RE =
-  /^\s*(?:resource|data|output|variable|module|provider|terraform|locals)\b/
+/** The blocks an ignore directive can target. */
+const BLOCK_TYPES = [
+  'resource',
+  'data',
+  'output',
+  'variable',
+  'module',
+  'provider',
+  'terraform',
+  'locals',
+]
+
+/** A line that looks like the header of one, also in a block comment or a
+ *  heredoc: a directive above such text stops there, it was written for it. */
+const BLOCK_START_RE = new RegExp(`^\\s*(?:${BLOCK_TYPES.join('|')})\\b`)
 
 /**
  * A comment line that may stand between a directive and its block. Commented-out
@@ -158,7 +171,8 @@ const isPlainComment = (line: string): boolean =>
  * A `pluvian:ignore` token inside a string value (e.g.
  * `description = "# pluvian:ignore"`) is NOT matched — the own-line regex
  * is anchored at `^\s*`, and the trailing regex only runs on block-start
- * lines. Returns directives keyed by physical file rel path + targeted line.
+ * lines. Returns directives keyed by `fileRel` + targeted line (`parseDir`
+ * leaves the file empty, `filed` sets it).
  * Every directive directly above a block (only plain comment lines between) or
  * trailing its first line counts, so each accepted rule keeps its own reason.
  * One further away may be left over from a deleted block, or sit inside the
@@ -166,7 +180,20 @@ const isPlainComment = (line: string): boolean =>
  * such leftovers do not add up.
  */
 export function scanIgnores(text: string, fileRel: string): IgnoreDirective[] {
+  if (!/pluvian:ignore/i.test(text)) return []
+  const { headers, exact } = readBlocks(text)
+  // Where the lines are a guess, one block's directive could silence another.
+  if (!exact) return []
   const lines = text.split(/\r?\n/)
+  // The lines findings are on, and where in them the header starts: it may
+  // stand after a comment.
+  const columns = new Map(
+    headers
+      .filter((b) => BLOCK_TYPES.includes(b.keyword))
+      .map((b) => [b.line, b.column]),
+  )
+  const isBlockStart = (i: number): boolean =>
+    columns.has(i + 1) || BLOCK_START_RE.test(lines[i] ?? '')
   // The next block below each line, and whether only plain comments stand
   // between. Read from the bottom up, so no line is searched from twice.
   const next: ({ line: number; direct: boolean } | undefined)[] = []
@@ -174,7 +201,7 @@ export function scanIgnores(text: string, fileRel: string): IgnoreDirective[] {
   for (let i = lines.length - 1; i >= 0; i--) {
     next[i] = below
     const line = lines[i] ?? ''
-    if (BLOCK_START_RE.test(line)) below = { line: i + 1, direct: true }
+    if (isBlockStart(i)) below = { line: i + 1, direct: true }
     else if (below?.direct && !isPlainComment(line))
       below = { line: below.line, direct: false }
   }
@@ -189,10 +216,11 @@ export function scanIgnores(text: string, fileRel: string): IgnoreDirective[] {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? ''
     // Own-line: `#`/`//` is the first non-whitespace → targets next block.
-    const own = IGNORE_OWN_LINE_RE.exec(line)
+    // On a header's line it is the end of a comment before the header: nobody's.
+    const own = columns.has(i + 1) ? null : IGNORE_OWN_LINE_RE.exec(line)
     // Trailing: on a block-start line → targets this line.
-    const trailing = BLOCK_START_RE.test(line)
-      ? IGNORE_TRAILING_RE.exec(line)
+    const trailing = isBlockStart(i)
+      ? IGNORE_TRAILING_RE.exec(line.slice(columns.get(i + 1) ?? 0))
       : null
     const m = own ?? trailing
     if (!m) continue
@@ -211,6 +239,12 @@ export function scanIgnores(text: string, fileRel: string): IgnoreDirective[] {
   return out
 }
 
+/** A file's directives, under the name its findings carry. */
+const filed = (
+  directives: ParsedFile['directives'],
+  file: string,
+): IgnoreDirective[] => directives.map((d) => ({ ...d, file }))
+
 /** Parse every `.tf` under `dir` (no normalization). */
 async function parseDir(
   dir: string,
@@ -224,7 +258,12 @@ async function parseDir(
       // exception escaping the Result contract.
       const text = fs.readFileSync(file, 'utf8')
       const parsed = (await hcl2json(path.basename(file), text)) as Hcl2JsonRoot
-      out.push({ file, text, parsed })
+      out.push({
+        file,
+        parsed,
+        lineOf: lineFinder(text),
+        directives: scanIgnores(text, ''),
+      })
     } catch (e) {
       return err({
         kind: 'ParseFailed',
@@ -250,16 +289,6 @@ const MODULE_META = new Set([
 // A local relative source we can follow (doc 08 v1: local sources only).
 const isLocalSource = (s: unknown): s is string =>
   typeof s === 'string' && (s.startsWith('./') || s.startsWith('../'))
-
-/** 1-based line of `module "<label>" {` in the caller file (best-effort). */
-function findModuleLine(text: string, label: string): number {
-  const lines = text.split(/\r?\n/)
-  const needle = new RegExp(`module\\s+"${escapeRegExp(label)}"`)
-  for (let i = 0; i < lines.length; i++) {
-    if (needle.test(lines[i] ?? '')) return i + 1
-  }
-  return 1
-}
 
 /**
  * Module-following (doc 08). For each local `module { source, <inputs> }`
@@ -319,16 +348,16 @@ async function followModules(
   const ungoverned: UngovernedResource[] = []
   const moduleOutputPolicies = new Map<string, PolicyInfo>()
 
-  for (const { file, text, parsed } of callerFiles) {
+  for (const { file, parsed, lineOf, directives } of callerFiles) {
     const fileRel = toPosix(path.relative(projectRoot, file))
     // Inline ignore directives in this caller file (a directive on a module
     // block suppresses findings on the module's resources via the block line).
-    ignores.push(...scanIgnores(text, fileRel))
+    ignores.push(...filed(directives, fileRel))
     for (const [label, calls] of Object.entries(parsed.module ?? {})) {
       for (const raw of Array.isArray(calls) ? calls : []) {
         const block = (raw ?? {}) as Record<string, unknown>
         const source = block.source
-        const line = findModuleLine(text, label)
+        const line = lineOf('module', [label])
         const note = (reason: string): ModuleSkip => ({
           label,
           source: typeof source === 'string' ? source : String(source ?? '?'),
@@ -522,7 +551,7 @@ async function followModules(
               ...normalize(
                 m.parsed,
                 trace,
-                m.text,
+                m.lineOf,
                 moduleScope,
                 environmentOverride,
                 childPd,
@@ -535,19 +564,19 @@ async function followModules(
             // Outputs declared in the followed module — normalize with the
             // traced file (a leak in a module output names the hop).
             outputs.push(
-              ...normalizeOutputs(m.parsed, trace, m.text, moduleScope),
+              ...normalizeOutputs(m.parsed, trace, m.lineOf, moduleScope),
             )
             // Bindings (variables/locals) declared in the followed module.
-            bindings.push(...normalizeBindings(m.parsed, trace, m.text))
+            bindings.push(...normalizeBindings(m.parsed, trace, m.lineOf))
             // Settings (terraform block) declared in the followed module.
-            settings.push(...normalizeSettings(m.parsed, trace, m.text))
+            settings.push(...normalizeSettings(m.parsed, trace, m.lineOf))
             // Inline ignores in the module file — keyed by this call's exact
             // TRACE (the same string its findings carry), once per call, so
             // one directive covers every instantiation and matching is plain
             // string equality (never a parse of the display trace).
-            ignores.push(...scanIgnores(m.text, trace))
+            ignores.push(...filed(m.directives, trace))
             // Ungoverned resources in the followed module file.
-            ungoverned.push(...collectUngoverned(m.parsed, trace, m.text))
+            ungoverned.push(...collectUngoverned(m.parsed, trace, m.lineOf))
           }
 
           out.push(...nested.value.resources)
@@ -645,13 +674,13 @@ export async function parseTf(
   const moduleCalls: NormalizedModuleCall[] = []
   const ignores: IgnoreDirective[] = []
   const ungoverned: UngovernedResource[] = []
-  for (const { file, text, parsed } of parsedFiles.value) {
+  for (const { file, parsed, lineOf, directives } of parsedFiles.value) {
     const rel = toPosix(path.relative(projectRoot, file))
     resources.push(
       ...normalize(
         parsed,
         rel,
-        text,
+        lineOf,
         scope,
         environmentOverride,
         pd,
@@ -662,16 +691,16 @@ export async function parseTf(
       ),
     )
     // Ungoverned resources in this root file (type not in vocabulary).
-    ungoverned.push(...collectUngoverned(parsed, rel, text))
+    ungoverned.push(...collectUngoverned(parsed, rel, lineOf))
     // Direct outputs in this root (the common case — outputs live at the
     // root, not inside child modules).
-    outputs.push(...normalizeOutputs(parsed, rel, text, scope))
+    outputs.push(...normalizeOutputs(parsed, rel, lineOf, scope))
     // Direct bindings (variables/locals) in this root.
-    bindings.push(...normalizeBindings(parsed, rel, text))
+    bindings.push(...normalizeBindings(parsed, rel, lineOf))
     // Direct terraform settings in this root.
-    settings.push(...normalizeSettings(parsed, rel, text))
+    settings.push(...normalizeSettings(parsed, rel, lineOf))
     // Inline ignore directives in this root file.
-    ignores.push(...scanIgnores(text, rel))
+    ignores.push(...filed(directives, rel))
   }
 
   resources.push(...followed.value.resources)

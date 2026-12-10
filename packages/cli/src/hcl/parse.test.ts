@@ -1392,3 +1392,132 @@ module "m" {
     }
   })
 })
+
+describe("parseTf — a finding's line is the block's own", () => {
+  // Above each real block: the same block commented out both ways, and its
+  // text in a heredoc. Each real header ends in `# live <n>`.
+  const decoys = (header: string, n: number): string =>
+    [
+      `# ${header} {`,
+      '# }',
+      '/*',
+      `${header} {`,
+      '}',
+      '*/',
+      `output "decoy_${n}" {`,
+      '  value = <<EOT',
+      `${header} {`,
+      '}',
+      'EOT',
+      '}',
+    ].join('\n')
+  const HEADERS = [
+    'resource "aws_security_group" "web"',
+    'data "aws_ami" "base"',
+    'resource "acme_thing" "unknown"',
+    'data "acme_thing" "unknown"',
+    'output "secret"',
+    'variable "password"',
+    'locals',
+    'terraform',
+    'module "remote"',
+  ]
+  const BODY: Record<string, string> = {
+    locals: 'token = "x"',
+    'module "remote"': 'source = "git::https://example.com/net.git"',
+  }
+  const MAIN = HEADERS.map(
+    (h, n) => `${decoys(h, n)}\n${h} { # live ${n}\n  ${BODY[h] ?? ''}\n}\n`,
+  ).join('\n')
+  const live = (n: number): number =>
+    MAIN.split('\n').findIndex((l) => l.endsWith(`# live ${n}`)) + 1
+
+  it.each([
+    ['in a root file', (dir: string) => dir, ''],
+    ['in a followed module', (dir: string) => path.join(dir, 'env'), 'mod/'],
+  ])('%s', async (_, scanned, at) => {
+    const dir = scratch({
+      [`${at}main.tf`]: MAIN,
+      ...(at && { 'env/main.tf': 'module "m" {\n  source = "../mod"\n}\n' }),
+    })
+    const r = await parseTf(scanned(dir), dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const v = r.value
+    const main = <T extends { file: string }>(found: readonly T[]): T[] =>
+      found.filter((f) => f.file.includes(`${at}main.tf`))
+    const named = <T extends { name: string }>(
+      found: readonly T[],
+      n: string,
+    ) => found.find((f) => f.name === n)
+    expect({
+      resource: named(v.resources, 'web')?.line,
+      data: named(v.resources, 'base')?.line,
+      ungoverned: v.ungoverned.map((u) => u.line),
+      output: named(v.outputs, 'secret')?.line,
+      variable: named(v.bindings, 'password')?.line,
+      local: named(v.bindings, 'token')?.line,
+      settings: main(v.settings).map((s) => s.line),
+      call: v.moduleCalls.find((m) => m.label === 'remote')?.line,
+      skip: skipByLabel(v.skips, 'remote')?.line,
+    }).toEqual({
+      resource: live(0),
+      data: live(1),
+      ungoverned: [live(2), live(3)],
+      output: live(4),
+      variable: live(5),
+      local: live(6),
+      settings: [live(7)],
+      call: live(8),
+      skip: live(8),
+    })
+  })
+
+  it('a local is reported on its own `locals` block', async () => {
+    const dir = scratch({
+      'main.tf': 'locals {\n  a = 1\n}\n\nlocals {\n  b = 2\n  c = 3\n}\n',
+    })
+    const r = await parseTf(dir, dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.bindings.map((b) => [b.name, b.line])).toEqual([
+      ['a', 1],
+      ['b', 5],
+      ['c', 5],
+    ])
+  })
+
+  it('every instance of a `count` or `for_each` resource is on its line', async () => {
+    const dir = scratch({
+      'main.tf':
+        '# one\nresource "aws_s3_bucket" "n" {\n  count = 2\n}\nresource "aws_s3_bucket" "e" {\n  for_each = toset(["a", "b"])\n}\n',
+    })
+    const r = await parseTf(dir, dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.resources.map((x) => [x.name, x.line])).toEqual([
+      ['e', 5],
+      ['e', 5],
+      ['n', 2],
+      ['n', 2],
+    ])
+  })
+
+  it('a module file keeps its own directives, for every instance', async () => {
+    const dir = scratch({
+      'main.tf':
+        'module "m" {\n  source   = "./mod"\n  for_each = toset(["a", "b"])\n}\n',
+      'mod/a.tf': 'resource "aws_s3_bucket" "a" {\n}\n',
+      'mod/b.tf': '\n# pluvian:ignore: x\nresource "aws_s3_bucket" "b" {\n}\n',
+    })
+    const r = await parseTf(dir, dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    // A finding on one of its resources names the instance.
+    const named = r.value.ignores.filter((d) => d.file.includes('('))
+    expect(named).toEqual([
+      { file: 'mod/b.tf (m[a])', line: 3, ruleId: undefined, reason: 'x' },
+      { file: 'mod/b.tf (m[b])', line: 3, ruleId: undefined, reason: 'x' },
+    ])
+  })
+})

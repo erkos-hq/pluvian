@@ -79,6 +79,41 @@ To see the difference, run `check --format json` before and after you change
 `version` in `pluvian.json`, and compare the findings. (With the old version still
 there, the new CLI runs the old one.)
 
+### Fixed — a finding is on its own block's line
+
+pluvian took the first text that looked like a block's header for the block. That
+could be a copy in a comment or a heredoc, and the finding was then on the copy's
+line. Ignore comments are matched by line, so they went wrong too:
+
+- **A commented-out copy above a block.** An ignore comment on the real block had
+  no effect, and the extension's Quick Fix wrote its comment on the copy.
+- **A second `locals` block in a file.** Its findings were on the first one's
+  line, so an ignore comment on the first also silenced the others, and one on
+  the second did nothing.
+- **Labels without quotes** (`resource aws_s3_bucket logs {`). Findings were on
+  line 1, so an ignore comment for a block on line 1 silenced them, and one on
+  the block itself did nothing.
+- **A comment before the header on its line** (`/* web */ resource "…" "…" {`).
+  An ignore comment above it did nothing for that block and silenced the next one.
+
+Each finding is now on the line its own block starts on, and an ignore comment
+covers that block only.
+
+**Before you upgrade:** the verdict can change where an ignore comment meets one of
+these cases.
+
+- A check that passed can fail: where an ignore comment silenced a block it was not
+  written for, as above, and where it stands above or inside a copy of the block in
+  `/* … */` or in a heredoc. Put it directly above the real block.
+- A check that failed can pass: an ignore comment on a block in any of these cases
+  now works.
+- In a file with a heredoc that pluvian cannot follow to its end, no ignore comment
+  counts: its marker (`EOT`) is not plain ASCII, or an invisible character such as a
+  no-break space stands next to it on a line of its own. Use an ASCII marker and
+  retype that line.
+- Findings can be on another line than before, so a tool that compares them by
+  line can report them as new.
+
 ### Fixed — the VS Code extension's store page (extension only)
 
 The extension's page on the Marketplace and Open VSX still said it was an

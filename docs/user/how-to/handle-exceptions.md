@@ -41,6 +41,8 @@ A `<ruleId>` is the id the spec gives the rule with `.id('…')`, or `rule-<N>` 
 
 **Not inside the block.** An own-line directive applies to the next top-level block below it. Written inside a block — above a nested block such as `ingress`, or above an attribute — it does not cover that block: it waives the _next_ block in the file and leaves the intended one flagged. So does one left behind above a block you deleted or commented out: remove it with the block. (Of such comments further away, only the first reaches the next block.)
 
+**When a comment has no effect.** Check that it is directly above the real block, not above a commented-out copy. And if the file has a heredoc, check its marker (`EOT`): when it is not plain ASCII, or an invisible character such as a no-break space stands next to it on a line of its own, pluvian cannot tell for certain where blocks start and honors no ignore comment in that file (after 2.5.0). Use an ASCII marker and retype that line.
+
 ## Examples
 
 **Suppress all findings on a block, with a reason** — the common case:

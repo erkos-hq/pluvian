@@ -621,6 +621,19 @@ describe('check (end-to-end)', () => {
     expect(r.value.couldNotEvaluate).toEqual([])
   })
 
+  it('an ignore comment covers its own block, and no other one in the file', async () => {
+    // Up to 2.5.0 the comment on line 1 also silenced the second `locals`
+    // block and the resource whose labels have no quotes (both reported on the
+    // wrong line), and the one on `bastion` did nothing (a copy was above it).
+    const r = await check(fixture('ignore-own-line'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.violations.map((v) => `${v.resource}:${v.line}`)).toEqual([
+      'aws_security_group.unquoted:11',
+      'local.db_password:6',
+    ])
+  })
+
   it('a pluvian:ignore in a followed MODULE file suppresses every call of that module', async () => {
     // The directive lives in modules/sg/main.tf, but findings carry the trace
     // `env/prd › modules/sg/main.tf (a|b)`. Matching used the FIRST trace

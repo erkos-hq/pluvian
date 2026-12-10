@@ -5,7 +5,8 @@
  *
  * hcl2json hands an expression it does not convert back as source text,
  * comments included (`${merge({ … } # note :)\n, …)}`). Code that splits
- * such text on parentheses and commas reads it here first.
+ * such text on parentheses and commas reads it here first. So does the code
+ * that looks for a file's top-level blocks (`block-lines.ts`).
  */
 
 /** Two copies of the text, the same length as it, so a position means the
@@ -48,7 +49,8 @@ const OTHER_SPACES =
  * starts no heredoc pluvian reads (its marker must be an ASCII identifier;
  * HCL takes a Unicode one too), or a line ends a heredoc only once a
  * non-ASCII space is trimmed: what cannot be read whole, as HCL reads it,
- * is not read, and the caller leaves the value unresolved.
+ * is not read, and the caller leaves the value unresolved (or, for a file,
+ * honors no ignore directive in it).
  */
 export function codeMask(text: string): CodeMask | null {
   const code = text.split('')
