@@ -321,6 +321,44 @@ Two changes also apply to projects without such files:
 - If your CI job or a pre-commit hook runs pluvian only when `*.tf` files change, add
   `*.tf.json`.
 
+### Fixed — a port open to all of IPv6 in an inline `ingress` or `egress` block
+
+`.denyIngress(…)` and `.denyEgress(…)` did not read `ipv6_cidr_blocks` in an `ingress` or
+`egress` block of a security group. So SSH open to every IPv6 address passed:
+
+```hcl
+resource "aws_security_group" "web" {
+  ingress {
+    from_port        = 22
+    to_port          = 22
+    protocol         = "tcp"
+    cidr_blocks      = ["10.0.0.0/8"]
+    ipv6_cidr_blocks = ["::/0"] # passed, fails now
+  }
+}
+```
+
+- It is now read like `cidr_blocks`: in a `dynamic` block, from a variable or a local, and
+  in a `.tf.json` file.
+- Other spellings of `::/0`, such as `::0/0`, count too, in all resources these two
+  conditions read.
+- In such a block, a list built with `concat`, `toset`, `tolist` or `flatten` is read where
+  a local holds it or a module call passes it, as in
+  `admin = concat(var.office, ["0.0.0.0/0"])` and `cidr_blocks = local.admin`. This passed
+  too, for IPv4 as well as IPv6.
+- `cidr_blocks = null`, written in the block, is "not set", as in Terraform. Before, pluvian
+  said that it could not evaluate it.
+
+**Before you upgrade:**
+
+- A check can newly fail, where a port you deny is open to `::/0`, or to `0.0.0.0/0` through
+  such a list.
+- There can be new findings that could not be evaluated. They do not fail a check. One is
+  an `ipv6_cidr_blocks` that pluvian cannot work out, such as a variable without a default
+  or with the default `null`. Others, also for `cidr_blocks`, are a field that an element
+  of a `dynamic` block leaves out, and `flatten` of a local with entries that such functions
+  build.
+
 ### Fixed — the VS Code extension's store page (extension only)
 
 The extension's page on the Marketplace and Open VSX still said it was an

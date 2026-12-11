@@ -452,6 +452,12 @@ const portInRange = (port: number, ing: IngressRule): boolean | 'unknown' => {
   return port >= ing.fromPort.value && port <= ing.toPort.value
 }
 
+/** A `/0` is all of IPv6, however its address is written: `::0/0` is `::/0`. */
+const oneSpelling = (source: unknown): unknown =>
+  typeof source === 'string' && source.includes(':') && source.endsWith('/0')
+    ? Cidr.InternetV6
+    : source
+
 /**
  * Shared port/CIDR check for deny-ingress and deny-egress (three-way):
  * does any rule in `rules` open a targeted port to a targeted CIDR?
@@ -479,7 +485,8 @@ function evalPortCidr(
     )
 
     const matchedCidr = literalCidrs.find(
-      (v) => v.kind === 'literal' && c.from.includes(v.value as never),
+      (v) =>
+        v.kind === 'literal' && c.from.includes(oneSpelling(v.value) as Cidr),
     )
     if (matchedCidr && matchedCidr.kind === 'literal') {
       const open = c.ports.filter((_, i) => portMatches[i] === true)

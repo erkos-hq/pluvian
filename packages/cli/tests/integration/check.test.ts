@@ -613,6 +613,24 @@ describe('check (end-to-end)', () => {
     expect(r.value.couldNotEvaluate).toEqual([])
   })
 
+  it('flags a port open to all of IPv6 in an inline ingress or egress block', async () => {
+    const r = await check(fixture('security-group-ipv6'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    // Not `closed`, nor the module call that leaves the list empty.
+    expect(
+      r.value.violations
+        .map((v) => `${v.file}:${v.line} ${v.resource} ${v.detail ?? ''}`)
+        .sort(),
+    ).toEqual([
+      'terraform › module/main.tf (from_the_call):6 aws_security_group.this port 22 open to ::/0',
+      'terraform/json.tf.json:4 aws_security_group.json port 22 open to ::0/0',
+      'terraform/main.tf:2 aws_security_group.open port 22 open to ::/0',
+      'terraform/main.tf:2 aws_security_group.open port 5432 open to ::/0',
+    ])
+    expect(r.value.couldNotEvaluate).toEqual([])
+  })
+
   it('reads .tf.json files as it reads the same in .tf', async () => {
     // `clean/` is JSON too, and passes.
     const r = await check(fixture('terraform-json'), '0.0.1')
