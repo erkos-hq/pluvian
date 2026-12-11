@@ -404,10 +404,10 @@ describe('a secret in them', () => {
       ...given,
     }
     expect(await says(noSecret(), files)).toEqual(HARDCODED)
-    const local = 'variable "pw" {}\nlocals {\n  b = "abc"\n}'
+    const others = 'variable "pw" {}\nlocals {\n  b = "abc"\n}'
     expect(
       await says(noSecret(), {
-        'env/main.tf': db('password = "a-${local.b}"', local),
+        'env/main.tf': db('password = "a-${local.b}"', others),
         ...given,
       }),
     ).toEqual(HARDCODED)
@@ -430,10 +430,13 @@ describe('a secret in them', () => {
     const users = {
       'env/terraform.tfvars': 'users = { a = { pw = "S3cret" } }',
     }
-    const each = 'for_each = var.users\n  password = each.value.pw'
+    const overUsers = 'for_each = var.users\n  password = each.value.pw'
     const declared = 'variable "users" {}'
     expect(
-      await says(noSecret(), { 'env/main.tf': db(each, declared), ...users }),
+      await says(noSecret(), {
+        'env/main.tf': db(overUsers, declared),
+        ...users,
+      }),
     ).toEqual(['unknown'])
 
     const call = (args: string) =>
@@ -501,15 +504,15 @@ describe('a secret in them', () => {
     'is not known where the default is %s',
     async (def) => {
       const users = `variable "users" { default = ${def} }`
-      const each = 'for_each = var.users'
-      const call = `${users}\nmodule "m" {\n  source = "../m"\n  ${each}\n  pw = PW\n}\n`
+      const overUsers = 'for_each = var.users'
+      const call = `${users}\nmodule "m" {\n  source = "../m"\n  ${overUsers}\n  pw = PW\n}\n`
       const given = {
         'm/main.tf': db('password = var.pw', 'variable "pw" {}'),
         'env/terraform.tfvars': 'users = { a = { pw = "S3cret" } }',
       }
       for (const pw of ['each.value.pw', 'each.key', '"a-${each.value.pw}"'])
         for (const main of [
-          db(`${each}\n  password = ${pw}`, users),
+          db(`${overUsers}\n  password = ${pw}`, users),
           call.replace('PW', pw),
         ])
           expect(
@@ -520,9 +523,12 @@ describe('a secret in them', () => {
 
   it('is found where an element has a default, by its key', async () => {
     const users = 'variable "users" { default = { a = { pw = "abc" } } }'
-    const each = 'for_each = var.users'
-    const call = `${users}\nmodule "m" {\n  source = "../m"\n  ${each}\n  pw = each.value.pw\n}\n`
-    for (const main of [db(`${each}\n  password = each.value.pw`, users), call])
+    const overUsers = 'for_each = var.users'
+    const call = `${users}\nmodule "m" {\n  source = "../m"\n  ${overUsers}\n  pw = each.value.pw\n}\n`
+    for (const main of [
+      db(`${overUsers}\n  password = each.value.pw`, users),
+      call,
+    ])
       expect(
         await says(noSecret(), {
           'env/main.tf': main,
@@ -657,14 +663,14 @@ resource "aws_mq_broker" "b" {
 
     // With a `for_each`: the key `a` has a default, and `b` has none.
     const users = 'variable "users" { default = { a = { pw = "abc" } } }'
-    const each = 'for_each = var.users'
+    const overUsers = 'for_each = var.users'
     const block = (pw: string, more = '') =>
       `resource "aws_instance" "i" {\n  ${more}\n  connection {\n    password = ${pw}\n  }\n}\n`
     for (const pw of ['each.value.pw', '"${each.key}-abc"'])
       for (const files of [
-        { 'env/main.tf': `${users}\n${block(pw, each)}` },
+        { 'env/main.tf': `${users}\n${block(pw, overUsers)}` },
         {
-          'env/main.tf': `${users}\nmodule "m" {\n  source = "../m"\n  ${each}\n  pw = ${pw}\n}\n`,
+          'env/main.tf': `${users}\nmodule "m" {\n  source = "../m"\n  ${overUsers}\n  pw = ${pw}\n}\n`,
           'm/main.tf': `variable "pw" {}\n${block('var.pw')}`,
         },
       ])
@@ -732,5 +738,13 @@ describe('one that cannot be read', () => {
     expect(path.basename(r.error.file)).toBe(name)
     expect(r.error.detail).toContain(place)
     expect(r.error.detail).not.toContain('S3cret')
+  })
+  it('may be a link to itself, or to a folder', async () => {
+    for (const to of ['terraform.tfvars', '.']) {
+      const dir = project({ 'env/main.tf': X })
+      fs.symlinkSync(to, path.join(dir, 'env', 'terraform.tfvars'))
+      const r = await parseTf(path.join(dir, 'env'), dir)
+      expect(r.ok ? 'read' : r.error.kind).toBe('ParseFailed')
+    }
   })
 })

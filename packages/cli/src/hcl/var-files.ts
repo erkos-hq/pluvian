@@ -29,6 +29,9 @@ export function findVarFiles(dir: string): string[] {
   return [...always, ...auto].map((name) => path.join(dir, name))
 }
 
+const isMissing = (e: unknown): boolean =>
+  (e as NodeJS.ErrnoException).code === 'ENOENT'
+
 /** The values in one file. Throws if it cannot be read or parsed. */
 export async function readVarFile(
   file: string,
@@ -38,9 +41,14 @@ export async function readVarFile(
   // file can have the same name then, and this one would not be read.
   if (name.includes('\ufffd'))
     throw new Error('The name of this file has a character that is not valid.')
-  // A link that leads nowhere has none: what it is for is often not committed.
-  if (fs.lstatSync(file).isSymbolicLink() && !fs.existsSync(file)) return {}
-  const text = fs.readFileSync(file, 'utf8')
+  let text: string
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch (e) {
+    // A link that leads nowhere has none: what it is for is often not committed.
+    if (isMissing(e) && fs.lstatSync(file).isSymbolicLink()) return {}
+    throw e
+  }
   return name.endsWith('.json')
     ? readVarsJson(name, text)
     : await hcl2json(name, text)

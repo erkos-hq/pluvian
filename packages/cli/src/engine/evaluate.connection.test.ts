@@ -112,7 +112,7 @@ describe('evaluate (denyPlaintextConnectionSecret) — #18', () => {
       expect(r.violations).toEqual([])
       return r.couldNotEvaluate.length > 0 ? 'unknown' : 'pass'
     }
-    const each = { for_each: '${var.all}' }
+    const overAll = { for_each: '${var.all}' }
     for (const [text, expected] of [
       ['${each.value}', 'unknown'],
       ['${each.value.password}', 'unknown'],
@@ -131,7 +131,7 @@ describe('evaluate (denyPlaintextConnectionSecret) — #18', () => {
       ['${module.for-each.pem}', 'pass'],
       ['${each.key == "a" ? var.pw : file("b.pem")}', 'pass'],
     ] as const)
-      expect([text, password(text, each)]).toEqual([text, expected])
+      expect([text, password(text, overAll)]).toEqual([text, expected])
 
     // An element that is known, and is a reference.
     const known = { for_each: { a: '${var.pw}' } }
