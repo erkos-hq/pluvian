@@ -2060,10 +2060,12 @@ How to read them on `main`:
   `policyFromDocument`, `normalize.ts`). A silent false pass, rated HIGH (7c security
   gate round 12): a statement without an `effect` was no `Allow`, and a variable
   in a list was a text. What is left:
-  - **A document with a `count` or a `for_each` is not read by what uses it** —
-    OPEN. `policy = data.aws_iam_policy_document.x[0].json` is could-not-evaluate,
-    as before. It is 84 of 113 uses in the dogfood repos, nearly all in modules.
-    Fix: read the index in `DATA_POLICY_REF`, once a data source has instances.
+  - ✅ **A document with a `count` or a `for_each` is read by what uses it** —
+    DONE (2.5.1; `DATA_POLICY_REF`). `x[0].json` and `x[each.key].json` are the
+    document as it is made, where what an instance makes is not known. Left,
+    OPEN, LOW, could-not-evaluate: `x[*]` in a list of documents (18 uses, all
+    in one module of `terraform-aws-iam`), an instance behind a conditional
+    (`var.attach ? x[0].json : ""`, 15 uses), and `try(x[0].json, "")`.
   - **`not_principals` and `NotPrincipal` with `Allow` pass** — OPEN, a **silent
     false pass** (pre-existing, in JSON too). It allows everyone but a few. Fix: a
     field for them in `PolicyStatement`, read as `notActions` is.
