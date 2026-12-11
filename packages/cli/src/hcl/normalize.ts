@@ -33,6 +33,8 @@ import {
   isUnwritten,
 } from './unwritten'
 import { ELEMENT_FROM_OUTSIDE, readsOutside } from './outside'
+import { toBool, toNumber } from './scalar'
+import { derived, withoutFiles } from './without-files'
 import { codeMask, CodeMask } from './code-mask'
 import {
   conditionalIn,
@@ -390,7 +392,9 @@ function settleCondition(
     return answer === undefined ? undefined : !answer
   }
 
-  // Non-boolean literals (strings/numbers) are NOT truthy in Terraform.
+  // Numbers, and texts that `toBool` does not know, are no switch in Terraform.
+  // In a module, this can be what the caller wrote, with a name that the module
+  // has too. A text of the module must not decide it.
   if (!name.test(code)) return undefined
   const asked = `${depth} ${code}`
   if (seen.has(asked)) return seen.get(asked)
@@ -400,7 +404,9 @@ function settleCondition(
   const value =
     known === undefined && written
       ? settleCondition(written, scope, depth - 1, strict, seen)
-      : known
+      : scope.has(ROOT_SCOPE)
+        ? toBool(known)
+        : known
   const answer = typeof value === 'boolean' ? value : undefined
   seen.set(asked, answer)
   return answer
@@ -1219,7 +1225,7 @@ export function resolveRaw(
  */
 export const countIsZero = (count: unknown, scope: Scope): boolean => {
   const resolved = typeof count === 'string' ? resolveRaw(count, scope) : count
-  return resolved === 0
+  return toNumber(resolved) === 0
 }
 
 /**
@@ -1268,6 +1274,12 @@ export interface ForEachElement {
    * or `"?"` is still a distinct, tagged instance.
    */
   readonly unkeyed?: true
+}
+
+const UNKNOWN_ELEMENT: ForEachElement = {
+  key: '?',
+  value: undefined,
+  unkeyed: true,
 }
 
 /**
@@ -1319,9 +1331,23 @@ export function expandForEach(
     }
     // Unresolvable (no default, unknown function, compound expression) →
     // follow once honestly, no `each.*` bindings.
-    return [{ key: '?', value: undefined, unkeyed: true }]
+    return [UNKNOWN_ELEMENT]
   }
-  return [{ key: '?', value: undefined, unkeyed: true }]
+  return [UNKNOWN_ELEMENT]
+}
+
+/**
+ * For an element of a `for_each`, the one with its key in `scope`, which has
+ * other values. If there is none, it is not known.
+ */
+export function elementIn(
+  forEach: unknown,
+  scope: Scope | undefined,
+): (el: ForEachElement) => ForEachElement {
+  const elements = new Map(
+    ((scope && expandForEach(forEach, scope)) ?? []).map((e) => [e.key, e]),
+  )
+  return (el) => (!el.unkeyed && elements.get(el.key)) || UNKNOWN_ELEMENT
 }
 
 /** Substitute `<iterator>.value[.field]` references with the element value. */
@@ -2247,6 +2273,24 @@ function collect(
   }
 }
 
+/**
+ * The attributes of a block `without` the values of `.tfvars` files. One that is
+ * only there with them, in a `dynamic` block, is not known.
+ */
+function leftWithout(
+  withFiles: Extracted,
+  without: Extracted,
+): NormalizedResource['withoutFiles'] {
+  const { attributes, lists } = without
+  for (const key of Object.keys({
+    ...withFiles.attributes,
+    ...withFiles.lists,
+  }))
+    if (!Object.hasOwn(attributes, key) && !Object.hasOwn(lists, key))
+      attributes[key] = { kind: 'unresolved', expr: '' }
+  return { attributes, lists }
+}
+
 function extractAttrs(
   block: Record<string, unknown> | undefined,
   scope: Scope,
@@ -2957,6 +3001,7 @@ function normalizeOne(
   moduleOutputPolicies?: Map<string, PolicyInfo>,
 ): NormalizedResource {
   const extracted = extractAttrs(block, scope)
+  const without = withoutFiles(scope)
   return {
     type: type as AnyResource,
     name,
@@ -2974,6 +3019,9 @@ function normalizeOne(
     tags: tagsOf(type, block, scope, pd),
     attributes: extracted.attributes,
     lists: extracted.lists,
+    ...(without && {
+      withoutFiles: leftWithout(extracted, extractAttrs(block, without)),
+    }),
     blocks: extracted.blocks,
     conditionalBlocks: extracted.conditionalBlocks.length
       ? extracted.conditionalBlocks
@@ -3092,19 +3140,17 @@ export function normalize(
       if (block?.for_each === undefined) {
         const countRaw = block?.count
         if (countRaw !== undefined) {
-          // Resolve count: a literal number (`count = 3`) directly; a
-          // var/local ref (`count = var.n`) via resolveRaw. count = 0 was
-          // already skipped above, so a resolved count > 0 expands.
-          const countVal =
-            typeof countRaw === 'number'
-              ? countRaw
-              : resolveRaw(countRaw, scope)
+          // Resolve count: a number, a text with one, or a var/local ref
+          // (`count = var.n`). count = 0 was already skipped above, so a
+          // resolved count > 0 expands.
+          const countVal = toNumber(resolveRaw(countRaw, scope))
           if (typeof countVal === 'number' && countVal > 0) {
             for (let i = 0; i < countVal; i++) {
               // Per-instance scope: copy so count.index is isolated (do NOT
               // mutate the shared scope). instanceKey = the index string.
-              const instScope = new Map(scope)
-              instScope.set('count.index', i)
+              const instScope = derived(scope, (from) =>
+                new Map(from).set('count.index', i),
+              )
               out.push(
                 normalizeOne(
                   type,
@@ -3156,6 +3202,7 @@ export function normalize(
       // (`outside.ts`), judged once in the enclosing scope — where `each.*`
       // is still the module call's element, if any.
       const fromOutside = readsOutside(block.for_each, scope)
+      const written = elementIn(block.for_each, withoutFiles(scope))
       for (const el of elements) {
         // Per-instance scope: copy the caller's scope so each.* bindings are
         // isolated to this instance (do NOT mutate the shared scope).
@@ -3165,13 +3212,13 @@ export function normalize(
         // the module call's element, and this block's `each.*` is its own
         // (unknown) element, never the call's (E1). Decided by the marker,
         // never the key text — a real key `""` or `"?"` is still an element.
-        const instScope = el.unkeyed ? withoutIteration(scope) : new Map(scope)
-        if (!el.unkeyed) {
-          instScope.set('each.value', el.value)
-          instScope.set('each.key', el.key)
-        }
-        // An unknown element is no written one either.
-        instScope.set(ELEMENT_FROM_OUTSIDE, el.unkeyed || fromOutside)
+        const instScope = derived(scope, (from) => {
+          const { key, value, unkeyed } = from === scope ? el : written(el)
+          const own = withoutIteration(from)
+          if (!unkeyed) own.set('each.value', value).set('each.key', key)
+          // An unknown element is no written one either.
+          return own.set(ELEMENT_FROM_OUTSIDE, unkeyed || fromOutside)
+        })
         const instanceKey = el.unkeyed ? undefined : el.key
         out.push(
           normalizeOne(
@@ -3210,7 +3257,7 @@ export function normalize(
       // Not expanded — but a data source with its own `for_each` has its own
       // (here unknown) `each.*`, never the enclosing module call's element.
       const dataScope =
-        block?.for_each !== undefined ? withoutIteration(scope) : scope
+        block?.for_each !== undefined ? derived(scope, withoutIteration) : scope
       out.push(
         normalizeOne(
           dataType,

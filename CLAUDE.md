@@ -308,8 +308,11 @@ isolated var/local scope. A `pluvian init` scaffolding command detects
 existing Terraform (incl. multi-root layouts) and writes a version-pinned
 `pluvian.json` + `.pluvian/spec.ts`.
 
+The `.tfvars` files that Terraform loads by itself set the variables of a root
+(v2.5.1); the rules on hardcoded secrets go by the `.tf` files only.
+
 Genuinely not built yet (see `docs/ROADMAP.md` for the living list):
-`.tfvars` handling, recursive `flatten()` and further Terraform built-ins
+`-var`, `-var-file` and `TF_VAR_*`, further Terraform built-ins
 (`keys()`/`values()`/`length()`), OCI/Oracle-class clouds. Most items that
 used to be listed here shipped during the v1.7–v1.9 era
 (`data.aws_iam_policy_document` resolution, resource-level

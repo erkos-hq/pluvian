@@ -81,15 +81,16 @@ Not either/or — both are faces of one engine package:
 contract shared by both: pluvian.json pin + .pluvian/spec.ts + # pluvian:ignore
 ```
 
-CI keeps `npx … check`; developers get squiggles in-editor. Verdicts are
-identical because the engine is identical — an in-editor pass can never
-diverge from the pipeline pass.
+CI keeps `npx … check`; developers get squiggles in-editor. The engine is
+identical, so the same files give the same verdicts. A `.tfvars` file that is
+not committed is not there in CI, and then the two can differ.
 
 ## Behavior
 
 | Trigger | Action |
 |---|---|
 | `.tf` or `.tf.json` file save/open (debounced ~500ms) | full `check()` run on the workspace project; diagnostics pushed to all open editors of such files |
+| `.tfvars` or `.tfvars.json` file change | re-run (it can set the variables of a root) |
 | `.pluvian/spec.ts` or `pluvian.json` change | re-run (spec edits must reflect immediately) |
 | Command: `<name>: Check Project` | force run; summary in output channel |
 

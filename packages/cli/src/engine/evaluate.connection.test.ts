@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { evaluate } from './evaluate'
 import { normalize, buildScope } from '../hcl/normalize'
+import { ROOT_SCOPE } from '../hcl/unwritten'
 import { rule, Rule } from '../spec/rule'
 import { AwsResource } from '../vocabulary'
 
@@ -89,6 +90,57 @@ describe('evaluate (denyPlaintextConnectionSecret) — #18', () => {
       ['${var.pw}', 'pass'],
     ])
       expect([text, password(text!)]).toEqual([text, expected])
+  })
+
+  it('cannot say what an unknown element of a `for_each` is', () => {
+    const password = (text: string, more: Record<string, unknown>) => {
+      const parsed = {
+        variable: { all: [{}], pw: [{}] },
+        resource: {
+          aws_instance: { x: [{ ...more, connection: [{ password: text }] }] },
+        },
+      } as never
+      const r = evaluate(
+        [noConnSecret],
+        normalize(
+          parsed,
+          'main.tf',
+          '',
+          buildScope([parsed]).set(ROOT_SCOPE, true),
+        ),
+      )
+      expect(r.violations).toEqual([])
+      return r.couldNotEvaluate.length > 0 ? 'unknown' : 'pass'
+    }
+    const overAll = { for_each: '${var.all}' }
+    for (const [text, expected] of [
+      ['${each.value}', 'unknown'],
+      ['${each.value.password}', 'unknown'],
+      ['${each.value["password"]}', 'unknown'],
+      ['${(each . value)}', 'unknown'],
+      ['S3cret-${each.key}', 'unknown'],
+      ['S3cret-file(${each.value})', 'unknown'],
+      ['${var.pw == "" ? each.value : var.pw}', 'unknown'],
+      ['${var.pw == "" ? var.pw : "${each.value}"}', 'unknown'],
+      // Where it only says which file, variable or output it is.
+      ['${file("${each.key}.pem")}', 'pass'],
+      ['${trimspace(file("${path.module}/${lower(each.key)}.pem"))}', 'pass'],
+      ['${filebase64(each.value)}', 'pass'],
+      ['${var.all[each.key]}', 'pass'],
+      ['${module.keys[each.key].pem}', 'pass'],
+      ['${module.for-each.pem}', 'pass'],
+      ['${each.key == "a" ? var.pw : file("b.pem")}', 'pass'],
+    ] as const)
+      expect([text, password(text, overAll)]).toEqual([text, expected])
+
+    // An element that is known, and is a reference.
+    const known = { for_each: { a: '${var.pw}' } }
+    expect(password('${each.value}', known)).toBe('pass')
+
+    // How many there are is not known.
+    const count = { count: '${var.all}' }
+    expect(password('S3cret-${count.index}', count)).toBe('unknown')
+    expect(password('${var.all[count.index]}', count)).toBe('pass')
   })
 
   it('passes a connection block whose secret-shaped fields are references', () => {

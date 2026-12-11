@@ -1,12 +1,12 @@
 /**
  * Whether a value may be set from outside the `.tf` files: it reads a root
- * module variable. A root variable's default is not its value when a `.tfvars`
- * file, `TF_VAR_*` or `-var` sets it, and pluvian reads none of them — so it
+ * module variable. What pluvian knows of a root variable, its default or what a
+ * `.tfvars` file gives (`var-files.ts`), is not its value when `-var`,
+ * `-var-file` or `TF_VAR_*` sets it, and pluvian sees none of them — so it
  * must not decide which branch of a conditional is a resource link (2.5.0
  * dogfood review, fix 6) — and, planned for 2.6.0, a `count` (ROADMAP,
  * "Resources a root never creates are checked as if created"). A branch that
- * is a plain value still takes the default (ROADMAP, "Auto-loaded `.tfvars`
- * are not read").
+ * is a plain value still takes the value pluvian knows.
  *
  * A module's own variable is written: in the call, or as its default (only a
  * call can override that). But the call may pass a root variable on

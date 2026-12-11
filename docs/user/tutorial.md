@@ -197,7 +197,7 @@ You now have:
 - A version-pinned, zero-install governance check.
 - A custom rule expressing **your org's policy**, in reviewable TypeScript.
 - A CI gate that fails on violations, with an auditable exception path.
-- (Optional) in-editor diagnostics from the same engine — CLI, CI, and editor can never disagree.
+- (Optional) in-editor diagnostics from the same engine as the CLI and CI.
 
 ## Where next
 

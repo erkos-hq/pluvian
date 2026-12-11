@@ -16,13 +16,32 @@ The `could not be evaluated` count is **informational, not a failure** — the e
 
 pluvian reads HCL statically — no `terraform plan`, no cloud, no state. A rule becomes could-not-evaluate when the value it needs can't be resolved from HCL alone:
 
-- **A `var` with no default and no module-caller input.**
+- **A `var` with no value in the project**: no default, no `.tfvars` file that Terraform loads by itself ([which ones](#where-the-value-of-a-variable-comes-from)), and no module-caller input.
   ```hcl
-  cidr_blocks = var.allowed_cidrs   # var.allowed_cidrs has no default → unknown
+  cidr_blocks = var.allowed_cidrs   # nothing sets var.allowed_cidrs → unknown
   ```
 - **A compound expression pluvian doesn't model.** pluvian evaluates common Terraform built-ins (`toset`, `concat`, `flatten`, `merge`, conservative ternaries, single-interpolation string concat) — but not everything. `length(var.x)`, a function call pluvian doesn't recognize, or arithmetic stays unresolved.
 - **A resource-attribute reference.** `member = google_service_account.x.email` — pluvian can't see the apply-time email address.
 - **A registry/remote module.** A `module {}` whose source pluvian can't read locally (`terraform-aws-modules/...`) surfaces its internals as could-not-evaluate under the stable rule id `pluvian.module-following` — never a silent `0 checks`.
+
+## Where the value of a variable comes from
+
+pluvian takes the value that a plain `terraform plan` in that folder would take. For each path under `"terraform"` in `pluvian.json`, it looks in these places. If two of them set the same variable, the later one in this list wins:
+
+1. the `default` of the variable;
+2. `terraform.tfvars`;
+3. `terraform.tfvars.json`;
+4. every `*.auto.tfvars` and `*.auto.tfvars.json`, in alphabetical order, capital letters first.
+
+The variables of a module get their values from the call, or from their defaults. A `.tfvars` file in the module's folder is ignored, as in Terraform.
+
+Three things to know:
+
+- **Other files are not read.** `prod.tfvars` only counts for Terraform when a command names it (`-var-file=prod.tfvars`), and pluvian cannot see that command. The same goes for `-var` and `TF_VAR_…`. If one of these sets a variable to something else, pluvian judges the value it knows.
+- **A file that is not committed is not there in CI.** Many projects keep `terraform.tfvars` out of Git. Then a check on your machine uses its values and CI does not, so the two can differ. If a rule depends on a variable, give that variable a default, or commit its value in a file without secrets.
+- **Rules on hardcoded secrets go by the `.tf` files.** A password in a `.tfvars` file is never a violation: pluvian cannot tell whether that file is committed. A secret scanner such as gitleaks can. The password can still be could-not-evaluate: this happens when only the `.tfvars` file has that element of a `for_each`. And a resource that such a file turns off (`count` is 0) is not checked, also not for a password in its `.tf` file.
+
+If pluvian cannot read one of these files, the check stops with an error. This happens when the file has a typing mistake, or when git-crypt has locked it.
 
 ## How to read a could-not-evaluate finding
 
@@ -41,7 +60,7 @@ Decide which of these you're in:
 
 1. **The value is genuinely unknown until apply** (a data-source lookup, a computed value). → **Accept it.** This is the honest outcome. Could-not-evaluate is not a finding to fix; it's a gap to acknowledge. If you need a definite verdict on a runtime value, that's the job of plan-time policy (OPA / Sentinel), not static HCL analysis.
 
-2. **The value _could_ be known but the HCL doesn't expose it.** Give the variable a default, or thread a concrete value from the module caller:
+2. **The value _could_ be known but the HCL doesn't expose it.** Give the variable a default, set it in a `terraform.tfvars` that you commit (CI does not see a file that is not committed), or thread a concrete value from the module caller:
 
    ```hcl
    # Before: var.allowed_cidrs has no default → unknown.

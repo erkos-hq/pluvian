@@ -74,3 +74,19 @@ describe('a half-typed .tf, saved, then fixed', () => {
     }
   })
 })
+
+describe('a file with the values of variables', () => {
+  it('is marked itself when it does not parse', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-flow-'))
+    try {
+      fs.cpSync(demo, root, { recursive: true })
+      const file = path.join(root, 'terraform', 'terraform.tfvars')
+      fs.writeFileSync(file, 'region = "eu-west-1"\nname = \n')
+      const { state } = await step(root, undefined)
+      expect(state.error?.file).toBe(file)
+      expect(state.error?.range.line).toBe(2)
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+})

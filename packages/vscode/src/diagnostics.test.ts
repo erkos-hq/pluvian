@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import { Effect, type CheckReport, type Violation } from '@erkos/pluvian'
-import { mapReport, physicalFile, PROJECT_FILE } from './diagnostics'
+import {
+  isTerraformFile,
+  isVarFile,
+  mapReport,
+  physicalFile,
+  PROJECT_FILE,
+} from './diagnostics'
 
 const violation = (over: Partial<Violation>): Violation => ({
   ruleId: 'rule-1',
@@ -304,5 +310,20 @@ describe('message composition', () => {
     expect(r.items[0]?.message).toBe(
       'not resolvable (could not evaluate — rule r-9)',
     )
+  })
+})
+
+describe('the files whose change starts a check', () => {
+  it.each([
+    ['main.tf', true, false],
+    ['main.tf.json', true, false],
+    ['terraform.tfvars', false, true],
+    ['a.auto.tfvars.json', false, true],
+    ['main.json', false, false],
+    ['terraform.tfvars.bak', false, false],
+    ['terraform.tfstate', false, false],
+  ])('%s', (name, terraform, vars) => {
+    expect(isTerraformFile(name)).toBe(terraform)
+    expect(isVarFile(name)).toBe(vars)
   })
 })

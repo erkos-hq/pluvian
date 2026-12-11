@@ -43,6 +43,10 @@ const HOP = ' › '
 export const isTerraformFile = (path: string): boolean =>
   /\.tf(?:\.json)?$/.test(path)
 
+/** A file with the values of variables. No finding is in one. */
+export const isVarFile = (path: string): boolean =>
+  /\.tfvars(?:\.json)?$/.test(path)
+
 /** A decoded path that is absolute or climbs out with `..` (never a real trace). */
 const leavesProject = (p: string): boolean =>
   p.startsWith('/') || /^[A-Za-z]:/.test(p) || p.split(/[/\\]/).includes('..')

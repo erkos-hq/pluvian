@@ -124,7 +124,7 @@ describe.each([
     ['flatten(local.lists)', 'unknown'],
     ['try(var.unknown, null)', 'unknown'],
     ['var.unknown ? ["OPEN"] : null', 'unknown'],
-    // Its value may come from a `.tfvars` file.
+    // `-var-file` may give it a value.
     ['var.left_out', 'unknown'],
     ['var.left_out == null ? ["OPEN"] : var.left_out', 'unknown'],
   ])('= %s is %s', async (value, what) => {

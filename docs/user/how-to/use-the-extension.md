@@ -30,7 +30,8 @@ palette entry explains how to scaffold one instead of erroring.
 
 ## What you see
 
-- **Squiggles on `.tf` and `.tf.json` files**, updated on save (~0.5s debounce):
+- **Squiggles on `.tf` and `.tf.json` files**, updated on save (~0.5s debounce),
+  also when you save a `.tfvars` file:
   red for `block` violations, yellow for `warn`, blue for
   `require_approval` (hover shows the named approvers), faded hints for
   could-not-evaluate gaps. Ungoverned resource types appear as hints only
@@ -61,7 +62,7 @@ palette entry explains how to scaffold one instead of erroring.
   directive in the block's `"//"` yourself
   ([how](./handle-exceptions.md#syntax)).
 
-## Editor and CI never disagree
+## Editor and CI use the same engine
 
 The extension bundles the same engine version as its own package version
 (lockstep) and honors the same `pluvian.json` version pin: if the pin
@@ -70,6 +71,10 @@ align — it never blocks the check. The CLI/CI behave differently, on
 purpose: on a mismatch the CLI installs the pinned version and re-runs the
 check with it (refusing only when it cannot), so CI verdicts always come
 from the version `pluvian.json` names.
+
+Both read the files they find. A `terraform.tfvars` on your machine that is not
+committed is missing in CI, and then the two can differ
+([more](./understand-could-not-evaluate.md#where-the-value-of-a-variable-comes-from)).
 
 ## Troubleshooting
 
