@@ -679,7 +679,10 @@ It is a violation now. The rest of such a document is read as Terraform does too
   block as Terraform merges it. One that is written twice, not in an override file, is an error in
   Terraform, and "could not evaluate";
 - a policy in JSON or `jsonencode` that a module puts out (`policy = module.x.policy`), also as one
-  of these documents. It could not be evaluated.
+  of these documents. It could not be evaluated;
+- an instance of a document with `count` or `for_each`, as `data.aws_iam_policy_document.x[0].json`
+  or `x[each.key]`. It could not be evaluated. What a statement takes from `count.index` or `each`
+  is not known, and `x[*]`, which can be no document at all, is "could not evaluate" too.
 
 What pluvian cannot work out is "could not evaluate" now, where it passed before. That is so for
 a function it does not model (`sort`, `distinct`, `compact`, `formatlist`), an ARN that a module
@@ -719,16 +722,16 @@ list`.
   statement without an `effect`, and a list in a variable.
 - A check can newly fail on `requireSslOnlyPolicy`, where pluvian could not evaluate the policy
   before: statements that are all in `dynamic` blocks, documents made of others, `minified_json`,
-  JSON that a module puts out. It also fails where an override file or a later document replaces
-  the statement that denies HTTP.
+  JSON that a module puts out, and an instance of a document (`x[0]`). It also fails where an
+  override file or a later document replaces the statement that denies HTTP.
 - A check can stop failing on `requireSslOnlyPolicy`, where the statement that denies HTTP is in a
   `dynamic` block or in another document, or has a variable in it.
 - A check can newly fail on `denyPrivilegedContainers`, where the `jsonencode(...)` of the
   `container_definitions` has comments, and on any rule where an argument of a function is written
   with an escape, as in `concat(["\u0030.0.0.0/0"], var.more)`.
 - You can see more findings that could not be evaluated. They do not fail a check.
-- Still not read: a document with a `count` or a `for_each` (`data.aws_iam_policy_document.x[0].json`
-  is "could not evaluate", as before), and `not_principals`, which passes.
+- Still not read: `x[*]` in a list of documents, an instance of a document behind a conditional or
+  in `try(...)`, which are "could not evaluate", and `not_principals`, which passes.
 
 ### Fixed — the VS Code extension's store page (extension only)
 

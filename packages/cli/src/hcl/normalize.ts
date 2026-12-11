@@ -2854,9 +2854,16 @@ function policyFromDocument(
  * idiomatic Terraform pattern for composing an IAM policy from a data
  * source. Captured so `policyFromText` can resolve it through the cross-file
  * `dataPolicies` index built by `buildDataPolicies`.
+ *
+ * Or one to an instance of a document with `count` or `for_each`, as
+ * `<name>[0]` or `<name>[each.key]`. Each is the document as
+ * `buildDataPolicies` makes it, where what an instance makes of `count.index`
+ * or `each.*` is not known. `[*]` is a list of them, perhaps of none, and HCL
+ * keeps any spaces or comment around its `*`: an index with a `*` in it is
+ * not read.
  */
 const DATA_POLICY_REF =
-  /^\$\{data\.aws_iam_policy_document\.([A-Za-z0-9_-]+)\.(?:minified_)?json\}$/
+  /^\$\{data\.aws_iam_policy_document\.([A-Za-z0-9_-]+)(?:\[[^\]*]+\])?\.(?:minified_)?json\}$/
 
 /**
  * A sole `${module.<label>.<output>}` reference — a policy JSON a followed

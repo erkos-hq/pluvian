@@ -1063,3 +1063,127 @@ describe('a document that denies HTTP', () => {
     expect(await says('wildcard', files('"iam:*"'))).toBe('violation')
   })
 })
+
+describe('a document with `count` or `for_each`', () => {
+  /**
+   * A bucket policy that uses the instance of document `d` that `index` names,
+   * with `used` as its own `count` or `for_each`.
+   */
+  const using = (index: string, used = '') =>
+    `resource "aws_s3_bucket_policy" "p" {\n${used}  policy = data.aws_iam_policy_document.d${index}.json\n}\n`
+  const VARIABLES = variable('on') + variable('names')
+
+  it.each([
+    ['count = 1', '[0]', ''],
+    ['count = 1', '[ 0 ]', ''],
+    ['count = var.on ? 1 : 0', '[0]', 'count = var.on ? 1 : 0\n'],
+    ['count = 2', '[count.index]', 'count = 2\n'],
+    [
+      'for_each = toset(["a", "b"])',
+      '[each.key]',
+      'for_each = toset(["a", "b"])\n',
+    ],
+    ['for_each = var.names', '["a"]', ''],
+  ])(
+    'is read by what uses an instance of it: %s, %s',
+    async (instances, index, used) => {
+      const files = {
+        'env/main.tf':
+          VARIABLES +
+          document(`${instances}\n${statement(ALL)}`) +
+          using(index, used),
+      }
+      expect(await both(files)).toBe('violation')
+    },
+  )
+
+  it('is not known where an instance makes it', async () => {
+    const files = {
+      'env/main.tf':
+        'locals {\n  actions = ["s3:GetObject", "*"]\n  principals = ["arn:aws:iam::123456789012:root", "*"]\n}\n' +
+        document(
+          `count = 2\n${statement(`actions = [local.actions[count.index]]\n${principals('[local.principals[count.index]]')}`)}`,
+        ) +
+        using('[count.index]', 'count = 2\n'),
+    }
+    expect(await both(files)).toBe('unknown')
+    const each = {
+      'env/main.tf':
+        document(
+          `for_each = toset(["s3:GetObject", "*"])\n${statement(`actions = [each.value]\n${principals('[each.value]')}`)}`,
+        ) + using('[each.key]', 'for_each = toset(["s3:GetObject", "*"])\n'),
+    }
+    expect(await both(each)).toBe('unknown')
+  })
+
+  it('denies HTTP in each instance', async () => {
+    const files = {
+      'env/main.tf':
+        VARIABLES +
+        document(`count = var.on ? 1 : 0\n${DENY_HTTP(condition())}`) +
+        using('[0]', 'count = var.on ? 1 : 0\n'),
+    }
+    expect(await says('ssl', files)).toBe('passed')
+  })
+
+  // `[*]` is a list of as many as there are: perhaps none. HCL keeps the
+  // spaces and comments around the `*` as they were written.
+  it.each(['[*]', '[ * ]', '[\t*]', '[/* all */*]'])(
+    'may not be there, as all of its instances: %s',
+    async (splat) => {
+      const files = {
+        'env/main.tf':
+          VARIABLES +
+          document(
+            `count = var.on ? 1 : 0\n${DENY_HTTP(condition())}`,
+            'deny',
+          ) +
+          document(
+            `source_policy_documents = data.aws_iam_policy_document.deny${splat}.json`,
+          ) +
+          using(''),
+      }
+      expect(await says('ssl', files)).toBe('unknown')
+    },
+  )
+
+  // A policy that is all of them is a list, an error in Terraform: it is not
+  // read as one instance.
+  it.each(['[ * ]', '[/* all */*]'])(
+    'is not read as one instance, where a policy is all of them: %s',
+    async (splat) => {
+      const files = {
+        'env/main.tf':
+          VARIABLES +
+          document(`count = var.on ? 1 : 0\n${DENY_HTTP(condition())}`) +
+          using(splat),
+      }
+      expect(await says('ssl', files)).toBe('unknown')
+    },
+  )
+
+  // The index ends at its `]`, so it cannot take in a second document.
+  it('is not read as the first, where a policy chooses between two', async () => {
+    const choice =
+      'data.aws_iam_policy_document.d[0].json != "" ? data.aws_iam_policy_document.e[0].json : data.aws_iam_policy_document.d[0].json'
+    const files = {
+      'env/main.tf':
+        document(`count = 1\n${DENY_HTTP(condition())}`) +
+        document(`count = 1\n${statement(ALL)}`, 'e') +
+        `resource "aws_s3_bucket_policy" "p" {\n  policy = ${choice}\n}\n`,
+    }
+    expect(await says('ssl', files)).toBe('unknown')
+  })
+
+  it('is read through the output of a module', async () => {
+    const files = {
+      'env/main.tf':
+        'module "m" {\n  source = "../m"\n}\n' +
+        'resource "aws_s3_bucket_policy" "p" {\n  policy = module.m.json\n}\n',
+      'm/main.tf':
+        document(`count = 1\n${statement(ALL)}`) +
+        'output "json" {\n  value = data.aws_iam_policy_document.d[0].json\n}\n',
+    }
+    expect(await both(files)).toBe('violation')
+  })
+})
