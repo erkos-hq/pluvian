@@ -610,6 +610,11 @@ builds the engine:
 > data-source-composed policies instead of degrading to
 > could-not-evaluate. An absent data source (or one whose statements
 > do not parse) still degrades honestly to unresolved.
+> Since 2.5.1 the document is read through the scope, with its `dynamic`
+> blocks, its default `effect`, the documents that it is made of and its
+> override files. A part
+> that is not known stays in the statement as such (`PolicyText`), and the
+> engine says could-not-evaluate only where that part decides the rule.
 
 > **v1.9.26–29 — graph-layer conditions (topology-aware).** Three conditions
 > traverse a multi-hop dependency graph built once per run (`buildGraph`),

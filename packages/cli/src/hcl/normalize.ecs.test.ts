@@ -31,6 +31,18 @@ const parsed = {
             '${jsonencode([\n    { name = "app", image = "app:latest", privileged = true }\n  ])}',
         },
       ],
+      encoded_comments: [
+        {
+          container_definitions:
+            '${jsonencode([\n    # The app, as root.\n    { name = "app", /* ) */ privileged = true } // ]\n  ])}',
+        },
+      ],
+      encoded_more: [
+        {
+          container_definitions:
+            '${jsonencode([{ name = "app", privileged = false }]) == "" ? "[]" : jsonencode([{ name = "app", privileged = true }])}',
+        },
+      ],
       encoded_var: [{ container_definitions: '${jsonencode(var.containers)}' }],
       none: [{ family: 'no-containers' }],
     },
@@ -75,6 +87,17 @@ describe('normalize — ECS container_definitions parsing', () => {
     expect(c?.kind).toBe('parsed')
     if (c?.kind === 'parsed')
       expect(c.containers[0]).toMatchObject({ name: 'app', privileged: true })
+  })
+
+  it('reads a jsonencode(...) container_definitions with comments', () => {
+    const c = by('encoded_comments')?.containers
+    expect(c?.kind).toBe('parsed')
+    if (c?.kind === 'parsed')
+      expect(c.containers[0]).toMatchObject({ name: 'app', privileged: true })
+  })
+
+  it('marks an expression that only starts with jsonencode(...) as unresolved', () => {
+    expect(by('encoded_more')?.containers?.kind).toBe('unresolved')
   })
 
   it('marks jsonencode(var.x) container_definitions as unresolved', () => {

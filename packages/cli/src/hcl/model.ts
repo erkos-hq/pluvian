@@ -82,13 +82,29 @@ export type TagsInfo =
     }
   | { readonly kind: 'unresolved' }
 
-/** One IAM policy statement (from a parsed literal-JSON or jsonencode document). */
+/** A value that is not known, with the text of its expression. */
+export type Unresolved = Extract<NormalizedValue, { kind: 'unresolved' }>
+
+/** A text in an IAM policy. One that is not known has its own text in `expr`. */
+export type PolicyText = string | Unresolved
+
+/**
+ * One IAM policy statement: of a literal JSON document, of a `jsonencode(...)`,
+ * or of a `data "aws_iam_policy_document"`. Only one of the last can have parts
+ * that are not known.
+ */
 export interface PolicyStatement {
-  readonly effect: string
-  readonly actions: string[]
-  readonly resources: string[]
-  /** `NotAction` entries — an Allow with NotAction is an over-broad grant. */
-  readonly notActions: string[]
+  /** In a list of documents, one with the same `sid` as an earlier one replaces it. */
+  readonly sid?: PolicyText
+  readonly effect: PolicyText
+  readonly actions: PolicyText[]
+  readonly resources: PolicyText[]
+  /**
+   * `NotAction` entries — an Allow with NotAction is an over-broad grant. A text
+   * is there, whatever it says: `${var.a}` is one. For one that is not known it is
+   * also not known whether it is there.
+   */
+  readonly notActions: PolicyText[]
   /**
    * `Principal` entries — all string values from the Principal field,
    * flattened (a bare `"*"` → `["*"]`; `{ "AWS": "*" }` → `["*"]`;
@@ -96,23 +112,21 @@ export interface PolicyStatement {
    * absent. Used by `denyPublicPrincipal` to flag `Principal: "*"` in
    * Allow statements (public access).
    */
-  readonly principals: string[]
-  /**
-   * `Condition` block, keyed by operator then key, with string-list values.
-   * Empty `{}` when absent or when any value is unresolvable (a `${var.x}`
-   * inside a Condition value means we cannot know the condition statically,
-   * so we do not use it — the statement still parses for Action/Resource
-   * checks). Populated for literal `jsonencode(...)` Condition blocks.
-   */
-  readonly conditions: Record<string, Record<string, string[]>>
+  readonly principals: PolicyText[]
+  /** `Condition` block, keyed by operator then key. Empty `{}` when absent. */
+  readonly conditions: Record<string, Record<string, PolicyText[]>>
+  /** It has a condition whose operator or key is not known. */
+  readonly unknownConditions?: true
+  /** It is not known whether there is such a statement, or how many there are. */
+  readonly maybe?: true
 }
 
 /**
  * An IAM `policy` argument: parsed when it is a literal JSON document
- * (heredoc / inline string) OR a `jsonencode(<HCL literal>)` expression;
- * `unresolved` when it is a `jsonencode(var.x)` / `local.x` / a bare
- * variable, or malformed — which must degrade to "could not evaluate"
- * rather than a guess.
+ * (heredoc / inline string), a `jsonencode(<HCL literal>)` expression or a
+ * `data "aws_iam_policy_document"`; `unresolved` when it is a
+ * `jsonencode(var.x)` / `local.x` / a bare variable, or malformed — which must
+ * degrade to "could not evaluate" rather than a guess.
  */
 export type PolicyInfo =
   | { readonly kind: 'parsed'; readonly statements: PolicyStatement[] }

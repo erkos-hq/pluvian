@@ -424,7 +424,10 @@ export class RuleBuilder {
     return this
   }
 
-  /** Flag Allow statements that grant `Action: "*"` (full privileges). */
+  /**
+   * Flag Allow statements that grant `Action: "*"` or `"*:*"` (full privileges),
+   * or every action but a list of them (`NotAction`).
+   */
   denyIamWildcard(): this {
     this._conditions.push({ kind: 'denyIamWildcard' })
     return this

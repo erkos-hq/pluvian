@@ -1399,7 +1399,11 @@ own-the-WASM future mitigation.
 - **The SARIF report shows no violation's detail** — OPEN, not decided. The
   SARIF result's text is the message only.
 - **Override files are not merged** — OPEN, pre-existing (found by step
-  8e2's security gate; the `terraform` settings rules know them since 2.5.1).
+  8e2's security gate; the `terraform` settings rules know them since 2.5.1,
+  and a `data "aws_iam_policy_document"` and an `output` are merged since 2.5.1:
+  `overridden` and `buildModuleOutputPolicies`, `normalize.ts`). A `locals` block in
+  an override file is not merged either: a local that it gives other values is read
+  as in the file that it overrides. That can be a **silent false pass**.
   Terraform merges a block in `override.tf` or
   `*_override.tf` into the block with the same address; pluvian checks the
   override block as a resource of its own, and the original without the
@@ -2052,19 +2056,38 @@ How to read them on `main`:
   sources** — DONE (2.5.1, with "All traffic" above). A silent false pass:
   `cidr_blocks = var.cidrs` passed, whatever the variable had. The rule is now
   read as an inline `ingress {}` block is (`mapIngressObj`).
-- **`data "aws_iam_policy_document"` reads unknowns as safe** — OPEN, a
-  **silent false pass** (pre-existing; 7c security gate round 12, HIGH;
-  recommended next). `policyFromStatements` reads the block with no scope:
-  an omitted `effect` is `''` although the provider defaults it to
-  `"Allow"`, so `statement { actions = ["*"], resources = ["*"] }` passes
-  `denyIamWildcard`; `actions = [var.a]`, `actions = var.a`, a `local`, and
-  `effect = var.e` are kept as text (a pass instead of could-not-evaluate,
-  or of a violation when the value is `"*"`), as is `principals {
-  identifiers = [var.p] }` for `denyPublicPrincipal`;
-  `source_policy_documents` is ignored; and `actions = ["*:*"]` is not read
-  as a wildcard. Fix: default `effect` to `"Allow"`, resolve each list
-  through the scope (unresolved → could-not-evaluate), and read
-  `source_policy_documents`.
+- ✅ **`data "aws_iam_policy_document"` read unknowns as safe** — DONE (2.5.1;
+  `policyFromDocument`, `normalize.ts`). A silent false pass, rated HIGH (7c security
+  gate round 12): a statement without an `effect` was no `Allow`, and a variable
+  in a list was a text. What is left:
+  - **A document with a `count` or a `for_each` is not read by what uses it** —
+    OPEN. `policy = data.aws_iam_policy_document.x[0].json` is could-not-evaluate,
+    as before. It is 84 of 113 uses in the dogfood repos, nearly all in modules.
+    Fix: read the index in `DATA_POLICY_REF`, once a data source has instances.
+  - **`not_principals` and `NotPrincipal` with `Allow` pass** — OPEN, a **silent
+    false pass** (pre-existing, in JSON too). It allows everyone but a few. Fix: a
+    field for them in `PolicyStatement`, read as `notActions` is.
+  - **No rule reads `assume_role_policy`** — OPEN, a **silent false pass**. A rule
+    on `aws_iam_role` with `denyPublicPrincipal` passes whatever its trust policy
+    says, although a comment in `vocabulary/aws.ts` says it can be governed. Only
+    `policy` is read (`policyOf`). Fix: read it too; a role with both has two.
+    The same is so for the `inline_policy` blocks of an `aws_iam_role`.
+  - **`requireSslOnlyPolicy` takes a `Deny` that denies only a part** — OPEN, a
+    **silent false pass** (pre-existing). A `Deny` of HTTP passes the rule when it
+    names only one action (`s3:GetObject`), only one principal, or has a second
+    condition that may never hold. Fix: ask for `*` or `s3:*` and the principal
+    `*`, and for no other condition, or say could-not-evaluate.
+  - **A document with `count = 0` is judged** — OPEN, a false violation
+    (pre-existing). A rule on `DataResource.AwsIamPolicyDocument` reads a document
+    that Terraform does not make. Fix: as for resources with `count = 0`.
+  - **Could-not-evaluate where the answer could be known** — OPEN, LOW.
+    `compact(…)`, `format(…)`, `formatlist(…)`, `sort(…)`, `distinct(…)`, a
+    `for`, `try(…, null)`, a conditional with two known lists; an ARN that a
+    module puts out (`[module.role.arn]`); a nested block in a `dynamic` one that
+    names its element (`identifiers = statement.value.who`); and a policy in JSON
+    or `jsonencode` with a `${…}` in a text, as in the common
+    `"arn:aws:s3:::b/$${aws:username}/*"`: all of it is could-not-evaluate, not
+    only that text.
 - **A conditional `count` is not evaluated** — OPEN, a false violation
   (pre-existing on `main`; seen in the 7c quality gate round 12). `count =
   var.create ? 1 : 0` with `create = false` is followed once, so a module's

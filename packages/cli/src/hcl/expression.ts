@@ -241,3 +241,54 @@ function isWritten(e: CodeMask): boolean {
   const inner = expressionIn(text)
   return inner ? givesText(inner) : true
 }
+
+/** More of a text than `ownText` reads: each `}` can be the end of a `${…}`. */
+const MOST_CHARACTERS = 500
+const MOST_ENDS = 8
+
+const INDEX = '(?:\\[[^\\]]*\\]|\\.\\*)?'
+
+/**
+ * An ARN that AWS gives, the account of the caller, or the name of a service. Not
+ * any ID: that of an `aws_s3_object` is the text that its author wrote.
+ */
+const NAMES_ONE = new RegExp(
+  `^\\$\\{(?:(?:data\\.)?aws_\\w+\\.[\\w-]+${INDEX}\\.(?:iam_)?arn` +
+    `|data\\.aws_caller_identity\\.[\\w-]+${INDEX}\\.(?:account_)?id` +
+    `|data\\.aws_service_principal\\.[\\w-]+${INDEX}\\.name)\\}$`,
+)
+
+/**
+ * Whether a text with a `${…}` in it can be `wanted`, such as `*` or `allow`. Not
+ * if it is `NAMES_ONE`, or has characters of its own that `wanted` does not have
+ * in this order: `"s3:${var.a}"` is never a `*`.
+ */
+export function canBe(text: string, wanted: string): boolean {
+  if (NAMES_ONE.test(text)) return false
+  const own = ownText(text)
+  if (own === undefined) return true
+  let at = 0
+  for (const c of wanted) if (c === own[at]) at++
+  return at === own.length
+}
+
+/**
+ * What is outside each `${…}` of a text, or undefined if that cannot be told. One
+ * that is long, or has many `}`, would be slow: each can be the end of a `${…}`.
+ */
+function ownText(text: string): string | undefined {
+  if (text.length > MOST_CHARACTERS || text.split('}').length > MOST_ENDS + 1)
+    return undefined
+  if (text.includes('%{')) return undefined
+  let own = ''
+  let at = 0
+  for (let i = text.indexOf('${'); i !== -1; i = text.indexOf('${', at)) {
+    own += text.slice(at, i)
+    at = i
+    // A `}` can also be in a map or in quotes.
+    do at = text.indexOf('}', at) + 1
+    while (at > 0 && !expressionIn(text.slice(i, at)))
+    if (at === 0) return undefined
+  }
+  return own + text.slice(at)
+}

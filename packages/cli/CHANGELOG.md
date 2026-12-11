@@ -649,6 +649,87 @@ Where `each` only says which file or which variable it is, the check still passe
   depends on `each` or `count.index`.
 - There is more in the text, as in `"${file("${each.key}.pem")}${file("ca.pem")}"`.
 
+### Fixed — an `aws_iam_policy_document` was read as safe where pluvian did not understand it
+
+This passed `denyIamWildcard`, because the provider's default for `effect` is `"Allow"` and pluvian
+did not know that:
+
+```hcl
+data "aws_iam_policy_document" "admin" {
+  statement {
+    actions   = ["*"]
+    resources = ["*"]
+  }
+}
+resource "aws_iam_policy" "admin" {
+  policy = data.aws_iam_policy_document.admin.json
+}
+```
+
+It is a violation now. The rest of such a document is read as Terraform does too, for
+`denyIamWildcard`, `denyPublicPrincipal` and `requireSslOnlyPolicy`:
+
+- an `effect`, or a list of actions or principals, that comes from a variable, a local, a function
+  that pluvian knows, or an argument of a module. These passed;
+- `dynamic` blocks for `statement`, `principals` and `condition`;
+- the documents that one is made of: `source_policy_documents`, `override_policy_documents`,
+  `source_json` and `override_json`. A statement with the same `sid` replaces the earlier one;
+- `minified_json`;
+- a document, or an `output`, in an override file (`override.tf`, `*_override.tf`): it changes the
+  block as Terraform merges it. One that is written twice, not in an override file, is an error in
+  Terraform, and "could not evaluate";
+- a policy in JSON or `jsonencode` that a module puts out (`policy = module.x.policy`), also as one
+  of these documents. It could not be evaluated.
+
+What pluvian cannot work out is "could not evaluate" now, where it passed before. That is so for
+a function it does not model (`sort`, `distinct`, `compact`, `formatlist`), an ARN that a module
+puts out (`[module.role.arn]`), a `name` or an `id` that is the text of its author, such as that of
+an `aws_s3_object`, and a text with a `%{if …}` in it. It still passes where the value can never
+be `*`, as with `"s3:${var.action}"` or `aws_iam_role.app.arn`.
+
+Policies in JSON and `jsonencode`, of a resource or of a document, are read as the provider reads
+them, too:
+
+- `"*:*"` counts as `"*"`;
+- `"aws:SecureTransport" = false` without quotes is what `requireSslOnlyPolicy` asks for, and the
+  key can be in small letters;
+- a name such as `Statement`, `Effect` or `Action` can be in any case, as `action`. Such a
+  statement passed. A name written twice, as `Action` and `action`, or twice the same in one
+  object, makes it "could not evaluate": the provider keeps one of them;
+- a policy that is `null`, a number or a list is "could not evaluate". It passed, or, for
+  `requireSslOnlyPolicy`, was a violation;
+- an escape counts as what it stands for: `"\u002a"` is `*`;
+- comments in a `jsonencode(...)` are left out. They made the policy "could not evaluate", and the
+  `container_definitions` of a task too;
+- an expression that only starts with `jsonencode(...)`, such as `jsonencode(a) == "" ? … : …`, is
+  "could not evaluate". The first part was read as if it were all of it;
+- a name that the policy works out (`(var.k) = …`), or a `%{if …}` that starts in one text and
+  ends in another, makes the policy "could not evaluate". So does the text `%%{if …}` or `%%{endif}`,
+  which pluvian cannot tell from a `%` before a `%{~ if …}`, and a directive whose expression has
+  more than names, numbers, brackets and operators other than `/` and `%`, such as a comment or a
+  text.
+
+`denyIamWildcard` no longer quotes the list of a `NotAction` in its message, which could hold the
+value of a sensitive variable: it says `Allow with NotAction grants every action that is not in its
+list`.
+
+**Before you upgrade:**
+
+- A check can newly fail for a policy that allows every action or everyone. The usual cases are a
+  statement without an `effect`, and a list in a variable.
+- A check can newly fail on `requireSslOnlyPolicy`, where pluvian could not evaluate the policy
+  before: statements that are all in `dynamic` blocks, documents made of others, `minified_json`,
+  JSON that a module puts out. It also fails where an override file or a later document replaces
+  the statement that denies HTTP.
+- A check can stop failing on `requireSslOnlyPolicy`, where the statement that denies HTTP is in a
+  `dynamic` block or in another document, or has a variable in it.
+- A check can newly fail on `denyPrivilegedContainers`, where the `jsonencode(...)` of the
+  `container_definitions` has comments, and on any rule where an argument of a function is written
+  with an escape, as in `concat(["\u0030.0.0.0/0"], var.more)`.
+- You can see more findings that could not be evaluated. They do not fail a check.
+- Still not read: a document with a `count` or a `for_each` (`data.aws_iam_policy_document.x[0].json`
+  is "could not evaluate", as before), and `not_principals`, which passes.
+
 ### Fixed — the VS Code extension's store page (extension only)
 
 The extension's page on the Marketplace and Open VSX still said it was an

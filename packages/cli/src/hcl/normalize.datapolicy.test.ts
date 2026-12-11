@@ -20,11 +20,17 @@ const doc = (
 })
 
 const policyOf = (parsed: ReturnType<typeof doc>) => {
+  const scope = buildScope([parsed as never])
   const res = normalize(
     parsed as never,
     'main.tf',
     raw,
-    buildScope([parsed as never]),
+    scope,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    buildDataPolicies([{ parsed, override: false }], scope),
   )
   return res.find(
     (r) => r.type === ('data.aws_iam_policy_document' as AwsResource),
@@ -32,6 +38,20 @@ const policyOf = (parsed: ReturnType<typeof doc>) => {
 }
 
 describe('normalize — data.aws_iam_policy_document statement-block parsing', () => {
+  it('keeps the statements in the order of their documents', () => {
+    const p = policyOf(
+      doc('d', [{ sid: 'own', actions: ['s3:GetObject'] }], {
+        source_json: '{"Statement":{"Sid":"first","Action":"s3:GetObject"}}',
+        override_json: '{"Statement":{"Sid":"last","Action":"s3:GetObject"}}',
+      }),
+    )
+    expect(p?.kind === 'parsed' ? p.statements.map((s) => s.sid) : []).toEqual([
+      'first',
+      'own',
+      'last',
+    ])
+  })
+
   it('parses a single Allow "*" statement into a PolicyInfo', () => {
     const p = policyOf(
       doc('admin', [{ effect: 'Allow', actions: ['*'], resources: ['*'] }]),
@@ -175,7 +195,10 @@ describe('normalize — data.aws_iam_policy_document cross-file ref resolution',
     const scope = buildScope([dataRoot as never, resourceRoot as never])
     // The index is built from BOTH roots; pass it to normalize.
     // (Mirrors how parseTf builds cross-file scope + threads it.)
-    const dataPolicies = buildDataPolicies([dataRoot, resourceRoot])
+    const dataPolicies = buildDataPolicies(
+      [dataRoot, resourceRoot].map((parsed) => ({ parsed, override: false })),
+      scope,
+    )
     const res = normalize(
       resourceRoot as never,
       'bucket.tf',
@@ -205,7 +228,10 @@ describe('normalize — data.aws_iam_policy_document cross-file ref resolution',
         },
       },
     }
-    const dataPolicies = buildDataPolicies([resourceRoot])
+    const dataPolicies = buildDataPolicies(
+      [{ parsed: resourceRoot, override: false }],
+      new Map(),
+    )
     const res = normalize(
       resourceRoot as never,
       'bucket.tf',
