@@ -125,6 +125,7 @@ type EngineError =
   | { kind: 'SpecLoadFailed';  path: string; detail: string }
   | { kind: 'SpecInvalid';     errors: RuleValidationError[] }
   | { kind: 'PathNotFound';    path: string }
+  | { kind: 'NoTerraformFiles'; path: string; subfolders: string[]; more: boolean }
   | { kind: 'ParseFailed';     file: string; detail: string }
 ```
 
@@ -311,6 +312,7 @@ export type EngineError =
   | { kind: 'SpecLoadFailed';  path: string; detail: string }
   | { kind: 'SpecInvalid';     errors: RuleValidationError[] }  // accumulated
   | { kind: 'PathNotFound';    path: string }
+  | { kind: 'NoTerraformFiles'; path: string; subfolders: string[]; more: boolean }
   | { kind: 'ParseFailed';     file: string; detail: string }
 ```
 

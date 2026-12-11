@@ -8,7 +8,12 @@ import { bindCallArguments, callFromOutside } from './call-args'
 import { ROOT_SCOPE } from './unwritten'
 import { SharedTexts, TEXTS } from './outside'
 import { Blocks, LineFinder, linesOf, readBlocks } from './block-lines'
-import { isOverrideFile, isTfFile, isTfJson } from './tf-files'
+import {
+  findTfFiles,
+  isOverrideFile,
+  isTfJson,
+  subfoldersWithTf,
+} from './tf-files'
 import { readTfJson } from './tf-json'
 import {
   NormalizedResource,
@@ -41,14 +46,22 @@ import {
 } from './normalize'
 import { providersIn } from './providers'
 
-function findTfFiles(dir: string): string[] {
-  return fs
-    .readdirSync(dir, { withFileTypes: true })
-    .filter((e) => isTfFile(e.name) && !e.isDirectory())
-    .map((e) => path.join(dir, e.name))
-}
-
 const toPosix = (p: string): string => p.split(path.sep).join('/')
+
+/** A root with nothing to read. It is named from the folder that `pluvian.json`
+ *  is in, as that file would name it. */
+function noTerraformFiles(dir: string, projectRoot: string): EngineError {
+  const rel = toPosix(path.relative(projectRoot, dir))
+  const inside = !rel.startsWith('..') && !path.isAbsolute(rel)
+  const root = rel === '' ? '.' : inside ? `./${rel}` : rel
+  const { names, more } = subfoldersWithTf(dir)
+  return {
+    kind: 'NoTerraformFiles',
+    path: root,
+    subfolders: names.map((name) => `${root}/${name}`),
+    more,
+  }
+}
 
 interface ParsedFile {
   file: string
@@ -751,6 +764,10 @@ export async function parseTf(
 ): Promise<Result<ParseOutput, EngineError>> {
   const parsedFiles = await parseDir(dir)
   if (!parsedFiles.ok) return parsedFiles
+  // Nothing to check is not a pass: the code may be one level down, in folders
+  // that `pluvian.json` does not list.
+  if (parsedFiles.value.length === 0)
+    return err(noTerraformFiles(dir, projectRoot))
 
   // Build the cross-file var/local scope, then normalize direct resources.
   const scope = buildScope(parsedFiles.value.map((p) => p.parsed))

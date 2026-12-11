@@ -167,7 +167,7 @@ function runInit(
     )
   } else {
     process.stdout.write(
-      `\nNext: add .tf files under terraform/, then run: ${CHECK_COMMAND}\n`,
+      `\nNext: add .tf files directly in terraform/, then run: ${CHECK_COMMAND}\n`,
     )
   }
   process.stdout.write(CI_TEMPLATE_HINT)

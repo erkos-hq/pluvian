@@ -392,6 +392,20 @@ export function renderError(error: EngineError): string {
       ].join('\n')
     case 'PathNotFound':
       return `✗ terraform path not found: ${line(error.path)}`
+    case 'NoTerraformFiles':
+      return [
+        `✗ no Terraform files in ${line(error.path)}`,
+        `  pluvian reads only the .tf and .tf.json files directly in that folder, not in its subfolders.`,
+        ...(error.subfolders.length === 0
+          ? error.more
+            ? [`  They may have some: pluvian did not look in all of them.`]
+            : []
+          : [
+              `  These subfolders have some. In pluvian.json, replace "${line(error.path)}" with those you want checked:`,
+              ...error.subfolders.map((s) => `    ${line(s)}`),
+              ...(error.more ? [`    (there may be more)`] : []),
+            ]),
+      ].join('\n')
     case 'ParseFailed':
       return `✗ failed to parse ${line(error.file)}: ${detail(error.detail)}`
     default:

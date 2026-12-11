@@ -68,6 +68,19 @@ describe('check (end-to-end)', () => {
     }
   })
 
+  // Port 22 is open in terraform/prod. The check said "✓ passed".
+  it('does not pass a root whose files are all in subfolders', async () => {
+    expect(await check(fixture('only-subfolders'), '0.0.1')).toEqual({
+      ok: false,
+      error: {
+        kind: 'NoTerraformFiles',
+        path: './terraform',
+        subfolders: ['./terraform/dev', './terraform/prod'],
+        more: false,
+      },
+    })
+  })
+
   it('follows local modules and threads caller inputs into var.* (doc 08)', async () => {
     // env/prd has ONLY module calls (no direct resources). Following the
     // local source + threading each call's inputs makes the module's

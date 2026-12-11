@@ -1201,8 +1201,10 @@ own-the-WASM future mitigation.
   `gate8c/c13/j01`–`j03`). What is left:
   - **OpenTofu's own files are not read** — OPEN, **silent false pass**.
     OpenTofu also reads `.tofu` and `.tofu.json`, and takes `main.tofu` instead
-    of `main.tf` where both are there. Fix: decide whether pluvian covers
-    OpenTofu; if so, read them by the same rule.
+    of `main.tf` where both are there. A root with nothing else is an error
+    since 2.5.1; beside a `.tf` file, and in a module that is called, they go
+    unseen. Fix: decide whether pluvian covers OpenTofu; if so, read them by the
+    same rule.
   - **A module that only a test file (`*.tftest.hcl`) calls is not read**, nor a
     provider used only there — OPEN.
   - **A variable that no file of the module declares** counts as a root variable
@@ -1961,12 +1963,26 @@ How to read them on `main`:
   `expression.ts`). A silent false pass, found by the security gate of the item
   above: `cidr_blocks = [var.on ? "${var.c}" : "10.0.0.0/8"]` had the text
   `${var.c}` in it. It is resolved as the reference.
-- **A `terraform` directory with only subdirectories passes** — OPEN, a
-  **silent false pass** (pre-existing; found by the test gate of the item
-  above). With `"terraform": "./terraform"` and all `.tf` files in
-  `terraform/dev` and `terraform/prod`, nothing is read and the check says "✓
-  passed". Fix: say that a root has no Terraform files, as could-not-evaluate
-  or as an error, and name the subdirectories that have some.
+- ✅ **A `terraform` directory with only subdirectories passes** — DONE (2.5.1;
+  `NoTerraformFiles`, `parse.ts`). A silent false pass, found by the test gate
+  of the item above: with `"terraform": "./terraform"` and all `.tf` files in
+  `terraform/dev` and `terraform/prod`, nothing was read. It is an error now.
+  What is left:
+  - **Folders that are not listed are not named where the root has a file** —
+    OPEN, a **silent false pass** of a kind. With a `versions.tf` in
+    `terraform`, the check reads that and says nothing about `terraform/dev`.
+    Often this is right: `examples/` and `tests/` in a module's repo, or a
+    module outside `modules/` that nothing calls. Fix, if wanted: a note (not
+    an error) for a folder with a `backend` or a `provider` that is neither
+    listed nor called.
+  - **A `.tf` file that is no ordinary file** — OPEN, LOW (pre-existing; found
+    by the gates of this item). A named pipe hangs the check, and a link to
+    `/dev/zero` fills the memory. Fix: read only ordinary files, and say so for
+    any other.
+  - **`pluvian init` does not end where two links lead back up** — OPEN, LOW
+    (pre-existing; found by the gates of this item). `a/up` and `a/up2`, both
+    links to the folder above `a`, are followed into each other without end.
+    Fix: do not look below a link (`tfRootDirs`, `scaffold.ts`).
 - ✅ **`ipv6_cidr_blocks` of an inline `ingress` or `egress` block was not
   read** — DONE (2.5.1; `mapIngressObj`, `normalize.ts`). A silent false pass,
   found by the `.tf.json` gates: port 22 open to `::/0` there passed

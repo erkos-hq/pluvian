@@ -1,6 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { endsAsTf } from '../hcl/tf-files'
+import { endsAsTf, isNeverRoot } from '../hcl/tf-files'
 import { TerraformRoot } from '../version/config'
 import { Environment } from '../vocabulary'
 import { composeSpec, ProfileName } from './profiles'
@@ -34,10 +34,7 @@ export function scaffoldFiles(
   ]
 }
 
-const ignored = (rel: string): boolean =>
-  rel
-    .split(/[\\/]/)
-    .some((p) => p.startsWith('.') || p === 'node_modules' || p === 'modules')
+const ignored = (rel: string): boolean => rel.split(/[\\/]/).some(isNeverRoot)
 
 /**
  * Every directory (relative to `dir`) that has Terraform files *directly* —

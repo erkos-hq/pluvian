@@ -58,6 +58,43 @@ describe('report', () => {
     ).toMatch(/parse/i)
   })
 
+  describe('a "terraform" path with no Terraform files', () => {
+    const reads = [
+      '✗ no Terraform files in ./terraform',
+      '  pluvian reads only the .tf and .tf.json files directly in that folder, not in its subfolders.',
+    ]
+    const render = (subfolders: string[], more = false) =>
+      renderError({
+        kind: 'NoTerraformFiles',
+        path: './terraform',
+        subfolders,
+        more,
+      }).split('\n')
+
+    it('says where they are, and what to change', () => {
+      const named = [
+        ...reads,
+        '  These subfolders have some. In pluvian.json, replace "./terraform" with those you want checked:',
+        '    ./terraform/dev',
+        '    ./terraform/prod',
+      ]
+      const subfolders = ['./terraform/dev', './terraform/prod']
+      expect(render(subfolders)).toEqual(named)
+      expect(render(subfolders, true)).toEqual([
+        ...named,
+        '    (there may be more)',
+      ])
+    })
+
+    it('names no subfolder when it knows of none', () => {
+      expect(render([])).toEqual(reads)
+      expect(render([], true)).toEqual([
+        ...reads,
+        '  They may have some: pluvian did not look in all of them.',
+      ])
+    })
+  })
+
   it('renderTerminal shows a clean green pass only when nothing is unevaluated', () => {
     const out = renderTerminal(empty)
     expect(out).toMatch(/✓ passed/)
@@ -213,6 +250,8 @@ describe('renderError — text from pluvian.json is data, not a command or a ter
       { kind: 'SpecLoadFailed', path: evil, detail: evil },
       { kind: 'SpecInvalid', errors: [{ ruleIndex: 0, problem: evil }] },
       { kind: 'PathNotFound', path: evil },
+      { kind: 'NoTerraformFiles', path: evil, subfolders: ['s'], more: false },
+      { kind: 'NoTerraformFiles', path: 'p', subfolders: [evil], more: true },
       { kind: 'ParseFailed', file: evil, detail: evil },
     ] as const
     for (const e of errors) {

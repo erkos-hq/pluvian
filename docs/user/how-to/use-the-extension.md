@@ -77,6 +77,11 @@ from the version `pluvian.json` names.
   `pluvian.json` (root or subfolders); the friendly message says the same
   after a reload. Open a project folder or scaffold one with
   `npx @erkos/pluvian@2 init`.
+- **"no Terraform files in …" on `pluvian.json`** — a `"terraform"` path
+  there has no `.tf` or `.tf.json` file directly in it. Files in its
+  subfolders are not read: replace the path with the subfolders you want
+  checked, as in `"terraform": ["./terraform/dev", "./terraform/prod"]`. In a
+  new project the error goes away with the first `.tf` file.
 - **Import squiggle in `spec.ts`** (`TS2307: Cannot find module
   '@erkos/pluvian'`) — that's the TypeScript language server, not pluvian;
   the check runs regardless. For autocomplete on the DSL, install the

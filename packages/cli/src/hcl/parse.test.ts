@@ -1175,6 +1175,97 @@ describe('parseTf — direct (non-module) behavior', () => {
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error.kind).toBe('PathNotFound')
   })
+
+  // Terraform reads the files directly in a directory. With the code one level
+  // down, nothing was read, and the check passed.
+  describe('a root with no Terraform files', () => {
+    const errorOf = async (
+      files: Record<string, string>,
+      root = 'terraform',
+    ) => {
+      const dir = scratch(files)
+      const r = await parseTf(path.join(dir, root), dir)
+      return r.ok ? undefined : r.error
+    }
+
+    it('is an error that names the subfolders that have some', async () => {
+      expect(
+        await errorOf({
+          'terraform/prod/main.tf': '',
+          'terraform/dev/main.tf.json': '{}',
+          'elsewhere/main.tf': '',
+        }),
+      ).toEqual({
+        kind: 'NoTerraformFiles',
+        path: './terraform',
+        subfolders: ['./terraform/dev', './terraform/prod'],
+        more: false,
+      })
+    })
+
+    it('is an error when the subfolders have none either', async () => {
+      expect(await errorOf({ 'terraform/README.md': '' })).toEqual({
+        kind: 'NoTerraformFiles',
+        path: './terraform',
+        subfolders: [],
+        more: false,
+      })
+    })
+
+    it('is an error when only OpenTofu files are in it', async () => {
+      expect((await errorOf({ 'terraform/main.tofu': '' }))?.kind).toBe(
+        'NoTerraformFiles',
+      )
+    })
+
+    it('names the project itself as "."', async () => {
+      expect(await errorOf({ 'dev/main.tf': '' }, '.')).toEqual({
+        kind: 'NoTerraformFiles',
+        path: '.',
+        subfolders: ['./dev'],
+        more: false,
+      })
+    })
+
+    // With `.pluvian/pluvian.json`, paths start in `.pluvian`.
+    it('names a root outside the config’s folder as the config does', async () => {
+      const dir = scratch({ 'terraform/dev/main.tf': '', '.pluvian/x': '' })
+      const r = await parseTf(
+        path.join(dir, 'terraform'),
+        path.join(dir, '.pluvian'),
+      )
+      expect(r).toEqual({
+        ok: false,
+        error: {
+          kind: 'NoTerraformFiles',
+          path: '../terraform',
+          subfolders: ['../terraform/dev'],
+          more: false,
+        },
+      })
+    })
+
+    it.each([
+      ['an empty file', { 'terraform/main.tf': '' }],
+      ['one in JSON', { 'terraform/main.tf.json': '{}' }],
+      ['an override file', { 'terraform/override.tf': '' }],
+      [
+        'one beside subfolders',
+        { 'terraform/versions.tf': '', 'terraform/dev/main.tf': '' },
+      ],
+    ])('is not one with %s', async (_, files) => {
+      expect(await errorOf(files as Record<string, string>)).toBeUndefined()
+    })
+
+    // Terraform makes nothing of such a module, so there is nothing to find.
+    it('is not a module that has none', async () => {
+      const files = {
+        'terraform/main.tf': 'module "x" {\n  source = "./x"\n}\n',
+        'terraform/x/README.md': '',
+      }
+      expect(await errorOf(files)).toBeUndefined()
+    })
+  })
 })
 
 // Provider default_tags declared at the root are inherited by every resource,
