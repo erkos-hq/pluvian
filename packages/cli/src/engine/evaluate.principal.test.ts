@@ -30,12 +30,14 @@ const stmt = (s: {
   actions?: string[]
   resources?: string[]
   principals?: string[]
+  notPrincipals?: PolicyStatement['notPrincipals']
 }): PolicyStatement => ({
   effect: s.effect,
   actions: s.actions ?? [],
   resources: s.resources ?? [],
   notActions: [],
   principals: s.principals ?? [],
+  notPrincipals: s.notPrincipals ?? [],
   conditions: {},
 })
 
@@ -84,6 +86,49 @@ describe('evaluate (denyPublicPrincipal)', () => {
     expect(r.violations).toHaveLength(0)
     expect(r.passed).toBe(1)
   })
+
+  // AWS means `NotPrincipal` for `Deny`, but takes it with `Allow` too: then it
+  // lets in every principal not in its list, anonymous users too. A `*` leaves
+  // no one.
+  it.each([
+    ['Allow', ['arn:aws:iam::123456789012:root'], 'violations'],
+    [
+      'Allow',
+      [{ kind: 'unresolved' as const, expr: '${var.a}' }],
+      'couldNotEvaluate',
+    ],
+    ['Allow', ['arn:aws:iam::123456789012:root', '*'], 'passed'],
+    ['Deny', ['arn:aws:iam::123456789012:root'], 'passed'],
+  ] as const)(
+    'reads an %s with NotPrincipal %j',
+    (effect, notPrincipals, outcome) => {
+      const r = evaluate(
+        [principalRule],
+        [
+          res(
+            policy([
+              stmt({
+                effect,
+                actions: ['s3:GetObject'],
+                resources: ['arn:aws:s3:::b/*'],
+                notPrincipals: [...notPrincipals],
+              }),
+            ]),
+          ),
+        ],
+      )
+      expect({
+        violations: r.violations.length,
+        couldNotEvaluate: r.couldNotEvaluate.length,
+        passed: r.passed,
+      }).toEqual({
+        violations: 0,
+        couldNotEvaluate: 0,
+        passed: 0,
+        [outcome]: 1,
+      })
+    },
+  )
 
   it('passes a Deny with Principal "*" (restrictive, not public)', () => {
     const r = evaluate(

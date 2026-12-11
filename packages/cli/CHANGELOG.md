@@ -730,8 +730,48 @@ list`.
   `container_definitions` has comments, and on any rule where an argument of a function is written
   with an escape, as in `concat(["\u0030.0.0.0/0"], var.more)`.
 - You can see more findings that could not be evaluated. They do not fail a check.
-- Still not read: `x[*]` in a list of documents, an instance of a document behind a conditional or
-  in `try(...)`, which are "could not evaluate", and `not_principals`, which passes.
+- Still not read: `x[*]` in a list of documents, and an instance of a document behind a
+  conditional or in `try(...)`. They are "could not evaluate".
+
+### Fixed — an `Allow` with `NotPrincipal` passed `denyPublicPrincipal`
+
+AWS means `NotPrincipal` for `Deny`, but takes it with `Allow` too. Then it lets in every
+principal that is not in its list, anonymous users too, and AWS's own policy check warns of it.
+pluvian did not read `NotPrincipal`, or `not_principals` in an `aws_iam_policy_document`, so such a
+policy passed. It is a violation now:
+
+```hcl
+data "aws_iam_policy_document" "bucket" {
+  statement {
+    actions   = ["s3:GetObject"]
+    resources = ["arn:aws:s3:::reports/*"]
+    not_principals {
+      type        = "AWS"
+      identifiers = ["arn:aws:iam::123456789012:root"]
+    }
+  }
+}
+```
+
+The message does not quote the list, which could hold the value of a sensitive variable: `Allow
+with NotPrincipal grants access to every principal not in its list (public)`.
+
+A `*` for everyone, by itself or of the type `AWS`, leaves no one, so it passes. These are "could
+not evaluate":
+
+- a list that may hold `*`, as `[var.admins]`. An ARN, such as `aws_iam_role.admin.arn`, is never
+  `*`;
+- a `*` of another type, as `{ Service = "*" }`, and anything of a type that AWS does not have,
+  such as `*`, or of a type that is not known, as `{ (var.type) = … }`: what AWS makes of it is
+  not known. The provider writes a `not_principals` block of the type `*` for `*` alone as a bare
+  `*`, when it is the only one;
+- a text by itself other than `*`, as `NotPrincipal = "arn:…"`. AWS takes only `*` there, and
+  the provider reads any such text as `*` when it makes a document of others;
+- a `NotPrincipal` that is there with no one in it, as `{ AWS = [] }` or `identifiers = []`.
+
+**Before you upgrade:** a check can newly fail on `denyPublicPrincipal` for an `Allow` with
+`NotPrincipal`. Of the public modules that pluvian is tested on, some can make one from a
+`dynamic "not_principals"` block, but none of the callers there fills it in.
 
 ### Fixed — the VS Code extension's store page (extension only)
 

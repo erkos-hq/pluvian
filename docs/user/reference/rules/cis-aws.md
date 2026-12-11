@@ -179,7 +179,7 @@ export const spec = [...coreSecurity, ...cisAws]
 - **Severity:** ✗ block
 - **Resources:** `aws_secretsmanager_secret_policy`
 - **Conditions:**
-  - Deny `Principal: "*"` on an Allow statement (public access)
+  - Deny `Principal: "*"`, or a `NotPrincipal` without `*`, on an Allow statement (public access)
 - **Message:** Secret resource policies must not grant Principal "*" (public access)
 - **Rationale:** A secret with a public resource policy is a catastrophic leak — restrict to a specific role/account instead
 

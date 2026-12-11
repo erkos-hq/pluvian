@@ -2066,9 +2066,24 @@ How to read them on `main`:
     OPEN, LOW, could-not-evaluate: `x[*]` in a list of documents (18 uses, all
     in one module of `terraform-aws-iam`), an instance behind a conditional
     (`var.attach ? x[0].json : ""`, 15 uses), and `try(x[0].json, "")`.
-  - **`not_principals` and `NotPrincipal` with `Allow` pass** — OPEN, a **silent
-    false pass** (pre-existing, in JSON too). It allows everyone but a few. Fix: a
-    field for them in `PolicyStatement`, read as `notActions` is.
+  - ✅ **`not_principals` and `NotPrincipal` with `Allow` pass** — DONE (2.5.1;
+    `notPrincipals` in `PolicyStatement`, `letsInAllBut`). `denyPublicPrincipal`
+    flags an `Allow` with one, unless its list has `*` for everyone (by itself
+    or of `AWS`), which leaves no one. Could-not-evaluate: one that may hold `*`
+    (`[var.x]`), a `*` of another type, a type AWS does not have (`*`, `aws`)
+    or one not known (`{ (var.t) = … }` too), a text by itself other than `*`,
+    and an empty list. Left, OPEN, INFO: `" * "` under a type counts as a
+    principal, as in `Principal` (by itself, it is not known); AWS takes no
+    such principal, as far as is known.
+  - **A `Principal` text by itself in a document made of others** — OPEN, a
+    **silent false pass** (pre-existing; security gate, round 2 of the
+    `NotPrincipal` fix). The provider reads any text by itself as `*`
+    (`UnmarshalJSON` of the principal set, `policy_model.go`), so a source or
+    override document with `Principal = "arn:…"` is public. pluvian reads it as
+    that ARN, and `denyPublicPrincipal` passes; `requireSslOnlyPolicy` reads a
+    `Deny` with it as not for everyone. Written straight into a resource's
+    policy, AWS takes no such text. Fix: read it as `*` in a document made of
+    others, or as not known anywhere.
   - **No rule reads `assume_role_policy`** — OPEN, a **silent false pass**. A rule
     on `aws_iam_role` with `denyPublicPrincipal` passes whatever its trust policy
     says, although a comment in `vocabulary/aws.ts` says it can be governed. Only
@@ -2076,7 +2091,8 @@ How to read them on `main`:
     The same is so for the `inline_policy` blocks of an `aws_iam_role`.
   - **`requireSslOnlyPolicy` takes a `Deny` that denies only a part** — OPEN, a
     **silent false pass** (pre-existing). A `Deny` of HTTP passes the rule when it
-    names only one action (`s3:GetObject`), only one principal, or has a second
+    names only one action (`s3:GetObject`), only one principal, has a
+    `NotPrincipal` (now in `PolicyStatement.notPrincipals`), or has a second
     condition that may never hold. Fix: ask for `*` or `s3:*` and the principal
     `*`, and for no other condition, or say could-not-evaluate.
   - **A document with `count = 0` is judged** — OPEN, a false violation

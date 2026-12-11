@@ -1,7 +1,8 @@
 # Gate corpus
 
-Terraform cases written by the step 7c gates (rounds 22–27) and the 2.5.0
-gate round (step 8c, `cases-gate8c.json`), each checked by the real engine
+Terraform cases written by the step 7c gates (rounds 22–27), the 2.5.0 gate
+round (step 8c, `cases-gate8c.json`) and the 2.5.1 fix for an `Allow` with
+`NotPrincipal` (`cases-notprincipal.json`), each checked by the real engine
 and compared with a recorded verdict. It is the fixed corpus
 of the gate criterion (`docs/DECISIONS.md`, 2026-12-07): **no case may move
 toward unsafe**:
@@ -33,7 +34,8 @@ nothing unless you pass `--init`.
   violations (`v` block, `a` approval, `w` warn) and could-not-evaluate (`c`)
   results each rule, resource and file gave. Recorded from `main` at
   `decac59`, re-recorded with the `denyLiteral` flip (2.5.0), which moved
-  1,784 cases (none toward unsafe); the step 8c cases were added on top. Six cases record `ParseFailed`: most look like slips made while
+  1,784 cases (none toward unsafe); the step 8c cases and the `NotPrincipal` ones
+  were added on top. Six cases record `ParseFailed`: most look like slips made while
   writing them, so they test only that the parser rejects them.
 - `gate.corpus.ts` — the CI test. It has its own Vitest config, so it neither
   counts toward coverage nor runs with the unit suite.

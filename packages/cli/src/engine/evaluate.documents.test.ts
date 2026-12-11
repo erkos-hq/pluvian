@@ -952,6 +952,7 @@ describe('what a rule says of a statement', () => {
     resources: ['*'],
     notActions: [],
     principals: [],
+    notPrincipals: [],
     conditions: {},
   }
   const policy = (...statements: Partial<PolicyStatement>[]): PolicyInfo => ({
@@ -971,6 +972,37 @@ describe('what a rule says of a statement', () => {
     ).toBe('Allow with NotAction grants every action that is not in its list')
   })
 
+  it('says that NotPrincipal lets in everyone else, but not whom', () => {
+    expect(
+      reportOf(
+        'public',
+        policy({
+          notPrincipals: [
+            'arn:aws:iam::123456789012:root',
+            'arn:aws:iam::210987654321:root',
+          ],
+        }),
+      ),
+    ).toBe(
+      'Allow with NotPrincipal grants access to every principal not in its list (public)',
+    )
+    expect(
+      reportOf(
+        'public',
+        policy({ principals: ['*'], notPrincipals: ['arn:a'] }),
+      ),
+    ).toBe('Allow statement grants access to Principal "*" (public)')
+    // The `NotPrincipal` decides it, whatever the `Principal` may be.
+    expect(
+      reportOf(
+        'public',
+        policy({ principals: [unknown], notPrincipals: ['arn:a'] }),
+      ),
+    ).toBe(
+      'Allow with NotPrincipal grants access to every principal not in its list (public)',
+    )
+  })
+
   it('names the parts that it does not know', () => {
     const reason = (parts: string) =>
       `a statement of the policy is not statically resolvable (its effect, its ${parts}, or whether it is there)`
@@ -978,6 +1010,9 @@ describe('what a rule says of a statement', () => {
       reason('actions'),
     )
     expect(reportOf('public', policy({ principals: [unknown] }))).toBe(
+      reason('principals'),
+    )
+    expect(reportOf('public', policy({ notPrincipals: [unknown] }))).toBe(
       reason('principals'),
     )
     expect(
@@ -1185,5 +1220,230 @@ describe('a document with `count` or `for_each`', () => {
         'output "json" {\n  value = data.aws_iam_policy_document.d[0].json\n}\n',
     }
     expect(await both(files)).toBe('violation')
+  })
+})
+
+describe('a statement with `NotPrincipal`', () => {
+  // AWS means `NotPrincipal` for `Deny`, but takes it with `Allow` too: then it
+  // lets in every principal that is not in its list, anonymous users too. A
+  // `*` for everyone leaves no one.
+  const OWNER = '"arn:aws:iam::123456789012:root"'
+  const notPrincipals = (identifiers: string, type = '"AWS"') =>
+    `not_principals {\n  type = ${type}\n  identifiers = ${identifiers}\n}\n`
+
+  it.each([
+    [`[${OWNER}]`, 'violation'],
+    // An ARN is never `*`.
+    ['[aws_iam_role.admin.arn]', 'violation'],
+    ['["arn:aws:iam::${var.none}:root"]', 'violation'],
+    ['["*"]', 'passed'],
+    [`[${OWNER}, "*"]`, 'passed'],
+    // It can be `*`.
+    ['[var.none]', 'unknown'],
+    [`[${OWNER}, var.none]`, 'unknown'],
+    ['var.none', 'unknown'],
+    // A list of ARNs, which can be empty.
+    ['aws_iam_role.admin[*].arn', 'unknown'],
+    // The provider writes `{"AWS": []}`: what AWS makes of it is not known.
+    ['[]', 'unknown'],
+  ])('lets in everyone else, in a document: %s', async (list, expected) => {
+    const files = root(
+      variable('none'),
+      document(statement(READ + notPrincipals(list))),
+    )
+    expect([list, await says('public', files)]).toEqual([list, expected])
+  })
+
+  it.each([
+    ['"Allow"', 'violation'],
+    ['"Deny"', 'passed'],
+    ['var.none', 'unknown'],
+  ])(
+    'lets in everyone else only with `Allow`: %s',
+    async (effect, expected) => {
+      const files = root(
+        variable('none'),
+        document(
+          statement(
+            `effect = ${effect}\n${READ}${notPrincipals(`[${OWNER}]`)}`,
+          ),
+        ),
+      )
+      expect(await says('public', files)).toBe(expected)
+    },
+  )
+
+  it('can be made by a `dynamic` block', async () => {
+    const made = (forEach: string) =>
+      root(
+        variable('none'),
+        document(
+          statement(
+            READ +
+              `dynamic "not_principals" {\n  for_each = ${forEach}\n  content {\n    type = "AWS"\n    identifiers = not_principals.value\n  }\n}\n`,
+          ),
+        ),
+      )
+    expect(await says('public', made(`[[${OWNER}]]`))).toBe('violation')
+    expect(await says('public', made(`[[${OWNER}], ["*"]]`))).toBe('passed')
+    expect(await says('public', made('[]'))).toBe('passed')
+    expect(await says('public', made('var.none'))).toBe('unknown')
+  })
+
+  it.each([
+    // The provider writes a block of type `*` for `*` alone as a bare `*`.
+    ['a `*` alone', '"*"', '["*"]', false, 'passed'],
+    // Else it writes the type `*`, which AWS has none of.
+    ['an ARN of type `*`', '"*"', `[${OWNER}]`, false, 'unknown'],
+    [
+      'a `*` and an ARN of type `*`',
+      '"*"',
+      `["*", ${OWNER}]`,
+      false,
+      'unknown',
+    ],
+    ['a `*` of type `*`, not alone', '"*"', '["*"]', true, 'unknown'],
+    // A service is not everyone.
+    ['a `*` service', '"Service"', '["*"]', false, 'unknown'],
+    ['a service', '"Service"', '["s3.amazonaws.com"]', false, 'violation'],
+    ['a type in small letters', '"aws"', '["*"]', false, 'unknown'],
+    ['a type AWS does not have', '"aws"', `[${OWNER}]`, false, 'unknown'],
+    ['a type that is not known', 'var.none', `[${OWNER}]`, false, 'unknown'],
+  ])(
+    'reads the type of a block: %s',
+    async (_, type, identifiers, withAnother, expected) => {
+      const files = root(
+        variable('none'),
+        document(
+          statement(
+            READ +
+              notPrincipals(identifiers, type) +
+              (withAnother ? notPrincipals(`[${OWNER}]`) : ''),
+          ),
+        ),
+      )
+      expect(await says('public', files)).toBe(expected)
+    },
+  )
+
+  // Terraform asks for a `type`: without one, it is no bare `*`.
+  it('is not known without a type', async () => {
+    const files = root(
+      document(
+        statement(READ + 'not_principals {\n  identifiers = ["*"]\n}\n'),
+      ),
+    )
+    expect(await says('public', files)).toBe('unknown')
+  })
+
+  it.each([
+    ['as the only one', '', `[${OWNER}]`, 'unknown'],
+    ['with a `*`', notPrincipals(`[${OWNER}]`), '["*"]', 'unknown'],
+    // With it or without it, everyone else is let in.
+    [
+      'with another ARN',
+      notPrincipals(`[${OWNER}]`),
+      '["arn:aws:iam::210987654321:root"]',
+      'violation',
+    ],
+  ])(
+    'is read in a block that may be there: %s',
+    async (_, sure, identifiers, expected) => {
+      const files = root(
+        variable('on'),
+        document(
+          statement(
+            READ +
+              sure +
+              `dynamic "not_principals" {\n  for_each = var.on ? [1] : []\n  content {\n    type = "AWS"\n    identifiers = ${identifiers}\n  }\n}\n`,
+          ),
+        ),
+      )
+      expect(await says('public', files)).toBe(expected)
+    },
+  )
+
+  it.each([
+    [`{ AWS = ${OWNER} }`, 'violation'],
+    [`{ AWS = [${OWNER}], Service = "s3.amazonaws.com" }`, 'violation'],
+    ['{ Federated = "cognito-identity.amazonaws.com" }', 'violation'],
+    [
+      '{ CanonicalUser = "79a59df900b949e55d96a1e698fbacedfd6e09d98eacf8f8d5218e7cd47ef2be" }',
+      'violation',
+    ],
+    ['"*"', 'passed'],
+    [`{ AWS = [${OWNER}, "*"] }`, 'passed'],
+    ['{ AWS = "*", Service = "*" }', 'passed'],
+    // Only `*` itself, or of `AWS`, is everyone.
+    ['{ Service = "*" }', 'unknown'],
+    ['{ aws = "*" }', 'unknown'],
+    ['{ "*" = "*" }', 'unknown'],
+    [`{ "*" = ${OWNER} }`, 'unknown'],
+    // A type AWS does not have, or one that may be `*`.
+    [`{ aws = ${OWNER} }`, 'unknown'],
+    [`{ (var.none) = ${OWNER} }`, 'unknown'],
+    ['{ "${var.none}" = ' + OWNER + ' }', 'unknown'],
+    // By itself, AWS takes only `*`. The provider reads any other text there
+    // as `*`, when it makes a document of others.
+    [OWNER, 'unknown'],
+    [`[${OWNER}]`, 'unknown'],
+    // There, with no one in it.
+    ['{ AWS = [] }', 'unknown'],
+    ['{}', 'unknown'],
+    ['null', 'passed'],
+  ])(
+    'lets in everyone else, in JSON: NotPrincipal = %s',
+    async (value, expected) => {
+      const files = (name: string, effect = 'Allow') => ({
+        'env/main.tf': `variable "none" {}
+resource "aws_s3_bucket_policy" "p" {
+  policy = jsonencode({ Statement = { Effect = "${effect}", Action = "s3:GetObject", ${name} = ${value} } })
+}
+`,
+      })
+      expect(await says('public', files('NotPrincipal'))).toBe(expected)
+      expect(await says('public', files('notprincipal'))).toBe(expected)
+      expect(await says('public', files('NotPrincipal', 'Deny'))).toBe('passed')
+    },
+  )
+
+  it('lets in everyone else, in a JSON text', async () => {
+    const files = {
+      'env/main.tf': `resource "aws_s3_bucket_policy" "p" {
+  policy = <<EOF
+{"Statement": [{"Effect": "Allow", "Action": "s3:GetObject", "NotPrincipal": {"AWS": ${OWNER}}}]}
+EOF
+}
+`,
+    }
+    expect(await says('public', files)).toBe('violation')
+  })
+
+  it('is not known, if JSON names it twice', async () => {
+    const files = {
+      'env/main.tf': `resource "aws_s3_bucket_policy" "p" {
+  policy = jsonencode({ Statement = { Effect = "Allow", Action = "s3:GetObject", NotPrincipal = { AWS = ${OWNER} }, notprincipal = null } })
+}
+`,
+    }
+    expect(await says('public', files)).toBe('unknown')
+  })
+
+  it.each([
+    [`{ AWS = ${OWNER} }`, 'violation'],
+    // The provider reads a text by itself as `*`.
+    [OWNER, 'unknown'],
+  ])('is read in a document made of others: %s', async (value, expected) => {
+    const files = root(
+      document(
+        `source_policy_documents = [jsonencode({ Statement = { Effect = "Allow", Action = "s3:GetObject", NotPrincipal = ${value} } })]`,
+      ),
+    )
+    expect(await says('public', files)).toBe(expected)
+  })
+
+  it('does not make an action public', async () => {
+    const files = root(document(statement(READ + notPrincipals(`[${OWNER}]`))))
+    expect(await says('wildcard', files)).toBe('passed')
   })
 })

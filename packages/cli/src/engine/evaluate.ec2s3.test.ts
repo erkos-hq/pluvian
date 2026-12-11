@@ -80,6 +80,7 @@ describe('evaluate — S3 bucket policy wildcard (reuses IAM parser)', () => {
           resources: ['*'],
           notActions: [],
           principals: [],
+          notPrincipals: [],
           conditions: {},
         },
       ],

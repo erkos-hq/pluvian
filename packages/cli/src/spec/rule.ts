@@ -437,7 +437,9 @@ export class RuleBuilder {
    * Flag an Allow statement with `Principal: "*"` (public access). CIS AWS:
    * S3 bucket policies (and IAM policies) should not grant access to everyone.
    * Passes when no policy is present; a Deny with `Principal: "*"` is fine
-   * (restrictive, not public access).
+   * (restrictive, not public access). An Allow with `NotPrincipal` is flagged
+   * too: it lets in every principal not in its list, anonymous users too,
+   * unless the list has `*` for everyone.
    */
   denyPublicPrincipal(): this {
     this._conditions.push({ kind: 'denyPublicPrincipal' })

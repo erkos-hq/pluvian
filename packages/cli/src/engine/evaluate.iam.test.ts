@@ -39,6 +39,7 @@ const parsed = (
     resources: s.resources ?? [],
     notActions: s.notActions ?? [],
     principals: [],
+    notPrincipals: [],
     conditions: {},
   })),
 })
