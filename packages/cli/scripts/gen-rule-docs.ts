@@ -70,7 +70,7 @@ function renderCondition(c: Condition): string {
     case 'denyIamWildcard':
       return 'Deny IAM wildcard (`Action "*"`, or `NotAction` on an Allow)'
     case 'denyPublicPrincipal':
-      return 'Deny `Principal: "*"` on an Allow statement (public access)'
+      return 'Deny `Principal: "*"`, or a `NotPrincipal` without `*`, on an Allow statement (public access)'
     case 'requireSslOnlyPolicy':
       return 'Require the policy to deny non-SSL transport (`aws:SecureTransport`)'
     case 'listContains':

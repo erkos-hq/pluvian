@@ -150,7 +150,7 @@ A `dynamic` block whose `for_each` is unresolvable degrades to could-not-evaluat
 | Method                    | Fires when                                                                  |
 | ------------------------- | --------------------------------------------------------------------------- |
 | `.denyIamWildcard()`      | An Allow statement has the action `*` or `*:*`, or a `NotAction`.           |
-| `.denyPublicPrincipal()`  | A parsed Allow statement has `Principal "*"`.                               |
+| `.denyPublicPrincipal()`  | An Allow statement has `Principal "*"`, or a `NotPrincipal` without `*`.    |
 | `.requireSslOnlyPolicy()` | The policy does not deny non-SSL transport (`aws:SecureTransport = false`). |
 
 These read the `policy` of a resource: literal JSON, `jsonencode(...)`, or a `data "aws_iam_policy_document"`, also one that a module puts out. They can also be about the document itself (`DataResource.AwsIamPolicyDocument`).

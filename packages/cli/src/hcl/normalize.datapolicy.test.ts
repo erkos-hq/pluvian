@@ -65,6 +65,7 @@ describe('normalize — data.aws_iam_policy_document statement-block parsing', (
           resources: ['*'],
           notActions: [],
           principals: [],
+          notPrincipals: [],
           conditions: {},
         },
       ],
@@ -95,6 +96,29 @@ describe('normalize — data.aws_iam_policy_document statement-block parsing', (
     expect(p).toEqual({
       kind: 'parsed',
       statements: [expect.objectContaining({ notActions: ['kms:Decrypt'] })],
+    })
+  })
+
+  it('captures NotPrincipal, apart from the principals', () => {
+    const p = policyOf(
+      doc('notprincipal', [
+        {
+          effect: 'Allow',
+          actions: ['s3:GetObject'],
+          not_principals: [
+            { type: 'AWS', identifiers: ['arn:aws:iam::123456789012:root'] },
+          ],
+        },
+      ]),
+    )
+    expect(p).toEqual({
+      kind: 'parsed',
+      statements: [
+        expect.objectContaining({
+          principals: [],
+          notPrincipals: ['arn:aws:iam::123456789012:root'],
+        }),
+      ],
     })
   })
 

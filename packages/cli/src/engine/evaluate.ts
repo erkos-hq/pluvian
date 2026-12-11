@@ -1021,11 +1021,31 @@ function evalDenyIamWildcard(
   )
 }
 
+/** Whether a statement is about `Principal: "*"`, everyone. */
+const isForEveryone = (s: PolicyStatement): Answer =>
+  anyOf(s.principals.map((p) => textIs(p, '*')))
+
+/**
+ * Whether a statement with these `NotPrincipal` entries is about everyone not in
+ * them: one is there, and none is `*`, which leaves no one.
+ */
+const letsInAllBut = (notPrincipals: PolicyText[]): Answer => {
+  const leavesNoOne = anyOf(notPrincipals.map((p) => textIs(p, '*')))
+  return allOf(
+    anyOf(notPrincipals.map((p) => typeof p === 'string' || 'unknown')),
+    leavesNoOne === 'unknown' ? 'unknown' : !leavesNoOne,
+  )
+}
+
 /**
  * Flag an `Allow` statement with `Principal: "*"` (public access — everyone
  * can access the resource). CIS AWS: S3 bucket policies should not grant
  * public access. A `Deny` with `Principal: "*"` is fine (restrictive). What
  * is not known of the policy degrades to could-not-evaluate.
+ *
+ * So is an `Allow` with `NotPrincipal`. AWS means it for `Deny`, but takes it
+ * with `Allow` too, and then it lets in every principal not in the list,
+ * anonymous users too (IAM Access Analyzer, `ALLOW_WITH_NOT_PRINCIPAL`).
  */
 function evalDenyPublicPrincipal(
   _c: DenyPublicPrincipal,
@@ -1033,8 +1053,12 @@ function evalDenyPublicPrincipal(
 ): ConditionOutcome {
   return denyAllowing(
     r.policy,
-    (s) => anyOf(s.principals.map((p) => textIs(p, '*'))),
-    () => 'Allow statement grants access to Principal "*" (public)',
+    (s) => anyOf([isForEveryone(s), letsInAllBut(s.notPrincipals)]),
+    // Not the list itself: it can have the value of a sensitive variable.
+    (s) =>
+      isForEveryone(s) === true
+        ? 'Allow statement grants access to Principal "*" (public)'
+        : 'Allow with NotPrincipal grants access to every principal not in its list (public)',
     'principals',
   )
 }

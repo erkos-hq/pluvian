@@ -113,6 +113,14 @@ export interface PolicyStatement {
    * Allow statements (public access).
    */
   readonly principals: PolicyText[]
+  /**
+   * `NotPrincipal` entries, flattened as `principals` are. AWS means them for
+   * `Deny`, but takes them with `Allow` too, which then lets in every principal
+   * not in the list, anonymous users too. A `*` here is everyone. One that AWS
+   * may read otherwise, such as a `*` of another type, or a field with no one
+   * in it, is not known.
+   */
+  readonly notPrincipals: PolicyText[]
   /** `Condition` block, keyed by operator then key. Empty `{}` when absent. */
   readonly conditions: Record<string, Record<string, PolicyText[]>>
   /** It has a condition whose operator or key is not known. */

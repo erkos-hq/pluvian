@@ -40,6 +40,7 @@ import { toBool, toNumber } from './scalar'
 import { derived, withoutFiles } from './without-files'
 import { codeMask, CodeMask } from './code-mask'
 import {
+  canBe,
   conditionalIn,
   expressionIn,
   hasSign,
@@ -2549,6 +2550,54 @@ const principalsIn = (p: unknown): PolicyText[] =>
     ? Object.values(p).flatMap(textsOf)
     : textsOf(p)
 
+/** Whether a text of a policy is, or may be, `*`. */
+const mayBeAll = (text: PolicyText): boolean =>
+  typeof text === 'string' ? text === '*' : canBe(text.expr, '*')
+
+/** The types of principal that AWS has, other than `AWS`. */
+const OTHER_PRINCIPAL_TYPES: ReadonlySet<string> = new Set([
+  'Service',
+  'Federated',
+  'CanonicalUser',
+])
+
+/**
+ * A text of a `NotPrincipal`, of `type`, or by itself if that is undefined. A
+ * `*` is everyone, and leaves no one, by itself or of `AWS`. The provider writes
+ * a type as it is given: what AWS makes of a `*` of another type, or of any text
+ * of a type that AWS does not have, such as `*`, or of one that is not known, is
+ * not known. In JSON, a name that its expression works out is such a type.
+ */
+const notPrincipal = (
+  type: PolicyText | undefined,
+  text: PolicyText,
+): PolicyText =>
+  type === undefined ||
+  type === 'AWS' ||
+  (typeof type === 'string' &&
+    OTHER_PRINCIPAL_TYPES.has(type) &&
+    !mayBeAll(text))
+    ? text
+    : NOT_KNOWN
+
+/**
+ * The values of a `NotPrincipal` field, as `notPrincipal` takes them. One that
+ * is there with no one in it is not known. A `null` is none.
+ *
+ * By itself, AWS takes only `*`. When the provider makes a document of others,
+ * it reads any text there as `*`, whatever it says: any other is not known.
+ */
+const notPrincipalsIn = (p: unknown): PolicyText[] => {
+  if (p === null) return []
+  if (typeof p !== 'object' || Array.isArray(p)) {
+    return [p === '*' ? '*' : NOT_KNOWN]
+  }
+  const texts = Object.entries(p).flatMap(([type, v]) =>
+    textsOf(v).map((t) => notPrincipal(type, t)),
+  )
+  return texts.length > 0 ? texts : [NOT_KNOWN]
+}
+
 /** The `Condition` of a statement, as operator → key → values. */
 function jsonConditions([condition, ...more]: unknown[]): Pick<
   PolicyStatement,
@@ -2594,6 +2643,7 @@ function jsonStatement(so: unknown): PolicyStatement {
     // An item of it is there, whatever it says.
     notActions: field('notaction', toStrList),
     principals: field('principal', principalsIn),
+    notPrincipals: field('notprincipal', notPrincipalsIn),
     ...jsonConditions(under(so, 'condition')),
   }
 }
@@ -2661,6 +2711,7 @@ const ANY_STATEMENT: PolicyStatement = {
   resources: [NOT_KNOWN],
   notActions: [NOT_KNOWN],
   principals: [NOT_KNOWN],
+  notPrincipals: [NOT_KNOWN],
   conditions: {},
   unknownConditions: true,
 }
@@ -2715,6 +2766,39 @@ function documentConditions(
   }
 }
 
+/**
+ * The `not_principals` blocks of a statement, read as `notPrincipalsIn` reads
+ * JSON. The provider writes the only block, if it is of the type `*` for `*`
+ * alone, as a bare `*`.
+ */
+function documentNotPrincipals(
+  statement: Record<string, unknown>,
+  scope: Scope,
+): PolicyText[] {
+  const blocks = ruleBlocks(statement, 'not_principals', scope, () => true)
+  return blocks.flatMap(({ content, maybe }) => {
+    const type = Object.hasOwn(content, 'type')
+      ? policyText(strictly(content.type, scope))
+      : NOT_KNOWN
+    // One that is an item of a written list is there, whatever it says. Only a
+    // `*` matters: one that can be that is not known.
+    const who = textsIn(content, 'identifiers', scope).map((t) =>
+      Array.isArray(content.identifiers) &&
+      !mayBeAll(t) &&
+      typeof t !== 'string'
+        ? t.expr
+        : t,
+    )
+    const bare =
+      blocks.length === 1 && type === '*' && who.length === 1 && who[0] === '*'
+    const texts =
+      who.length > 0
+        ? who.map((t) => notPrincipal(bare ? undefined : type, t))
+        : [NOT_KNOWN]
+    return maybe ? texts.map(perhaps) : texts
+  })
+}
+
 /** One `statement` block of a document. */
 function documentStatement(
   { content, maybe }: RuleBlock,
@@ -2740,6 +2824,7 @@ function documentStatement(
         return b.maybe ? who.map(perhaps) : who
       },
     ),
+    notPrincipals: documentNotPrincipals(content, scope),
     ...documentConditions(content, scope),
     ...(maybe && { maybe }),
   }

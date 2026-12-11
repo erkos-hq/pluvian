@@ -92,7 +92,7 @@ Covers network exposure, encryption at rest, IAM least-privilege, audit logging,
 - **Severity:** ✗ block
 - **Resources:** `aws_iam_policy`, `aws_iam_role_policy`, `aws_iam_user_policy`
 - **Conditions:**
-  - Deny `Principal: "*"` on an Allow statement (public access)
+  - Deny `Principal: "*"`, or a `NotPrincipal` without `*`, on an Allow statement (public access)
 - **Message:** IAM policies must not grant access to Principal "*"
 - **Rationale:** Common control: no public access — NIST AC-3
 - **Framework mapping (derived):** NIST AC-3

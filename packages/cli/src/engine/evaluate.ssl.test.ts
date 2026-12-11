@@ -36,6 +36,7 @@ const stmt = (s: {
   resources: s.resources ?? [],
   notActions: [],
   principals: [],
+  notPrincipals: [],
   conditions: s.conditions ?? {},
 })
 
