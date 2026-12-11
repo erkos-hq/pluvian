@@ -52,7 +52,8 @@ export interface IngressRule {
   readonly fromPort: NormalizedValue
   readonly toPort: NormalizedValue
   readonly cidrBlocks: NormalizedValue[]
-  /** AWS only: all traffic (`-1`) opens every port, whatever the ports say. */
+  /** All traffic (`-1`, `all`) opens every port, whatever the ports say. One
+   *  that is not known is here for AWS only (`withProtocol`). */
   readonly protocol?: NormalizedValue
   /** A network ACL entry's number: the lowest that matches the traffic decides. */
   readonly ruleNumber?: NormalizedValue

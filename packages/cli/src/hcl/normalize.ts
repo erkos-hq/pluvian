@@ -679,7 +679,7 @@ function resolveValue(
 }
 
 /**
- * Resolve a list of raw cidr/source-range values to `NormalizedValue[]`,
+ * Resolve a list of raw cidr/source-range or port values to `NormalizedValue[]`,
  * spreading any list-yielding result (a whole-list ref or a `concat`/`toset`/
  * `flatten` function call) into individual entries. Each raw entry may be a
  * scalar cidr, a sole ref to a list of cidrs, or a function-call string that
@@ -708,7 +708,11 @@ function resolveCidrList(
       }
     }
     for (const c of list) {
-      const value = resolveValue(c, scope)
+      // What the list holds may be written by the caller of the module.
+      const value =
+        strict && canBeCallers(c, scope)
+          ? toValue(c)
+          : resolveValue(c, scope, undefined, strict)
       // `flatten(local.lists)`: an entry can be a list again. Not known.
       out.push(
         listIn(value) ? { kind: 'unresolved', expr: String(raw) } : value,
@@ -1073,10 +1077,11 @@ export function mergeProviderRegions(
 }
 
 /**
- * The sources in these arguments of a rule. One that is left out, or `null`
- * there, has none. One that is there and `undefined` is not known (`RuleBlock`).
+ * The values in these arguments of a rule: its sources, or its ports. One that is
+ * left out, or `null` there, has none. One that is there and `undefined` is not
+ * known (`RuleBlock`).
  */
-const sourcesIn = (
+const valuesIn = (
   o: Record<string, unknown>,
   names: readonly string[],
   scope: Scope,
@@ -1105,6 +1110,26 @@ const protocolIn = (
 ): Pick<IngressRule, 'protocol'> =>
   Object.hasOwn(o, name) ? { protocol: strictly(o[name], scope) } : {}
 
+/**
+ * The protocols without ports, by name and by number: ICMP, for ping, and those
+ * of a tunnel or a VPN. Not every one there is: another is read by its ports,
+ * and so is a typo.
+ */
+const NO_PORTS = new Set(
+  'icmp 1 icmpv6 ipv6-icmp 58 gre 47 esp 50 ah 51 ipip 4 94'.split(' '),
+)
+
+/**
+ * Without the rules for a protocol that has no ports, which open none: where
+ * others have a port, they have a type and a code of ICMP, or every port.
+ */
+const withPorts = (rules: IngressRule[]): IngressRule[] =>
+  rules.filter(
+    ({ protocol }) =>
+      protocol?.kind !== 'literal' ||
+      !NO_PORTS.has(String(protocol.value).toLowerCase()),
+  )
+
 /** One `ingress` or `egress` block, or an `aws_security_group_rule`. */
 const mapIngressObj = (
   o: Record<string, unknown>,
@@ -1112,7 +1137,7 @@ const mapIngressObj = (
 ): IngressRule => ({
   fromPort: resolveValue(o.from_port, scope),
   toPort: resolveValue(o.to_port, scope),
-  cidrBlocks: sourcesIn(o, ['cidr_blocks', 'ipv6_cidr_blocks'], scope),
+  cidrBlocks: valuesIn(o, ['cidr_blocks', 'ipv6_cidr_blocks'], scope),
   ...protocolIn(o, 'protocol', scope),
 })
 
@@ -1129,8 +1154,9 @@ const groupRules = (
 
 /**
  * AWS wants a source in every network ACL entry, and in every rule that is a
- * resource. One that sets none of `names` is a part of a rule, in an override
- * file, or a reference to one (`ingress = [local.deny]`): it is not known.
+ * resource. So do Azure and GCP in every rule. One that sets none of `names` is a
+ * part of a rule, in an override file, or a reference to one (`ingress =
+ * [local.deny]`): it is not known.
  */
 const withSource = (
   rule: IngressRule,
@@ -1388,7 +1414,7 @@ function collectionOf(forEach: unknown, scope: Scope): unknown {
   return list ?? resolveRaw(forEach, scope)
 }
 
-/** One `ingress` or `egress` block, written or made by a `dynamic` one. */
+/** One block that is a rule (`ingress`, `allow`), written or made by a `dynamic` one. */
 interface RuleBlock {
   /**
    * What an element of the `dynamic` leaves out, or gives as `null`, is
@@ -1402,7 +1428,7 @@ interface RuleBlock {
 }
 
 /**
- * The `<name> { ... }` blocks (name is 'ingress' or 'egress'), and those of
+ * The `<name> { ... }` blocks (name is 'ingress' or 'allow', say), and those of
  * `dynamic "<name>" { content { ... } }`. When the `for_each` collection
  * resolves (via scope) to a concrete list/map of literals, the block is
  * EXPANDED — one per element, with `<iterator>.value` references substituted —
@@ -1462,7 +1488,7 @@ const ruleResource = (
     {
       fromPort: resolveValue(block.from_port, scope),
       toPort: resolveValue(block.to_port, scope),
-      cidrBlocks: sourcesIn(block, ['cidr_ipv4', 'cidr_ipv6'], scope),
+      cidrBlocks: valuesIn(block, ['cidr_ipv4', 'cidr_ipv6'], scope),
       ...protocolIn(block, 'ip_protocol', scope),
     },
     block,
@@ -1500,7 +1526,7 @@ function naclIngress(
     const rule: IngressRule = {
       fromPort: strictly(o.from_port, scope),
       toPort: strictly(o.to_port, scope),
-      cidrBlocks: sourcesIn(o, ACL_SOURCES, scope, true),
+      cidrBlocks: valuesIn(o, ACL_SOURCES, scope, true),
       ...protocolIn(o, 'protocol', scope),
       ruleNumber: strictly(o.rule_no ?? o.rule_number, scope),
       ...((maybe || verb.kind === 'unresolved') && { maybe: true as const }),
@@ -1522,13 +1548,9 @@ const isNacl = (type: string): boolean =>
   type === AwsResource.NetworkAcl ||
   type === AwsResource.DefaultNetworkAcl
 
-/** A literal (non-interpolated) string, or undefined. */
-const litStr = (v: unknown): string | undefined =>
-  typeof v === 'string' && !isInterpolated(v) ? v : undefined
-
 // Azure "any source" sentinels — all mean the public internet. Normalized
 // to the CIDR the cloud-neutral `denyIngress` already recognizes.
-const AZURE_ANY_SOURCE = new Set(['*', 'Internet', '0.0.0.0/0'])
+const AZURE_ANY_SOURCE = new Set(['*', 'internet', 'any', '0.0.0.0/0'])
 
 /** Parse a port spec ("22", "*", "80-90") to a pair (Azure + GCP share this). */
 function parsePortRange(r: string): { from: number; to: number } | undefined {
@@ -1544,46 +1566,98 @@ function parsePortRange(r: string): { from: number; to: number } | undefined {
   return Number.isFinite(n) ? { from: n, to: n } : undefined
 }
 
+/** The ports of an Azure or GCP rule. `without` is for one that names none. */
+const portsOf = (
+  specs: NormalizedValue[],
+  without: NormalizedValue,
+): Pick<IngressRule, 'fromPort' | 'toPort'>[] =>
+  (specs.length > 0 ? specs : [without]).map((spec) => {
+    const pair =
+      spec.kind === 'literal' ? parsePortRange(String(spec.value)) : undefined
+    return pair
+      ? {
+          fromPort: { kind: 'literal', value: pair.from },
+          toPort: { kind: 'literal', value: pair.to },
+        }
+      : { fromPort: spec, toPort: spec }
+  })
+
+/**
+ * The `<name> { ... }` blocks of Azure or GCP as rules, with `read` for one of
+ * them. All is read strictly: any part of a rule can make it no opening.
+ */
+const rulesIn = (
+  block: Record<string, unknown>,
+  name: string,
+  scope: Scope,
+  read: (o: Record<string, unknown>) => IngressRule[],
+): IngressRule[] =>
+  ruleBlocks(block, name, scope, () => true).flatMap((b) =>
+    read(b.content).map((r) => (b.maybe ? { ...r, maybe: true } : r)),
+  )
+
+/**
+ * A rule of Azure or GCP with the protocol in `o`. One that is not known may
+ * have no ports, if the rule is for every port. It is not stored as not known:
+ * that would mean it may be all traffic, as in AWS, whatever the ports say.
+ */
+function withProtocol(
+  rule: IngressRule,
+  o: Record<string, unknown>,
+  scope: Scope,
+): IngressRule {
+  const { protocol } = protocolIn(o, 'protocol', scope)
+  if (protocol?.kind === 'literal') return { ...rule, protocol }
+  const isPort = (v: NormalizedValue, port: number): boolean =>
+    v.kind === 'literal' && v.value === port
+  return protocol && isPort(rule.fromPort, 0) && isPort(rule.toPort, 65535)
+    ? { ...rule, maybe: true }
+    : rule
+}
+
+const AZURE_PORTS = ['destination_port_ranges', 'destination_port_range']
+const AZURE_SOURCES = ['source_address_prefixes', 'source_address_prefix']
+
 /**
  * Map one Azure NSG rule to the cloud-neutral ingress model. Only
- * `Inbound` + `Allow` rules are ingress; a `*`/`Internet` source becomes
- * `0.0.0.0/0` so the shared `denyIngress` condition works unchanged.
+ * `Inbound` + `Allow` rules are ingress, and one that may be something else is a
+ * `maybe`; a `*`/`Internet` source becomes `0.0.0.0/0` so the shared
+ * `denyIngress` condition works unchanged.
  */
 function azureRuleToIngress(
   o: Record<string, unknown>,
   scope: Scope,
 ): IngressRule[] {
-  if (litStr(o.direction) !== 'Inbound' || litStr(o.access) !== 'Allow')
-    return []
+  const says = (name: string, value: string): boolean | undefined => {
+    const v = strictly(o[name], scope)
+    return v.kind === 'literal'
+      ? String(v.value).toLowerCase() === value
+      : undefined
+  }
+  const opens = [says('direction', 'inbound'), says('access', 'allow')]
+  if (opens.includes(false)) return []
 
-  const srcRaw = o.source_address_prefixes ?? o.source_address_prefix
-  const sources = (Array.isArray(srcRaw) ? srcRaw : [srcRaw]).filter(
-    (s) => s !== undefined,
+  const cidrBlocks = valuesIn(o, AZURE_SOURCES, scope, true).map(
+    (v): NormalizedValue =>
+      v.kind === 'literal' &&
+      AZURE_ANY_SOURCE.has(String(v.value).toLowerCase())
+        ? { kind: 'literal', value: '0.0.0.0/0' }
+        : v,
   )
-  const cidrBlocks = sources.map((s): NormalizedValue => {
-    const v = resolveValue(s, scope)
-    return v.kind === 'literal' &&
-      typeof v.value === 'string' &&
-      AZURE_ANY_SOURCE.has(v.value)
-      ? { kind: 'literal', value: '0.0.0.0/0' }
-      : v
-  })
-
-  const portRaw = o.destination_port_ranges ?? o.destination_port_range
-  const ports = Array.isArray(portRaw) ? portRaw : [portRaw]
-  return ports.map((p): IngressRule => {
-    const s = litStr(p)
-    const pair = s !== undefined ? parsePortRange(s) : undefined
-    if (pair)
-      return {
-        fromPort: { kind: 'literal', value: pair.from },
-        toPort: { kind: 'literal', value: pair.to },
-        cidrBlocks,
-      }
-    const un = resolveValue(p, scope)
-    return { fromPort: un, toPort: un, cidrBlocks }
-  })
+  // Azure wants a port: without one, this is a part of a rule (`withSource`).
+  return portsOf(valuesIn(o, AZURE_PORTS, scope, true), {
+    kind: 'unresolved',
+    expr: AZURE_PORTS[0]!,
+  }).map((p) => ({
+    ...withSource(withProtocol({ ...p, cidrBlocks }, o, scope), o, [
+      ...AZURE_SOURCES,
+      'source_application_security_group_ids',
+    ]),
+    ...(opens.includes(undefined) && { maybe: true as const }),
+  }))
 }
+
+const GCP_SOURCES = ['source_ranges', 'source_tags', 'source_service_accounts']
 
 /**
  * Map a `google_compute_firewall` to the cloud-neutral ingress model. Only
@@ -1595,41 +1669,23 @@ function gcpFirewallToIngress(
   block: Record<string, unknown>,
   scope: Scope,
 ): IngressRule[] {
-  const direction = litStr(block.direction) ?? 'INGRESS'
-  if (direction !== 'INGRESS') return []
+  // One that is not known is for ingress: only that can have `source_ranges`.
+  const direction = strictly(block.direction, scope)
+  if (direction.kind === 'literal' && direction.value !== 'INGRESS') return []
 
-  const srcRaw = Array.isArray(block.source_ranges) ? block.source_ranges : []
-  const cidrBlocks = resolveCidrList(srcRaw, scope)
-
-  const allows = Array.isArray(block.allow) ? block.allow : []
-  const out: IngressRule[] = []
-  for (const a of allows) {
-    const ao = asObject(a)
-    const ports = Array.isArray(ao.ports) ? ao.ports : []
-    if (ports.length === 0) {
-      out.push({
-        fromPort: { kind: 'literal', value: 0 },
-        toPort: { kind: 'literal', value: 65535 },
-        cidrBlocks,
-      })
-      continue
-    }
-    for (const p of ports) {
-      const s = litStr(p)
-      const pair = s !== undefined ? parsePortRange(s) : undefined
-      if (pair)
-        out.push({
-          fromPort: { kind: 'literal', value: pair.from },
-          toPort: { kind: 'literal', value: pair.to },
-          cidrBlocks,
-        })
-      else {
-        const un = resolveValue(p, scope)
-        out.push({ fromPort: un, toPort: un, cidrBlocks })
-      }
-    }
-  }
-  return out
+  const cidrBlocks = valuesIn(block, ['source_ranges'], scope, true)
+  return rulesIn(block, 'allow', scope, (o) =>
+    portsOf(valuesIn(o, ['ports'], scope, true), {
+      kind: 'literal',
+      value: '*',
+    }).map((p) =>
+      withSource(
+        withProtocol({ ...p, cidrBlocks }, o, scope),
+        block,
+        GCP_SOURCES,
+      ),
+    ),
+  )
 }
 
 function ingressFor(
@@ -1659,10 +1715,10 @@ function ingressFor(
   if (isNacl(type)) return naclIngress(type, block, scope, 'allow')
   if (type === AzureResource.NetworkSecurityRule)
     return azureRuleToIngress(block, scope)
-  if (type === AzureResource.NetworkSecurityGroup) {
-    const rules = Array.isArray(block.security_rule) ? block.security_rule : []
-    return rules.flatMap((r) => azureRuleToIngress(asObject(r), scope))
-  }
+  if (type === AzureResource.NetworkSecurityGroup)
+    return rulesIn(block, 'security_rule', scope, (o) =>
+      azureRuleToIngress(o, scope),
+    )
   if (type === GcpResource.ComputeFirewall)
     return gcpFirewallToIngress(block, scope)
   return groupRules(block, 'ingress', scope)
@@ -2909,12 +2965,12 @@ function normalizeOne(
     instanceKey,
     providerAlias,
     providerRegion,
-    ingress: ingressFor(type, block, scope),
+    ingress: withPorts(ingressFor(type, block, scope)),
     denied:
       block && isNacl(type)
         ? naclIngress(type, block, scope, 'deny')
         : undefined,
-    egress: egressFor(type, block, scope),
+    egress: withPorts(egressFor(type, block, scope)),
     tags: tagsOf(type, block, scope, pd),
     attributes: extracted.attributes,
     lists: extracted.lists,

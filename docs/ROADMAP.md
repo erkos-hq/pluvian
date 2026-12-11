@@ -1020,29 +1020,31 @@ own-the-WASM future mitigation.
   `!` and parentheses, `undecided` (`call-args.ts`) puts the unknown in the
   place of any other, also in a `merge` or a text. And where such a conditional
   would decide something new, the module it is given to does not read it: in the
-  entries of a network ACL, for the protocol of a rule, in a list that a function
-  gives to a `dynamic` block, below a joined condition, and by way of a local of
-  the module (`strict`, `normalize.ts`). Where it reads a list that way, this
-  holds for each conditional in it, as it cannot be seen whose it is. Precision:
-  `on = var.a && var.b`, with both known, is could-not-evaluate in the module;
-  `settleCondition` in the caller's scope would settle it.
+  entries of a network ACL, in the rules of Azure and GCP, for the protocol of a
+  rule, in a list that a function gives to a `dynamic` block, below a joined
+  condition, and by way of a local of the module (`strict`, `normalize.ts`).
+  Where it reads a list that way, this holds for each conditional in it, as it
+  cannot be seen whose it is. Precision: `on = var.a && var.b`, with both known,
+  is could-not-evaluate in the module; `settleCondition` in the caller's scope
+  would settle it.
   - **New in 2.5.1, a silent false pass, LOW:** through two modules, the one in
     the middle decides a conditional it was given with its own variable
     (`soleRef`), and passes on a plain `"deny"`. An entry of a network ACL in the
     inner module then closes a port that can be open. This was a violation,
-    since pluvian did not read the numbers of the entries. A joined condition of
-    the inner module can pass in the same way, which was could-not-evaluate, and
-    so can a list in `toset(…)` for a `dynamic` block of a security group. The
-    other way round, it can be a false violation. It takes a conditional that
-    pluvian does not settle in the root (for a variable without a default, a data
-    source, the workspace, or a branch such as `tonumber(…)`), and a variable or a
-    local of the same name in the middle module that it can read. None of 702
-    calls of local modules in public repos has this shape. A text without a
-    conditional (`no = "${var.base}0"`), in a list or through two modules, is also
-    read with the module's own `base`, and can close a port. Fix: mark the
-    argument, as `argumentFromOutside` does, and read it strictly. Making it
-    unknown for every rule was tried: it loses violations of the corpus, which are
-    right only by luck.
+    since pluvian did not read the numbers of the entries. The same holds for the
+    rules of Azure and GCP, whose ports and sources were not read. A joined
+    condition of the inner module can pass in the same way, which was
+    could-not-evaluate, and so can a list in `toset(…)` for a `dynamic` block of
+    a security group. The other way round, it can be a false violation. It takes
+    a conditional that pluvian does not settle in the root (for a variable
+    without a default, a data source, the workspace, or a branch such as
+    `tonumber(…)`), and a variable or a local of the same name in the middle
+    module that it can read. None of 702 calls of local modules in public repos
+    has this shape. A text without a conditional (`no = "${var.base}0"`), in a
+    list or through two modules, is also read with the module's own `base`, and
+    can close a port. Fix: mark the argument, as `argumentFromOutside` does, and
+    read it strictly. Making it unknown for every rule was tried: it loses
+    violations of the corpus, which are right only by luck.
 - **Literal-name association by cloud identifier** — OPEN. The literal link
   (`bucket = "data"` → `aws_s3_bucket.data`) compares the literal with the
   parent's Terraform LABEL. Comparing it with the parent's identifier
@@ -1404,8 +1406,11 @@ own-the-WASM future mitigation.
   override's attributes. A weak value set only in the override is still
   flagged, on the override's entry, but the original reads as if the
   attribute were left out (under `.couldNotEvaluateWhenLeftOut`, its reason
-  says so). Fix: merge override blocks into their originals before
-  normalizing.
+  says so). An override that changes a network rule is could-not-evaluate in all
+  three clouds, for what it leaves out (Azure and GCP since 2.5.1). Still a
+  **silent false pass**: an override that only gives a Google firewall other
+  `source_ranges`, as it has no `allow` block. Fix: merge override blocks into
+  their originals before normalizing.
 - **SARIF and JSON output keep control characters** — OPEN, pre-existing
   (step 8e2's security gate). `JSON.stringify` escapes only C0 characters;
   C1, DEL, bidirectional controls, U+2028 and tag characters in a resource
@@ -1482,24 +1487,20 @@ How to read them on `main`:
   kept for the redesign.
 - Triage into the list above is part of the restart.
 
-- **Azure NSG rule `access` / `direction` read only as literal text** — **not fixed on `main`; fixed only on the archive tag**, was a **silent false pass** (pre-existing, found by the
-  7c security gate). `azureRuleToIngress` skipped any rule whose `access` /
-  `direction` was not literally `"Allow"` / `"Inbound"`, so the common
-  `for_each` shape (`access = each.value.access`) allowing SSH from anywhere
-  passed `denyIngress`. **As built on the archive tag:** both resolve like any value (so does
-  `destination_port_range`); a known non-inbound or non-allow rule opens
-  nothing; an unknown one marks its ingress rules `admitsUnknown`, so a
-  matching port and source is could-not-evaluate (another port or a private
-  source still passes). Fixture: `azure-nsg-resolved-access`.
-- **GCP firewall `source_ranges` that needs resolving is no source at all**
-  — OPEN, a **silent false pass** (pre-existing, found by the 7c security
-  gate round 3). `normalize.ts` reads `source_ranges` only as a literal
-  array: `source_ranges = var.ranges` (with or without a default),
-  `local.ranges`, `concat(["10.0.0.0/8"], var.extra)` or
-  `each.value.ranges` yields no sources, so `denyIngress(Port.SSH)` — the
-  shipped `cis-gcp` §4.6 rule — passes a firewall open to `0.0.0.0/0`. Fix:
-  resolve a non-array value as `resolveCidrList([raw])` does for AWS, so an
-  unresolved one is could-not-evaluate. Next after 2.5.0's step 7c.
+- ✅ **Azure NSG rule `access` / `direction` read only as literal text** — DONE
+  (2.5.1; `azureRuleToIngress`, `normalize.ts`). A silent false pass:
+  a rule whose `access` or `direction` was not literally `"Allow"` or
+  `"Inbound"` was skipped, so `access = each.value.access` with SSH open to
+  everyone passed `denyIngress`. Both are resolved now, as are the ports and
+  the sources. A rule that may be something else is a `maybe`: could-not-evaluate
+  where it would open a port.
+- ✅ **GCP firewall `source_ranges` that needs resolving is no source at all**
+  — DONE (2.5.1; `gcpFirewallToIngress`, `normalize.ts`). A silent false pass:
+  `source_ranges = var.ranges`, `local.ranges`, `concat(…)` or
+  `each.value.ranges` yielded no sources, so the shipped `cis-gcp` §4.6 rule
+  passed a firewall open to `0.0.0.0/0`. They are read by `valuesIn`, like the
+  sources of AWS. In the dogfood repos this found SSH open by default in
+  `fabric-net-firewall`.
 - **A resource ref inside a function call names nothing** — OPEN, a
   **silent false pass** (pre-existing, found by both 7c gates round 3). A
   `via` such as `user = lower(aws_iam_user.a.name)`, `try(…, null)` or
@@ -1607,24 +1608,20 @@ How to read them on `main`:
   and `vpc_security_group_ids = toset(local.sgs)` passes `denyIfSharedWith`
   (the direct forms are could-not-evaluate and a violation). Fix: resolve
   each item with `resolveValue`, as `resolveCidrList` does.
-- **Azure NSG `dynamic "security_rule"` opens no ingress** — OPEN, a
-  **silent false pass** (pre-existing; found by the 7c quality gate round
-  4). `normalize.ts` reads only inline `security_rule` blocks, so a dynamic
-  rule allowing SSH from `*` passes `denyIngress` — the other common Azure
-  shape besides the `for_each` one the archive tag fixed. Fix: expand it as AWS
-  `dynamic "ingress"` is (`ruleBlocks`), a block that may not exist as a
-  `maybe`. The 7c test gate round 26 found the same for a
-  `google_compute_firewall` `dynamic "allow"` (n01, `main` too): never read, it
-  passes `denyIngress`. (Also for an `aws_network_acl` `dynamic "ingress"`,
-  which is read since 2.5.1.)
+- ✅ **Azure `dynamic "security_rule"` and GCP `dynamic "allow"` open no
+  ingress** — DONE (2.5.1; `rulesIn`, `normalize.ts`). A silent false pass:
+  only the written blocks were read. They are expanded as AWS `dynamic
+  "ingress"` is (`ruleBlocks`), and have the same limits.
 - **An `ingress` or `egress` written as an attribute is never read** —
   OPEN, a **silent false pass** (pre-existing, `main` too; 7c quality gate
   round 26 F3, security gate round 26). `ruleBlocks` reads only a list of
   blocks, so `ingress = local.rules`, `ingress = var.rules` or `ingress =
   concat(local.rules, var.extra)` on an `aws_security_group`, with port 22
-  open to `0.0.0.0/0`, passes `denyIngress`; `egress` likewise. Fix: resolve
-  a reference to its objects and read them with the collection's writer;
-  one that does not resolve is an unresolved rule (could-not-evaluate).
+  open to `0.0.0.0/0`, passes `denyIngress`; `egress` likewise, and
+  `security_rule = var.rules` or `[for …]` on an
+  `azurerm_network_security_group`. Fix: resolve a reference to its objects and
+  read them with the collection's writer; one that does not resolve is an
+  unresolved rule (could-not-evaluate).
 - **A Lambda `environment { variables = <reference> }` is no env-var map**
   — OPEN, a **silent false pass** (pre-existing, `main` too; 7c security
   gate round 26). `variables = local.vars` with `vars = { DB_PASSWORD =
@@ -1700,8 +1697,7 @@ How to read them on `main`:
   an unknown item would make a maybe block with a bad value a violation
   (`judgeEach`: a violation wins), not could-not-evaluate. Fix: carry "may
   not exist" on the value, and judge both outcomes — a violation only when
-  the absent outcome is one too. Recommended next, with the GCP
-  `source_ranges` item.
+  the absent outcome is one too.
 - **A literal in parentheses holding a backslash escape or a heredoc** —
   OPEN (pre-existing on `main`; 7c security gate round 6).
   `password = ("hunter\"2")` and `password = (<<EOT … EOT)` stay unresolved,
@@ -1859,10 +1855,12 @@ How to read them on `main`:
   since round 12 the text default `"0"` of a `string` variable does the same
   (`main` flagged it), and a conditional over a `string` default does too.
   `docs/specs/02-spec-dsl.md` says such cases "correctly remain could not
-  evaluate", which holds only for a variable with no default. Fix: read the
-  auto-loaded files in Terraform's order and use their values (through the
-  declared type); a variable an explicit `-var-file` or `TF_VAR_` may set
-  stays a documented gap.
+  evaluate", which holds only for a variable with no default. Since 2.5.1 this
+  also hides an open port if a protocol has the default `icmp` and the file says
+  `tcp`, and the same for the ports, sources and direction of an Azure or GCP
+  rule. Fix: read the auto-loaded files in Terraform's order and use their
+  values (through the declared type); a variable an explicit `-var-file` or
+  `TF_VAR_` may set stays a documented gap.
 - **`flatten` keeps a reference to a list** — OPEN, a **silent false pass**,
   LOW (pre-existing). With `lists = [var.extra]`, `public_access_cidrs =
   flatten(local.lists)` passes `listContains`, whatever `var.extra` has: what is
@@ -1881,26 +1879,21 @@ How to read them on `main`:
   "allow.ports", "443")` passes. The scalar path adds an unknown item for
   such a block; the nested-list merge does not. Fix: mark the merged list
   as holding an unknown item.
-- **A GCP firewall's `ports` from a variable is no ports** — OPEN, LOW (a
-  false violation; pre-existing; 7c quality gate round 13). `allow { ports =
-  var.https }` reads as no ports, which means all ports, so it fails
-  `denyIngress(Port.SSH)`. Fix: resolve the list (`resolveListExpr`), and
-  could-not-evaluate when it does not resolve — with the `source_ranges`
-  item.
+- ✅ **A GCP firewall's `ports` from a variable is no ports** — DONE (2.5.1;
+  `portsOf`, `normalize.ts`). A false violation: `allow { ports = var.https }`
+  read as no ports, which means all ports. The list is resolved now, and
+  could-not-evaluate when it is not known.
 - ✅ **"All traffic" network rules pass `denyIngress`** — DONE (2.5.1;
   `portInRange` and `closedFirst`, `evaluate.ts`). A silent false pass in
   shipped presets: a protocol of `-1` or `all` opens every port in AWS, and its
   ports are written 0 to 0. What is left:
-  - **A rule for ping opens port 22** — OPEN, a **false violation** in shipped
-    presets (pre-existing; recommended next). `allow { protocol = "icmp" }` in a
-    `google_compute_firewall` has no ports, which is read as every port, so a
-    rule that only allows ping is "port 22 open" (`cisGcp`). The same for an
-    `azurerm_network_security_rule` with `protocol = "Icmp"` and `*` for the
-    ports, and in AWS for `protocol = "icmp"` from 0 to 255, which are types and
-    codes, not ports. Fix: a protocol without ports (ICMP, and others such as
-    GRE or ESP) opens none, in all three clouds; GCP and Azure rules need
-    their protocol in `IngressRule` first. To decide with it: a range of UDP
-    ports is "port 22 open" too, though SSH is reached over TCP.
+  - ✅ **A rule for ping opens port 22** — DONE (2.5.1; `withPorts` and
+    `withProtocol`, `normalize.ts`). A false violation in shipped presets, in
+    all three clouds: a protocol without ports (ICMP, ESP, AH, GRE, IPIP) opens
+    none now. Decided with it: a range of UDP ports stays a violation, as CIS
+    for AWS names UDP for the admin ports. What is left, LOW: other protocols
+    without ports (OSPF, VRRP, IGMP), which are given by number, are still read
+    by their ports.
   - **The sources of an `aws_security_group_rule` from an element are
     could-not-evaluate** — OPEN, precision, and common: `for_each =
     local.rules` with `cidr_blocks = each.value.cidr_blocks`. They passed
@@ -1955,7 +1948,17 @@ How to read them on `main`:
     by comparing a variable with its default as it is written, where its `type`
     makes something else of that (`var.n == "3"` for a `number` with `default =
     "3"`, which is false). Two more come through modules: see "New in 2.5.1" in
-    "Compound module-call arguments in the caller's scope".
+    "Compound module-call arguments in the caller's scope". The same ways make a
+    pass of any rule in all three clouds whose protocol is read as `icmp` and is
+    `tcp`, and of an Azure or GCP rule whose direction, access, ports or sources
+    are read wrongly. Also: a `for_each` over an object whose fields all come from
+    `optional(…, default)` counts as empty.
+  - **A very large set of rules fills the memory** — OPEN, LOW (found by the
+    security gate; AWS before 2.5.1 too). Each element of a `dynamic` block gets a
+    rule for each of its ports, so a file of 47 KB with 6,000 elements and 6,000
+    ports ends the process. Fix: above a limit, one rule that is not known.
+  - **A Google firewall with `disabled = true` counts** — OPEN, LOW, a false
+    violation (pre-existing).
   - **The order of Azure and GCP rules is not read** — OPEN, LOW (a false
     violation; pre-existing). A `Deny` or `deny` rule with a lower `priority`
     closes a port before a later one opens it. Fix: as for network ACLs.
@@ -2015,13 +2018,13 @@ How to read them on `main`:
   `denyEgress` look for `0.0.0.0/0` and `::/0`, so `["0.0.0.0/1",
   "128.0.0.0/1"]` and `2000::/3` (all public IPv6 addresses) pass. The other way
   round, a network ACL that denies the two halves before it allows `0.0.0.0/0`
-  is a false violation. Fix: decide
-  how wide a network may be; a rule could say so.
+  is a false violation. Nor do they know other ways to write everyone: `0.0.0.0`,
+  `/0` and `1.2.3.4/0` as an Azure source. Fix: decide how wide a network may be;
+  a rule could say so.
 - ✅ **`aws_security_group_rule` with a list variable for `cidr_blocks` has no
   sources** — DONE (2.5.1, with "All traffic" above). A silent false pass:
   `cidr_blocks = var.cidrs` passed, whatever the variable had. The rule is now
-  read as an inline `ingress {}` block is (`mapIngressObj`). GCP
-  `source_ranges` has the same bug (OPEN above).
+  read as an inline `ingress {}` block is (`mapIngressObj`).
 - **`data "aws_iam_policy_document"` reads unknowns as safe** — OPEN, a
   **silent false pass** (pre-existing; 7c security gate round 12, HIGH;
   recommended next). `policyFromStatements` reads the block with no scope:

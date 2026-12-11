@@ -54,6 +54,10 @@ Grouped by what they check. The first argument is often a typed enum (`Port`, `A
 
 An AWS rule for all traffic (a `protocol` or `ip_protocol` of `"-1"` or `"all"`) opens every port, whatever its `from_port` and `to_port` say. The entries of an `aws_network_acl` count in the order of their numbers: one that allows a port opens nothing if an earlier one denies it. If that earlier one is an `aws_network_acl_rule`, the result is "could not evaluate".
 
+A rule for a protocol without ports opens none, in all three clouds: ICMP (ping), ESP, AH, GRE and IPIP. A rule for any other protocol is read by its ports, also one for UDP.
+
+If the protocol is not known, an Azure or GCP rule for every port is "could not evaluate". So is an AWS rule for other ports than the denied one, as it may be for all traffic.
+
 ### Attributes — boolean / presence / value
 
 | Method                          | Fires when                                                                                  |
