@@ -212,12 +212,10 @@ root.
   has no `terraform` block had an empty file name. It is now `.`, also in the JSON
   and SARIF reports.
 
-**Before you upgrade:** a check can newly fail where a root has no `terraform` block,
-also when its backend is in a `.tf.json` file, which pluvian does not read. Give the
-root a `terraform` block with its backend (moved there from a `.tf.json` file, if it
-is in one) and, where your rules ask for them, its versions: a root with such a block
-is asked for those too. An ignore comment cannot waive this finding, as there is no
-block to put it on.
+**Before you upgrade:** a check can newly fail where a root has no `terraform` block.
+Give the root a `terraform` block with its backend and, where your rules ask for them,
+its versions: a root with such a block is asked for those too. An ignore comment cannot
+waive this finding, as there is no block to put it on.
 
 A check can newly pass, and the number of passed checks can be lower. With
 `coreSecurity` or `nist80053`, which do not forbid local state, a root without a
@@ -261,8 +259,8 @@ providers than before.
 - An unpinned provider is no longer reported where pluvian does not see that it is in
   use: only in a registry or Git module whose address does not name it in one of the
   two forms above; only in a local module that cannot be read (a path that does not
-  exist or is outside the project); or only in a `.tf.json` or a test file, which
-  pluvian does not read. The `pluvian.module-following` note still names each module
+  exist or is outside the project); or only in a test file, which pluvian does not
+  read. The `pluvian.module-following` note still names each module
   that is not read, unless it is off. To have the version checked, add the provider to
   `required_providers`.
 - The same goes for an entry that floats and has another name than your rule, if it is
@@ -283,6 +281,45 @@ A check that passed can fail in these cases:
   the provider's name but another source.
 - A file of a local module that is off, or of one that it calls, cannot be read or
   parsed. pluvian did not look at all of them.
+
+### Fixed — `.tf.json` files were never read
+
+Terraform also reads configuration written in JSON, in files whose name ends in
+`.tf.json`. CDKTF and other tools write such files. pluvian left them out without a word:
+a project with nothing else passed every check, and in a project with both, whatever was
+in the JSON went unchecked.
+
+- They are now read like `.tf` files: resources, modules, variables, providers, versions,
+  backends and override files (`*_override.tf.json`). The same configuration gives the
+  same findings in both, at the line of the block.
+- JSON does not say whether `"x": { … }` is a nested block or a map. pluvian reads it as a
+  block, except for `tags` and `labels`. So a rule can look into a map there, which it
+  cannot in a `.tf` file.
+- To accept a finding, put the ignore directive in the `"//"` of the block, which Terraform
+  skips: `"//": "pluvian:ignore <rule>: <reason>"`. See
+  `docs/user/how-to/handle-exceptions.md`.
+- `pluvian init` finds folders that only have `.tf.json` files.
+- The VS Code extension checks when such a file is opened or saved, and marks findings in
+  it. It offers no Quick Fix there, as a `#` comment would break the file.
+
+Two changes also apply to projects without such files:
+
+- A check that ends without a result, because the parser stopped working, now exits with
+  code 2 and says so.
+- A folder whose name ends in `.tf` is left out, as Terraform does. Before, it stopped the
+  check.
+
+**Before you upgrade:** a check can newly fail, also in a module that has such a file.
+
+- Findings in `.tf.json` files are new. Fix them where the file comes from, or accept them
+  as above.
+- A `.tf.json` file that is not valid JSON, has text where Terraform wants a block, or sets
+  an argument or a map's key twice, stops the check with a parse error (exit code 2), as a
+  broken `.tf` file does.
+- A value that a `.tf` file takes from a variable or a local in a `.tf.json` file is now
+  known: what could not be evaluated can become a violation, or pass.
+- If your CI job or a pre-commit hook runs pluvian only when `*.tf` files change, add
+  `*.tf.json`.
 
 ### Fixed — the VS Code extension's store page (extension only)
 

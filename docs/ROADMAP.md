@@ -1092,6 +1092,15 @@ own-the-WASM future mitigation.
   once per instance (`outside.ts`), so a 99 KB reference-dense argument text
   per instance takes 2.3–2.9× `main`'s time — linear in instances, as on
   `main`. No fix planned.
+- **A long report is cut off in a pipe** — OPEN (pre-existing; found by the
+  `.tf.json` gates). On macOS `pluvian check --format json | jq` gets the first
+  65,536 bytes only, so a report of some 300 findings is no valid JSON; SARIF
+  and the terminal report are cut the same way. Written to a file it is
+  complete, and the exit code is right. `main.ts` calls `process.exit` before
+  the pipe has taken everything. By Node's documentation pipes are synchronous
+  on Linux, so CI there should not be affected; Windows was not tried. Fix: exit
+  once the write has finished (not by `process.exitCode` alone: the `beforeExit`
+  handler would then end every check with code 2).
 - **Availability: the parser's runtime can die after a stack overflow** —
   OPEN (pre-existing, in `@cdktf/hcl2json`; found while timing the 2.5.0
   candidates, step 8b). A file the parser cannot read without overflowing
@@ -1108,7 +1117,10 @@ own-the-WASM future mitigation.
   followed by the next large input, on `main` never — the same parser
   calls, a different stack. **The CLI is not exposed**: it stops at the
   first `ParseFailed` (`check.ts`, `followModules`), so it never parses
-  again in that process. **The VS Code extension is**: it runs checks
+  again in that process. `readAll` (`tf-json.ts`), which parses the texts of a
+  file again after an ordinary error, stops at such a one too; and since 2.5.1
+  a check that ends without a result exits 2 (`beforeExit` in `main.ts`).
+  **The VS Code extension is**: it runs checks
   in-process for the editor's lifetime, so after such a file a later check
   may never finish, and diagnostics silently stop updating. The large-input
   timing harness is too (it skips that input). Fix: after a parse that
@@ -1150,22 +1162,23 @@ own-the-WASM future mitigation.
     `k11-…`, `gate8c/verify/v2_…`, `v3_…`). Fix: match whole key names, skip
     numbers and booleans, read the keys of the parsed object instead of
     lines of text.
-- **`.tf.json` files are never read** — OPEN, **silent false pass**
-  (pre-existing; found by the 2.5.0 gate round, step 8c). `parse.ts` lists
-  only `*.tf`, so a resource written in `main.tf.json` is never checked, and
-  a variable whose only declaration is in `vars.tf.json` (with `default =
-  "S3cret"`) looks like a root variable with no value: `password = var.pw`
-  passes `denyLiteral` (`gate8c/c13/j01-…`; `main` too). A local or resource
-  declared there is could-not-evaluate (`j02`, `j03`). Fix: read `.tf.json`
-  files too (Terraform's JSON syntax), or at least report that they were
-  skipped; and read a variable with no declaration in the module as
-  could-not-evaluate, not as a root variable with no value. The settings
-  rules are concerned too: a backend in `backend.tf.json` counts as missing,
-  and versions in `override.tf.json` that replace the root's go unseen (since
-  2.5.1 also for the modules, which the root's versions count for). A provider
-  used only there is not seen either, so a missing version of it is not
-  reported (since 2.5.1). The same goes for a module that only a test file
-  (`*.tftest.hcl`) calls.
+- ✅ **`.tf.json` files were never read** — DONE (2.5.1; `hcl/tf-json.ts`). A
+  silent false pass, found by the 2.5.0 gate round (step 8c, corpus
+  `gate8c/c13/j01`–`j03`). What is left:
+  - **OpenTofu's own files are not read** — OPEN, **silent false pass**.
+    OpenTofu also reads `.tofu` and `.tofu.json`, and takes `main.tofu` instead
+    of `main.tf` where both are there. Fix: decide whether pluvian covers
+    OpenTofu; if so, read them by the same rule.
+  - **A module that only a test file (`*.tftest.hcl`) calls is not read**, nor a
+    provider used only there — OPEN.
+  - **A variable that no file of the module declares** counts as a root variable
+    with no value, so `password = var.pw` passes `denyLiteral` — OPEN. Terraform
+    refuses such a module. Fix: could-not-evaluate.
+  - **No Quick Fix in a `.tf.json` file** — OPEN (extension). It would have to
+    write the block's `"//"`, and join one that is there.
+  - **`cidr_blocks: null` is could-not-evaluate** — OPEN, LOW, in both syntaxes,
+    but tools that write JSON often put `null` for what is not set. Terraform
+    takes it for not set. Fix: read it as no sources.
 - **More `denyLiteral` silent passes the 2.5.0 gate round found** — OPEN
   (pre-existing: `main` passes them too, so the flip did not add them; step
   8c, corpus `gate8c/…`). A `null` argument to a `nullable = false` variable
@@ -1850,6 +1863,12 @@ How to read them on `main`:
   `aws_vpc_security_group_ingress_rule` with `ip_protocol = "-1"` is
   could-not-evaluate. Fix: a protocol of `-1`/`all` (or its number form)
   opens ports 0–65535, in `normalize.ts` where each rule's ports are read.
+- **`ipv6_cidr_blocks` of an inline `ingress` or `egress` block is not read** —
+  OPEN, a **silent false pass** (pre-existing; found by the `.tf.json` gates).
+  Port 22 open to `::/0` there passes `denyIngress(Port.SSH)`, also from a
+  `dynamic` block. `aws_security_group_rule` and
+  `aws_vpc_security_group_ingress_rule` read theirs. Fix: in `mapIngressObj`
+  (`normalize.ts`), add it to the sources.
 - **`aws_security_group_rule` with a list variable for `cidr_blocks` has no
   sources** — OPEN, a **silent false pass** (pre-existing; 7c quality gate
   round 12, HIGH). `cidr_blocks = var.cidrs` with a default of
@@ -2308,11 +2327,14 @@ How to read them on `main`:
   written" above).
 - **A `dynamic` block's custom `iterator`, or a part of its element, is not
   read** — OPEN, MEDIUM (pre-existing on `main`; 7c gate round 24, F7, the
-  user's decision to record). hcl2json writes `iterator = u` as `"${u}"`,
+  user's decision to record). Only in `.tf` files: in `.tf.json` the name is
+  plain text, and is read. hcl2json writes `iterator = u` as `"${u}"`,
   and pluvian compares that text as written, so `u.value.pw` is never
   substituted: `for_each = [{ pw = "S3cretIt" }]`, `iterator = u`,
   `password = u.value.pw` passes `denyLiteral` (a violation without the
-  `iterator`), and `denyIngress` is could-not-evaluate. With the default
+  `iterator`), and `denyIngress` is could-not-evaluate. With `iterator = each` in
+  a resource that has a `for_each` of its own, `each.value` gets the resource's
+  element, so an open port can pass (found by the `.tf.json` gates). With the default
   iterator, a part of the element read by index (`user.value["pw"]`), a
   template of it (`"${user.value.pw}!"`, `"S3cret-${user.key}"`) and a
   branch naming it (`var.c ? user.value : var.pw`) read as references too,

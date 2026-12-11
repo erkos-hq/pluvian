@@ -21,7 +21,7 @@ HCL-parser invocation — is invisible.
 
 Two evaluation modes were considered:
 
-1. **Static HCL analysis** — read `.tf` files directly as text/AST, no
+1. **Static HCL analysis** — read `.tf` and `.tf.json` files directly as text/AST, no
    credentials, no state, no network. Cannot resolve variables that come
    from `terraform.tfvars`, external modules, or CI-injected environment
    variables. **Catches the large majority of real violations in
@@ -89,7 +89,7 @@ relative to the project root so you can tell which root each came from:
 ```
 
 `pluvian init` auto-detects this layout (every directory containing `.tf`
-directly becomes a root) and writes the array for you.
+or `.tf.json` files directly becomes a root) and writes the array for you.
 
 A root entry may also be an object that **declares its environment**, so
 `.environment(X)` rule scoping is driven by the *folder* rather than by an
@@ -486,6 +486,7 @@ pluvian-check:
   rules:
     - changes:
         - "terraform/**/*.tf"
+        - "terraform/**/*.tf.json"
         - ".pluvian/**"
 ```
 
@@ -515,12 +516,12 @@ repos:
         language: node
         entry: npx
         args: ['@erkos/pluvian', 'check']
-        files: \.tf$
+        files: \.tf(\.json)?$
         pass_filenames: false
 ```
 
 Developer runs `pre-commit install` once; from then on every commit
-touching `.tf` files is checked automatically, with the version pin
+touching `.tf` or `.tf.json` files is checked automatically, with the version pin
 enforced by `pluvian.json` exactly as in CI.
 
 ### Cold-start mitigation

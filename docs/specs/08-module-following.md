@@ -45,7 +45,7 @@ Per `module` block found in a scanned root:
    resolved relative to the calling file and confined to the repo.
    Registry / git / archive sources → **skipped** (emit one
    `could-not-evaluate` noting the module was not followed).
-2. **Find the module's `.tf` files** (existing `findTfFiles`).
+2. **Find the module's `.tf` and `.tf.json` files** (existing `findTfFiles`).
 3. **Build the module's scope.** Start from the module's own `variable`
    defaults + `locals` (existing `buildScope`), then **overlay the
    caller's block inputs**: `module "x" { tags = {…} }` sets

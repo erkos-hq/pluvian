@@ -613,6 +613,32 @@ describe('check (end-to-end)', () => {
     expect(r.value.couldNotEvaluate).toEqual([])
   })
 
+  it('reads .tf.json files as it reads the same in .tf', async () => {
+    // `clean/` is JSON too, and passes.
+    const r = await check(fixture('terraform-json'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const found = (root: string) =>
+      r.value.violations
+        .filter((v) => v.file.startsWith(root))
+        .map((v) => `${v.ruleId} ${v.resource} ${v.detail ?? ''}`)
+        .sort()
+    expect(found('native')).toHaveLength(5)
+    expect(found('json')).toEqual(found('native'))
+    expect(
+      r.value.violations
+        .filter((v) => !v.file.startsWith('native'))
+        .map((v) => `${v.file}:${v.line} ${v.ruleId}`),
+    ).toEqual([
+      'json/main.tf.json:5 no-public-ssh',
+      'json/main.tf.json:12 no-public-ssh',
+      'json/main.tf.json:26 no-public-acl',
+      'json › modules/db/main.tf.json (db):5 require-storage-encryption',
+      'json/main.tf.json:26 required-tags',
+    ])
+    expect(r.value.couldNotEvaluate).toEqual([])
+  })
+
   it('flags a connection block that hardcodes a secret (#18)', async () => {
     // The "bad" instance has a plaintext private_key + password in its
     // connection block; the "good" one references var.ssh_key.

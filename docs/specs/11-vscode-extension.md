@@ -89,7 +89,7 @@ diverge from the pipeline pass.
 
 | Trigger | Action |
 |---|---|
-| `.tf` file save/open (debounced ~500ms) | full `check()` run on the workspace project; diagnostics pushed to all open `.tf` editors |
+| `.tf` or `.tf.json` file save/open (debounced ~500ms) | full `check()` run on the workspace project; diagnostics pushed to all open editors of such files |
 | `.pluvian/spec.ts` or `pluvian.json` change | re-run (spec edits must reflect immediately) |
 | Command: `<name>: Check Project` | force run; summary in output channel |
 

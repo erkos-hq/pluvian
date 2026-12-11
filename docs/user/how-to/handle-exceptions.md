@@ -80,6 +80,23 @@ Put them directly above the block, with no blank line. Other `#` or `//` comment
 
 **No narrower scope than a block.** A directive covers a whole top-level block: it cannot single out one `ingress` block or one attribute. To keep the rest of a block checked, name the rule (`# pluvian:ignore <ruleId>: <reason>`), so every other rule still runs on it.
 
+**In a `.tf.json` file.** JSON has no comments, but Terraform skips a property named `"//"`. Put the directive there, in the block it is for, without a `#`:
+
+```json
+{
+  "resource": {
+    "aws_security_group": {
+      "bastion": {
+        "//": "pluvian:ignore no-public-ssh: bastion host, key-only and logged",
+        "ingress": { "from_port": 22, "to_port": 22, "cidr_blocks": ["0.0.0.0/0"] }
+      }
+    }
+  }
+}
+```
+
+It must stand directly in the top-level block, not in a nested one such as `ingress`, and not outside the block. For several rules, give an array of texts. An object works too: pluvian reads the texts in it, so with CDKTF you can write `group.addOverride('//.ignore', 'pluvian:ignore no-public-ssh: bastion host')`. Each block has to start on a line of its own: where two start on one line, as in a file without line breaks, a directive in either has no effect, because it would silence both.
+
 ## When to suppress vs. fix vs. narrow scope
 
 - **Fix the Terraform** when the finding is real and the resource should comply. Suppression is not a substitute for correctness.
@@ -88,7 +105,7 @@ Put them directly above the block, with no blank line. Other `#` or `//` comment
 
 ## Reviewing suppressions
 
-Because every suppression lives in the `.tf` as a comment, you can audit them with grep:
+Because every suppression lives in the Terraform file itself, you can audit them with grep:
 
 ```bash
 rg "pluvian:ignore" terraform/

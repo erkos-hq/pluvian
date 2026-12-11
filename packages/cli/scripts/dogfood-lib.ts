@@ -1,11 +1,12 @@
 /**
  * Dogfooding: run the shipped presets on real public Terraform, pinned by
  * commit (dogfood/repos.json). A cloned repository is untrusted data: only its
- * `.tf` files are copied into the checked project, so none of its
+ * Terraform files are copied into the checked project, so none of its
  * configuration or code is ever loaded.
  */
 import * as fs from 'fs'
 import * as path from 'path'
+import { endsAsTf } from '../src/hcl/tf-files'
 import type { Rule } from '../src/spec/rule'
 import type { NormalizedResource } from '../src/hcl/model'
 import {
@@ -112,7 +113,7 @@ export const specFor = (cloud: Repo['cloud']): string =>
 
 const SKIP = new Set(['.git', '.terraform', '.pluvian', 'node_modules'])
 
-/** Copy every `.tf` file, never following a link. Returns how many. */
+/** Copy every Terraform file, never following a link. Returns how many. */
 export function copyTerraform(from: string, to: string): number {
   let copied = 0
   for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
@@ -120,7 +121,7 @@ export function copyTerraform(from: string, to: string): number {
     const target = path.join(to, entry.name)
     if (entry.isDirectory()) {
       if (!SKIP.has(entry.name)) copied += copyTerraform(source, target)
-    } else if (entry.isFile() && entry.name.endsWith('.tf')) {
+    } else if (entry.isFile() && endsAsTf(entry.name)) {
       fs.mkdirSync(to, { recursive: true })
       fs.copyFileSync(source, target)
       copied += 1
@@ -155,7 +156,7 @@ const hasTerraform = (dir: string): boolean =>
   fs.existsSync(dir) &&
   fs
     .readdirSync(dir, { withFileTypes: true })
-    .some((e) => e.isFile() && e.name.endsWith('.tf'))
+    .some((e) => e.isFile() && endsAsTf(e.name))
 
 /** The folders a repo's `roots` name, relative to it, that hold Terraform. */
 export function expandRoots(repoDir: string, patterns: string[]): string[] {

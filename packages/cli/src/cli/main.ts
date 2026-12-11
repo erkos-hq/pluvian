@@ -238,6 +238,16 @@ export async function run(argv: string[]): Promise<number> {
   return reportExitCode(result.value)
 }
 
+// Node leaves with exit code 0 when nothing is left to wait for, also in the
+// middle of a check: a parser that stopped working never answers. That must not
+// read as a pass. Never reached otherwise: the calls below end the process.
+process.once('beforeExit', () => {
+  process.stderr.write(
+    renderUnexpected(new Error('it stopped before it was done')) + '\n',
+  )
+  process.exit(2)
+})
+
 run(process.argv.slice(2))
   .then((code) => process.exit(code))
   .catch((e) => {

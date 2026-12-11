@@ -4,7 +4,7 @@
 
 ## What pluvian is
 
-**pluvian is governance-as-code for Terraform.** It statically analyzes your `.tf` files (HCL) against a readable, strongly-typed rule spec written in TypeScript (`.pluvian/spec.ts`) and reports security, tagging, and compliance violations — **before** `terraform plan` or `apply`. It is designed for the world where AI code-generation tools produce Terraform that compiles but quietly violates your organization's policies.
+**pluvian is governance-as-code for Terraform.** It statically analyzes your `.tf` files (HCL) and `.tf.json` files (Terraform's JSON syntax, as CDKTF writes it) against a readable, strongly-typed rule spec written in TypeScript (`.pluvian/spec.ts`) and reports security, tagging, and compliance violations — **before** `terraform plan` or `apply`. It is designed for the world where AI code-generation tools produce Terraform that compiles but quietly violates your organization's policies.
 
 ```bash
 npx @erkos/pluvian@2 check

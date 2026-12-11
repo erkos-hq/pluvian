@@ -24,7 +24,7 @@ over the roots listed for it (`examples/*` are real module calls;
 A cloned repository is untrusted. The fetch is HTTPS only, with hooks and
 symlinks off, an empty home folder and none of your git settings, so no
 credential helper, `.netrc` or URL rewrite of yours applies (proxy variables
-are kept). Only the `.tf` files are copied into the checked project: a
+are kept). Only the `.tf` and `.tf.json` files are copied into the checked project: a
 repository's `.pluvian/`, `pluvian.json` and scripts are never read. Clones
 are cached in `~/.cache/pluvian-dogfood` (`PLUVIAN_DOGFOOD_CACHE` overrides).
 

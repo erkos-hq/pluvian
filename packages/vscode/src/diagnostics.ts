@@ -39,12 +39,16 @@ export const PROJECT_FILE = '<project>'
 
 const HOP = ' › '
 
+/** A file the engine reads, so one a finding can be in. */
+export const isTerraformFile = (path: string): boolean =>
+  /\.tf(?:\.json)?$/.test(path)
+
 /** A decoded path that is absolute or climbs out with `..` (never a real trace). */
 const leavesProject = (p: string): boolean =>
   p.startsWith('/') || /^[A-Za-z]:/.test(p) || p.split(/[/\\]/).includes('..')
 
 /**
- * The physical .tf file a finding should squiggle in. Findings inside
+ * The physical file a finding should squiggle in. Findings inside
  * followed modules carry `<root> › <module file> (label[+key])` — the LAST
  * ` › ` hop is the file the resource lives in, and the label after its last
  * ` (` is not part of the path (the engine keeps labels paren-free, so that
@@ -68,7 +72,7 @@ export function physicalFile(f: string): string {
   const at = hop.lastIndexOf(' (')
   if (at === -1) return f
   const path = hop.slice(0, at)
-  if (!path.endsWith('.tf')) return f
+  if (!isTerraformFile(path)) return f
   try {
     const decoded = decodeURIComponent(path)
     // The engine escapes every `%`, so a real trace never decodes to a way
