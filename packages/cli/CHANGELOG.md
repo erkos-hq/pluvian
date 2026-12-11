@@ -522,9 +522,9 @@ was one from 0 to 255, for example: those are a type and a code of ICMP, not por
   protocol, as with `protocol = var.protocol` without a default, or `protocol = lower("TCP")`. It
   was a violation, so a check can stop failing there. If the rule names some of the ports, it is a
   violation as before.
-- pluvian takes the `default` of a variable for its value, and does not read `.tfvars` files. If
-  such a file turns `icmp` into `tcp`, the rule passes now. It was a violation, by accident. The
-  same goes for the ports and the direction in the next section.
+- pluvian cannot see `-var`, `-var-file` or `TF_VAR_…`. If one of these turns a protocol from
+  `icmp` into `tcp`, the rule passes now. It was a violation, by accident. The same goes for the
+  ports and the direction in the next section.
 - In GCP, a finding about a rule with `protocol = "all"` now ends in "(all traffic)".
 
 ### Fixed — Azure and Google Cloud rules that are not written out were not read
@@ -569,6 +569,85 @@ These rules are now read like those of AWS:
     the ports are known, only those count, so it can pass too;
   - in a module, a source that is decided by a condition of the caller, as in
     `source = var.open ? "*" : "10.0.0.0/8"`.
+
+### Fixed — `terraform.tfvars` was not read
+
+pluvian took the `default` of a variable for its value, also where a file that Terraform loads by
+itself sets another one. This passed:
+
+```hcl
+# main.tf
+variable "allowed" {
+  default = ["10.0.0.0/8"]
+}
+resource "aws_security_group" "web" {
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = var.allowed
+  }
+}
+
+# terraform.tfvars
+allowed = ["0.0.0.0/0"]
+```
+
+It is now "port 22 open to 0.0.0.0/0". For each path under `"terraform"` in `pluvian.json`, pluvian
+reads `terraform.tfvars`, `terraform.tfvars.json`, and every `*.auto.tfvars` and
+`*.auto.tfvars.json`, in Terraform's order. Their values go to modules through the calls. The VS
+Code extension checks again when such a file changes.
+
+**Before you upgrade:**
+
+- Results can change in both directions. A check can newly fail where such a file opens something,
+  or turns off encryption. It can stop failing where the file closes what the default leaves open,
+  or sets a `count` to 0. Findings that could not be evaluated become a pass or a violation.
+- Many projects do not commit `terraform.tfvars`. Then a check on your machine uses its values and
+  CI does not, so the two can differ.
+- If one of these files cannot be read, the check stops with an error. This happens when it has a
+  typing mistake, or when git-crypt has locked it. A link that leads nowhere is left out.
+- A secret in such a file is never a violation. `denyLiteral`, `denyPlaintextConnectionSecret` and
+  the presets' rules on hardcoded secrets go by the `.tf` files, as before. There are two
+  differences. An element of a `for_each`, or a `dynamic` block, that is only there because of such
+  a file can be "could not evaluate". And a resource that such a file turns off (`count` is 0) is
+  not checked, also not for a secret in its `.tf` file.
+- Keys of a `for_each` that come from such a file are now in the output, as in
+  `aws_instance.web[a]`.
+- `-var`, `-var-file` (as with `prod.tfvars`) and `TF_VAR_…` are still not known to pluvian.
+- If a job or a hook only runs when some files change, add these files to its filter:
+  `\.tf(vars)?(\.json)?$`.
+
+### Fixed — `"true"` and `"30"` were not read as a bool and a number
+
+Terraform converts a text where it wants a bool or a number, and pluvian did not. So
+`publicly_accessible = "true"` passed `denyWhenTrue`, and `backup_retention_period = "30"` was a
+violation of `mustBeAtLeast(…, 7)`. It is the same now with and without quotes, for:
+
+- `mustBeTrue`, `mustBeFalse` and `denyWhenTrue`: `"true"`, `"1"`, `"false"` and `"0"`;
+- `mustBeAtLeast` and `mustBeAtMost`;
+- the ports of an AWS rule. They could not be evaluated;
+- `count`: a resource or a module with `"0"` is not there, and a resource with `"2"` is there twice;
+- a variable or a local that decides a conditional, as in `var.on ? "a" : "b"` with the default
+  `"false"`. That could not be evaluated. Inside a module, it still can't;
+- the items of a list, for `listContains` and `listMustInclude`: `22` and `"22"` are the same.
+
+**Before you upgrade:** a check can newly fail where such a text turns something on that a rule
+denies, opens a port, or picks a hardcoded secret in a conditional. It can stop failing where
+`"true"` or `"30"` is what a rule asks for, or where a `count` is `"0"`.
+
+### Fixed — a secret that depends on `each` or `count.index` passed `denyPlaintextConnectionSecret`
+
+`password = each.value.password` in a `connection` block passed where pluvian does not know what is
+in the `for_each`. So did `password = "S3cret-${count.index}"` where it does not know the `count`.
+Both can be a text in the code, so they are "could not evaluate" now, as for `denyLiteral`.
+
+Where `each` only says which file or which variable it is, the check still passes, as in
+`private_key = file("${each.key}.pem")`. Such a value can still be "could not evaluate" in two cases:
+
+- A module gets it through an argument of its call. There, pluvian only knows that the argument
+  depends on `each` or `count.index`.
+- There is more in the text, as in `"${file("${each.key}.pem")}${file("ca.pem")}"`.
 
 ### Fixed — the VS Code extension's store page (extension only)
 

@@ -1,5 +1,6 @@
 /**
- * `.tf.json` files: Terraform's JSON syntax, which CDKTF and other tools write.
+ * `.tf.json` files, and `.tfvars.json` (`readVarsJson`): Terraform's JSON syntax,
+ * which CDKTF and other tools write.
  * hcl2json reads the native syntax only, so they are read here, into the shape it
  * gives. The rules are those of HCL (`json/structure.go` in hashicorp/hcl).
  */
@@ -371,27 +372,83 @@ function placesIn(
   }
 }
 
+/** What is wrong with a file, with the place in the parser's own form. */
+function placed(e: unknown, name: string, text: string): unknown {
+  if (!(e instanceof JsonError)) return e
+  const { at, end } = e.place
+  const { line, column } = placesIn(text)(at)
+  // Up to the end of its line, if it goes on after that.
+  const length = text.slice(at, end).split('\n', 1)[0]!.length
+  return new Error(`${name}:${line},${column}-${column + length}: ${e.message}`)
+}
+
+/** A file is an object, or a list of them. */
+function readFile(text: string): JsonNode {
+  const file = readJson(text)
+  if (file.kind !== 'object' && file.kind !== 'array') throw notAnObject(file)
+  return file
+}
+
 /**
- * Reads a `.tf.json` file. Throws, with the place in the parser's own form, for
- * what is not JSON, and for what Terraform takes for no block where it wants one.
+ * Reads a `.tf.json` file. Throws, with the place, for what is not JSON, and for
+ * what Terraform takes for no block where it wants one.
  */
 export async function readTfJson(name: string, text: string): Promise<TfJson> {
-  const placeOf = placesIn(text)
   try {
-    const file = readJson(text)
-    if (file.kind !== 'object' && file.kind !== 'array') throw notAnObject(file)
+    const file = readFile(text)
     const templates = await readTemplates([...templatesIn(file)])
-    return convert(file, templates, placeOf)
+    return convert(file, templates, placesIn(text))
   } catch (e) {
-    if (!(e instanceof JsonError)) throw e
-    const { at, end } = e.place
-    const { line, column } = placeOf(at)
-    // Up to the end of its line, if it goes on after that.
-    const length = text.slice(at, end).split('\n', 1)[0]!.length
-    throw new Error(
-      `${name}:${line},${column}-${column + length}: ${e.message}`,
-    )
+    throw placed(e, name, text)
   }
+}
+
+/** Reads a `.tfvars.json` file: the value of each variable, word for word. */
+export function readVarsJson(
+  name: string,
+  text: string,
+): Record<string, unknown> {
+  try {
+    const entries = entriesOf(readFile(text)).filter((e) => e.name !== '//')
+    return objectOf(
+      entries.map((entry) => [entry, valueOf(entry.value, literal)]),
+      literal,
+    )
+  } catch (e) {
+    throw placed(e, name, text)
+  }
+}
+
+/** How a text is read: as a template, as a name, or word for word. */
+type Text = (text: string) => unknown
+
+const literal: Text = (text) => text.replace(/([$%])\{/g, '$1$1{')
+
+/** An object as hcl2json gives it. A name in a map can be a template, and one
+ *  that stands there already: the second would hide the first. */
+function objectOf(
+  fields: readonly (readonly [JsonEntry, unknown])[],
+  text: Text,
+): Record<string, unknown> {
+  const out = new Map<string, unknown>()
+  for (const [{ name, nameAt }, value] of fields) {
+    const key = String(text(name) ?? name)
+    if (out.has(key)) throw setTwice(name, nameAt)
+    out.set(key, value)
+  }
+  return Object.fromEntries(out)
+}
+
+function valueOf(node: JsonNode, text: Text, names = text): unknown {
+  if (node.kind === 'string') return text(node.value)
+  if (node.kind === 'array')
+    return node.items.map((item) => valueOf(item, text, names))
+  if (node.kind === 'object')
+    return objectOf(
+      node.entries.map((entry) => [entry, valueOf(entry.value, text, names)]),
+      names,
+    )
+  return node.value
 }
 
 function convert(
@@ -402,40 +459,10 @@ function convert(
   const headers: BlockHeader[] = []
   const directives: JsonDirective[] = []
 
-  /** How a text is read: as a template, as a name, or word for word. */
-  type Text = (text: string) => unknown
   const template: Text = (text) =>
     templates.has(text) ? templates.get(text) : text
   const reference: Text = (text) =>
     isTemplate(text) ? template(text) : `\${${text}}`
-  const literal: Text = (text) => text.replace(/([$%])\{/g, '$1$1{')
-
-  /** An object as hcl2json gives it. A name in a map can be a template, and one
-   *  that stands there already: the second would hide the first. */
-  const objectOf = (
-    fields: readonly (readonly [JsonEntry, unknown])[],
-    text = template,
-  ): unknown => {
-    const out = new Map<string, unknown>()
-    for (const [{ name, nameAt }, value] of fields) {
-      const key = String(text(name) ?? name)
-      if (out.has(key)) throw setTwice(name, nameAt)
-      out.set(key, value)
-    }
-    return Object.fromEntries(out)
-  }
-
-  const valueOf = (node: JsonNode, text = template, names = text): unknown => {
-    if (node.kind === 'string') return text(node.value)
-    if (node.kind === 'array')
-      return node.items.map((item) => valueOf(item, text, names))
-    if (node.kind === 'object')
-      return objectOf(
-        node.entries.map((entry) => [entry, valueOf(entry.value, text, names)]),
-        names,
-      )
-    return node.value
-  }
 
   const bodyOf = (entries: readonly JsonEntry[], body: Body): unknown =>
     objectOf(
@@ -444,6 +471,7 @@ function convert(
         const value = read(same, reading)
         return value === undefined ? [] : [[same[0]!, value] as const]
       }),
+      template,
     )
 
   /** What stands under a name, `undefined` for no block. */
@@ -459,7 +487,7 @@ function convert(
         // Terraform would refuse such blocks, so it is a value: a list of lists
         // of objects that set the same argument.
         if (second || !(e instanceof JsonError)) throw e
-        return valueOf(value)
+        return valueOf(value, template)
       }
     if (second) throw setTwice(second.name, second.nameAt)
     if (reading === 'reference') return valueOf(value, reference, template)

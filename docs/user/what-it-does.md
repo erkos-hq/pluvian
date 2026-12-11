@@ -14,7 +14,7 @@ Three design commitments shape everything below:
 
 1. **Static-only.** No `terraform plan`, no cloud credentials, no state file. Pure HCL analysis — fast (≈195ms for 1200 resources), runs anywhere Node runs, safe in CI and pre-commit.
 2. **Zero-install.** `npx @erkos/pluvian@2 check` runs the version your `pluvian.json` pins (it re-runs that version if it differs from the one `npx` fetched). No local install, no native binary, no macOS Gatekeeper / Windows SmartScreen prompts. The HCL parser is the official HashiCorp HCL compiled to WASM (`@cdktf/hcl2json`).
-3. **Honest, not loud.** When pluvian can't statically resolve a value (a `var` with no default, a computed expression), it reports **"could not evaluate"** — never a guess. A false positive is worse than an honest gap.
+3. **Honest, not loud.** When pluvian can't statically resolve a value (a `var` with no value in the project, a computed expression), it reports **"could not evaluate"** — never a guess. A false positive is worse than an honest gap.
 
 ## What pluvian does
 
@@ -46,11 +46,11 @@ Honest boundaries — knowing these prevents misuse reports and sets the right e
 
 - **No `terraform plan`.** pluvian never runs Terraform, never touches your cloud, never reads state. Everything is derived from HCL. Anything that requires runtime values (a data source lookup, a `terraform plan` output, a conditional that depends on cloud state) is reported as **could-not-evaluate**, not guessed.
 - **Not a general secret scanner.** For "find any secret anywhere in the repo," use **gitleaks** (or truffleHog). pluvian does _structural_ hardcoded-secret detection as defense-in-depth — e.g. a `master_password` attribute set to a literal string on an `aws_db_instance` — but it complements, not replaces, a dedicated secret scanner. See `docs/specs/01-product-overview.md`.
-- **Cannot resolve dynamic values.** A `var.x` with no default and no module-caller input, a Terraform built-in function pluvian doesn't model, a compound expression — these degrade to could-not-evaluate. This is the honest outcome; pluvian refuses to guess. (The set of modeled expressions grows over time — e.g. `toset`/`concat`/`flatten`/`merge` are statically evaluated as of v1.9.19.)
+- **Cannot resolve dynamic values.** A `var.x` with no value in the project ([where pluvian looks](./how-to/understand-could-not-evaluate.md#where-the-value-of-a-variable-comes-from)), a Terraform built-in function pluvian doesn't model, a compound expression — these degrade to could-not-evaluate. This is the honest outcome; pluvian refuses to guess. (The set of modeled expressions grows over time — e.g. `toset`/`concat`/`flatten`/`merge` are statically evaluated as of v1.9.19.)
 - **Does not govern every resource type.** pluvian recognizes over a thousand resource/data types across the three clouds but only a small fraction carry rules today (the generated [resource → rules index](./reference/rules/resource-index.md) has the exact counts). The rest are _recognized_ (so they don't inflate false "unknown type" noise) but surface as `ungoverned` so you see the coverage gap. Add custom rules for the types your org cares about.
 - **Graph rules are module-scoped.** The dependency graph doesn't yet traverse `module.x.y` output references across module boundaries (a future iteration — see `docs/specs/10-graph-layer.md`). An unresolvable link in a chain (e.g. `subnet_id = var.x` with no default) degrades to could-not-evaluate — never a false pass.
 - **Follows local modules only.** Registry/git/HTTP module sources can't be inspected locally, so their internals surface as could-not-evaluate under the stable rule id `pluvian.module-following` (never a silent `0 checks`). Pin and vendor a module, or govern it at its own repo.
-- **Not a policy enforcement engine.** pluvian reports findings and sets exit codes; it does not block `terraform apply` itself. Wire it as a CI gate / pre-commit hook / approval step — the [CI templates](../README.md#ci-integration) show how.
+- **Not a policy enforcement engine.** pluvian reports findings and sets exit codes; it does not block `terraform apply` itself. Wire it as a CI gate / pre-commit hook / approval step — [the tutorial](./tutorial.md#9-wire-it-to-ci) shows how.
 - **Not an HCL linter.** It does not check formatting, naming conventions, or style. Use `terraform fmt` / `tflint` for that. pluvian is about _policy_, not _style_.
 
 ## Where pluvian fits

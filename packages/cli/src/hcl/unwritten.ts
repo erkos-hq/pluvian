@@ -9,8 +9,9 @@
  *    or not — what the index is does not matter, the whole object is a value
  *    Terraform computes;
  *  - a root variable with no default (its value comes from outside the `.tf`
- *    files: `.tfvars`, `TF_VAR_*`, `-var`; pluvian reads none of them), or one
- *    whose default is `null`;
+ *    files: `.tfvars`, `TF_VAR_*`, `-var`), or one whose default is `null`. This
+ *    is asked of a scope without the values of `.tfvars` files
+ *    (`without-files.ts`);
  *  - a `var`/`local`/`each` whose value is itself shown, all of it;
  *  - an expression built only from those, `null`, booleans and `""`: function
  *    calls, conditionals, operators. A quoted text or a number anywhere — an

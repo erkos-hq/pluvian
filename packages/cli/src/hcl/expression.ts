@@ -4,6 +4,7 @@
  * up here. `codeMask` says what is code and what is in a text or a comment.
  */
 import { codeMask, CodeMask } from './code-mask'
+import { RESERVED_UNKNOWN_VARIABLE } from './unwritten'
 
 /**
  * Find the matching closing bracket for an opening `{`/`[`/`(` at position
@@ -204,18 +205,39 @@ export function expressionIn(text: string): CodeMask | undefined {
 }
 
 /**
- * Whether an expression is a conditional that can give a text which is written in
- * it. A text that is one reference (`"${var.a}"`) is not, and nor is an empty one.
+ * An element of a `for_each`, the index of a `count`, or an argument of a module.
+ * Where pluvian does not know it, it can be a text that is written in the code.
+ */
+const NOT_KNOWN = `\\s*(?:each\\s*[.[]|count\\s*\\.\\s*index\\b|var\\.${RESERVED_UNKNOWN_VARIABLE}\\b)[\\w\\s.[\\]"-]*`
+const IS_NOT_KNOWN = new RegExp(`^${NOT_KNOWN}$`)
+const HAS_NOT_KNOWN = new RegExp(`\\$\\{${NOT_KNOWN}\\}`)
+
+/**
+ * Whether a value that is not known can be, or have in it, a text that is written
+ * in the code. Not seen: one in a function, or beside a reference.
+ */
+export function mayBeWritten(value: string): boolean {
+  const e = expressionIn(value)
+  return e ? givesText(e) : HAS_NOT_KNOWN.test(value)
+}
+
+/**
+ * The same for an expression: a conditional that can give a written text, or what
+ * is `NOT_KNOWN`. A text that is one reference (`"${var.a}"`) is not one, and nor
+ * is an empty one.
  */
 export function givesText(e: CodeMask): boolean {
   if (inParentheses(e.mask)) return givesText(partOf(e, 1, -1))
   const parts = conditionalIn(e)
-  return parts !== undefined && (isWritten(parts.yes) || isWritten(parts.no))
+  if (!parts) return IS_NOT_KNOWN.test(e.code)
+  return isWritten(parts.yes) || isWritten(parts.no)
 }
 
 function isWritten(e: CodeMask): boolean {
   if (inParentheses(e.mask)) return isWritten(partOf(e, 1, -1))
   if (e.code.startsWith('<<')) return true // a heredoc
   const text = quotedText(e.code)
-  return text ? expressionIn(text) === undefined : givesText(e)
+  if (!text) return givesText(e)
+  const inner = expressionIn(text)
+  return inner ? givesText(inner) : true
 }

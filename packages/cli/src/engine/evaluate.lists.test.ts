@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { evaluate } from './evaluate'
-import { Rule } from '../spec/rule'
-import { NormalizedResource, ListInfo } from '../hcl/model'
+import { Condition, Rule } from '../spec/rule'
+import { NormalizedResource, ListInfo, Scalar } from '../hcl/model'
 import {
   AwsResource,
   AwsAttribute,
@@ -21,8 +21,8 @@ const eks = (lists: Record<string, ListInfo>): NormalizedResource => ({
   lists,
 })
 
-const lit = (v: string) => ({ kind: 'literal' as const, value: v })
-const resolved = (...vals: string[]): ListInfo => ({
+const lit = (value: Scalar) => ({ kind: 'literal' as const, value })
+const resolved = (...vals: Scalar[]): ListInfo => ({
   kind: 'resolved',
   items: vals.map(lit),
 })
@@ -74,6 +74,28 @@ describe('evaluate (listContains)', () => {
     const r = eks({ 'vpc_config.public_access_cidrs': { kind: 'unresolved' } })
     expect(evaluate([noPublicCidr], [r]).couldNotEvaluate).toHaveLength(1)
   })
+})
+
+// Terraform makes a text of a number in a list of texts.
+it('compares what is in a list as text', () => {
+  const says = (condition: Condition, ...items: Scalar[]) =>
+    evaluate(
+      [{ ...noPublicCidr, conditions: [condition] }],
+      [eks({ [AwsAttribute.PublicAccessCidrs]: resolved(...items) })],
+    ).violations.length
+  const attr = AwsAttribute.PublicAccessCidrs
+  const values = ['22', 'true']
+  const denied: Condition = { kind: 'listContains', attr, values }
+  const wanted: Condition = { kind: 'listMustInclude', attr, values }
+  for (const items of [
+    [22, true],
+    ['22', 'true'],
+  ]) {
+    expect(says(denied, ...items)).toBe(1)
+    expect(says(wanted, ...items)).toBe(0)
+  }
+  expect(says(denied, 23, false)).toBe(0)
+  expect(says(wanted, 22)).toBe(1)
 })
 
 describe('evaluate (listMustInclude)', () => {

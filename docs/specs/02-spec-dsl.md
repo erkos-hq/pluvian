@@ -504,7 +504,8 @@ builds the engine:
 > **resource-level** `count`/`for_each`, function-wrapped collections
 > (`toset(...)`), `each.*`, and module-input resolution — all of which
 > correctly remain "could not evaluate" when they would affect a result.
-> (All but `.tfvars` have been built since: see `docs/ROADMAP.md`.)
+> (All of them have been built since: see `docs/ROADMAP.md`. Of the `.tfvars`
+> files, those that Terraform loads by itself.)
 
 > **v1.4–v1.6 — conservative ternary evaluator.** The engine resolves the
 > common AI-generated pattern `local.is_prod = var.env == "prd"` followed

@@ -4,7 +4,12 @@
 import * as path from 'path'
 import * as vscode from 'vscode'
 import { initCommand, pinNotice, runCheck } from './engine-bridge'
-import { isTerraformFile, type FindingItem, type Severity } from './diagnostics'
+import {
+  isTerraformFile,
+  isVarFile,
+  type FindingItem,
+  type Severity,
+} from './diagnostics'
 import { describeThrown, type ErrorItem } from './errors'
 import { inert } from './inert'
 import { runProject } from './project-run'
@@ -237,6 +242,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const schedule = debounce(() => void run('file change'), DEBOUNCE_MS)
   const isTf = (doc: vscode.TextDocument): boolean =>
     doc.uri.scheme === 'file' && isTerraformFile(doc.fileName)
+  const isVars = (doc: vscode.TextDocument): boolean =>
+    doc.uri.scheme === 'file' && isVarFile(doc.fileName)
   const isContract = (doc: vscode.TextDocument): boolean =>
     doc.uri.scheme === 'file' &&
     (path.basename(doc.fileName) === 'pluvian.json' ||
@@ -246,7 +253,10 @@ export function activate(context: vscode.ExtensionContext): void {
   // nested projects. `**/pluvian.json` catches nested configs too.
   for (const folder of folders) {
     const tfWatcher = vscode.workspace.createFileSystemWatcher(
-      new vscode.RelativePattern(folder, '**/*.{tf,tf.json}'),
+      new vscode.RelativePattern(
+        folder,
+        '**/*.{tf,tf.json,tfvars,tfvars.json}',
+      ),
     )
     const specWatcher = vscode.workspace.createFileSystemWatcher(
       new vscode.RelativePattern(folder, '**/.pluvian/**'),
@@ -270,7 +280,7 @@ export function activate(context: vscode.ExtensionContext): void {
     diagnostics,
     status,
     vscode.workspace.onDidSaveTextDocument((doc) => {
-      if (isTf(doc) || isContract(doc)) schedule()
+      if (isTf(doc) || isVars(doc) || isContract(doc)) schedule()
     }),
     vscode.workspace.onDidOpenTextDocument((doc) => {
       if (isTf(doc)) schedule()

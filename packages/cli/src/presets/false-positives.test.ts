@@ -406,7 +406,7 @@ ${args}}
     ])
   })
 
-  it("does not decide by a root variable's default (a .tfvars file can override it)", async () => {
+  it("does not decide by a root variable's default (-var-file can override it)", async () => {
     const r = await check([inline()], {
       'env/main.tf': `variable "first" { default = true }
 resource "aws_iam_user" "a" { name = "a" }

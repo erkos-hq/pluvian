@@ -4,10 +4,12 @@ import {
   conditionsIn,
   expressionIn,
   givesText,
+  mayBeWritten,
   mayHaveConditional,
   readCode,
   withTexts,
 } from './expression'
+import { RESERVED_UNKNOWN_VARIABLE } from './unwritten'
 
 const read = (text: string) => {
   const e = readCode(text)
@@ -97,6 +99,10 @@ describe('givesText', () => {
       'a ? "${b}-${c}" : d',
       '((a ? b : "c"))',
       'a ? b : <<EOT\nc\nEOT\n',
+      // Not known.
+      'each.value',
+      'a ? b : each["key"]',
+      'a ? "${count.index}" : b',
     ])
       expect([text, givesText(read(text))]).toEqual([text, true])
     for (const text of [
@@ -106,5 +112,30 @@ describe('givesText', () => {
       'f(a ? "b" : c)',
     ])
       expect([text, givesText(read(text))]).toEqual([text, false])
+  })
+})
+
+describe('mayBeWritten', () => {
+  it('says whether a value can have a text that is written in the code', () => {
+    for (const value of [
+      '${each.value.a["b"]}',
+      'a-${each.key}',
+      '${var.a}-${ count . index }',
+      `\${var.${RESERVED_UNKNOWN_VARIABLE}}`,
+      '${a ? "b" : c}',
+    ])
+      expect([value, mayBeWritten(value)]).toEqual([value, true])
+    for (const value of [
+      '${var.a}',
+      '${f("${each.key}")}',
+      '${a.b[each.key].c}',
+      '${a.for-each.c}',
+      '${each.key == "a" ? b : c}',
+      '${each.key == "a"}',
+      // Said in the comment of `mayBeWritten`.
+      'a-${var.a}',
+      '${f(each.value)}',
+    ])
+      expect([value, mayBeWritten(value)]).toEqual([value, false])
   })
 })

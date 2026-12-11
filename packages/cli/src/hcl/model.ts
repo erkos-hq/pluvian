@@ -203,6 +203,9 @@ export interface NormalizedResource {
   readonly attributes: Record<string, NormalizedValue>
   /** List-valued attributes (arrays of scalars), by dotted key. */
   readonly lists?: Record<string, ListInfo>
+  /** Both as they are without the values of `.tfvars` files, where the root has
+   *  such files: for the rules on hardcoded secrets (`without-files.ts`). */
+  readonly withoutFiles?: Pick<NormalizedResource, 'attributes' | 'lists'>
   /** Dotted paths of every nested block declared (even empty ones), for
    *  `mustHaveBlock` / `denyBlockPresence`. */
   readonly blocks?: string[]

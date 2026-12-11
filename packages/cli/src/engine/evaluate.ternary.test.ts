@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { evaluate } from './evaluate'
 import { normalize, buildScope } from '../hcl/normalize'
+import { ROOT_SCOPE } from '../hcl/unwritten'
 import { rule, Rule } from '../spec/rule'
 import { AwsResource, AwsAttribute, Environment } from '../vocabulary'
 
@@ -156,9 +157,13 @@ describe('evaluate — conservative ternary eval (#16)', () => {
       label: [{ default: 'app-prod' }],
       suffix: [{ default: 'od' }],
       unknown: [{}],
+      yes: [{ default: 'true' }],
+      no: [{ default: 'false' }],
+      zero: [{ default: '0' }],
     }
     const LOCALS = [
       {
+        aText: '${var.no}',
         both: '${var.env != "dev" && var.env != "test"}',
         chosen: '${var.off && var.on ? false : true}',
         alias: '${local.both}',
@@ -170,7 +175,7 @@ describe('evaluate — conservative ternary eval (#16)', () => {
       },
     ]
     /** What a rule sees of `<condition> ? true : false`. */
-    const held = (condition: string) => {
+    const held = (condition: string, inRoot = false) => {
       const parsed = {
         variable: VARIABLES,
         locals: LOCALS,
@@ -180,7 +185,9 @@ describe('evaluate — conservative ternary eval (#16)', () => {
           },
         },
       } as never
-      const [db] = normalize(parsed, 'main.tf', '', buildScope([parsed]))
+      const scope = buildScope([parsed])
+      if (inRoot) scope.set(ROOT_SCOPE, true)
+      const [db] = normalize(parsed, 'main.tf', '', scope)
       const value = db?.attributes.storage_encrypted
       return value?.kind === 'literal' ? value.value : 'unknown'
     }
@@ -267,6 +274,24 @@ describe('evaluate — conservative ternary eval (#16)', () => {
       '(var.on || var.on) == (var.off || var.off)',
     ])('%s is not known', (condition) => {
       expect([condition, held(condition)]).toEqual([condition, 'unknown'])
+    })
+
+    it('reads a text as a bool, as Terraform does', () => {
+      for (const [condition, expected] of [
+        ['var.yes', true],
+        ['var.no', false],
+        ['local.aText', false],
+        ['!var.zero', true],
+        ['var.yes && var.no', false],
+        ['var.env', 'unknown'],
+      ] as const)
+        expect([condition, held(condition, true)]).toEqual([
+          condition,
+          expected,
+        ])
+      // In a module, `var.no` can be what its caller wrote.
+      for (const condition of ['var.no', 'local.aText', '!var.zero'])
+        expect([condition, held(condition)]).toEqual([condition, 'unknown'])
     })
   })
 

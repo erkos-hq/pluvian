@@ -1311,7 +1311,7 @@ own-the-WASM future mitigation.
      comparison (`tryEvalTernary` compares values as written, without
      Terraform's type conversions — a prototype that followed a comparison
      picked the wrong branch in about 70 corpus cases), and a root
-     variable's default (a `.tfvars` file can override it; the user's
+     variable's default (`-var-file` can override it; the user's
      decision for counts, applied here too), whether the condition reads it
      or a module argument or `for_each` element passes it on
      (`outside.ts`: `callFromOutside` marks what the caller's text reads
@@ -1353,7 +1353,7 @@ own-the-WASM future mitigation.
   resource instances checked fell from 10,205 to 5,354 (5,563 when a root
   variable's default does not decide). Build it on Direction 2's
   evaluator (step 10), not on string scanning. Decided: a root variable's
-  default does not decide (a `.tfvars` file can override it; 14 left
+  default does not decide (`-var-file` can override it; 14 left
   instead of 2), and a finding on a resource whose `count` pluvian cannot
   decide names the condition ("applies only when …"). A wrong decision
   skips a resource silently, so its gate round needs labelled cases for
@@ -1673,6 +1673,9 @@ How to read them on `main`:
 - **A `dynamic` block's elements: the last one won** — **not fixed on `main`; fixed only on the archive tag (7c quality gate rounds 5–6, s2/d1/d6)**. Not only for blocks allowed once: a repeatable
   `dynamic "access"` passed cis-gcp `bigquery-no-public-access`. Each element
   is now a block, joined with the literal blocks of that name.
+  On `main`, a written block wins over the `dynamic` one too: with `user { password = var.pw }` beside a
+  `dynamic "user"` whose `content` has `password = "S3cret"`, `denyLiteral` passes (seen again by the test gate of
+  the `.tfvars` fix).
 - **A key set in exactly ONE of several repeated blocks** — OPEN
   (pre-existing on `main`; 7c quality gate round 6). It stays a scalar
   attribute, so the other blocks — which leave it out — are not seen: two
@@ -1829,7 +1832,11 @@ How to read them on `main`:
 - **`reexec.test.ts` can time out under heavy parallel load** — **not fixed on `main`; fixed only on the archive tag (7c gate round 13)**, test-only (seen in the 7c test gates rounds
   10 and 13, with four suites at once). Its tests start the CLI from source
   through jiti; the file now has a 30 s timeout.
-- **A bool or number attribute written as text** — **not fixed on `main`; fixed only on the archive tag (7c gate round 11)**, was a **silent false pass** (pre-existing; security MEDIUM).
+- **A bool or number attribute written as text** — **PARTLY DONE** (2.5.1, `scalar.ts`: `mustBeTrue`,
+  `mustBeFalse`, `denyWhenTrue`, `mustBeAtLeast`, `mustBeAtMost`, the ports of an AWS rule, a `count`, a variable
+  that decides a conditional in a root, and the items of a list). Was a **silent false pass** (pre-existing; security MEDIUM).
+  Open: in a module, a text that decides a conditional is could-not-evaluate (precision). Open, and only fixed on the
+  archive tag (7c gate round 11): numbers such as `"+22"` or `"2.2e1"`. What it was:
   `publicly_accessible = "true"` passed `denyWhenTrue`, as did the GCP
   presets on a quoted `ipv4_enabled`/`can_ip_forward`, while
   `retention_in_days = "90"` was a false violation of `mustBeAtLeast(90)`.
@@ -1845,22 +1852,42 @@ How to read them on `main`:
   prints otherwise is could-not-evaluate). Not covered: `denyValue`,
   `mustEqual` and `mustBeOneOf` compare text, so `"080"` is not `80` and
   `"1"` is not `true` there; `denyIfReachableAttr` (below).
-- **Auto-loaded `.tfvars` are not read** — OPEN, a **silent false pass**
-  (pre-existing on `main`; widened on the archive tag; 7c security gate round 13,
-  MEDIUM; recommended next). pluvian takes a variable's `default` as its
-  value, but Terraform first applies `terraform.tfvars`,
-  `terraform.tfvars.json` and `*.auto.tfvars(.json)` in the root. `variable
-  "n" { default = 0 }` with `count = var.n` and `n = 1` in
-  `terraform.tfvars` skips a resource Terraform creates (on `main` too);
-  since round 12 the text default `"0"` of a `string` variable does the same
-  (`main` flagged it), and a conditional over a `string` default does too.
-  `docs/specs/02-spec-dsl.md` says such cases "correctly remain could not
-  evaluate", which holds only for a variable with no default. Since 2.5.1 this
-  also hides an open port if a protocol has the default `icmp` and the file says
-  `tcp`, and the same for the ports, sources and direction of an Azure or GCP
-  rule. Fix: read the auto-loaded files in Terraform's order and use their
-  values (through the declared type); a variable an explicit `-var-file` or
-  `TF_VAR_` may set stays a documented gap.
+- ✅ **Auto-loaded `.tfvars` were not read** — DONE (2.5.1; `var-files.ts`). A
+  silent false pass: pluvian took a variable's `default` for its value, also
+  where `terraform.tfvars`, `terraform.tfvars.json` or an
+  `*.auto.tfvars(.json)` of the root sets another. What is left:
+  - **`-var`, `-var-file` and `TF_VAR_*`** — by design. They are not in the
+    project, so pluvian takes the default, or what an auto-loaded file says. A
+    file like `prod.tfvars` is only read by Terraform when a command names it.
+    A way to name such a file in `pluvian.json`, for each root, would close it.
+  - **A value is converted to `string`, `number` or `bool` only** — OPEN, LOW.
+    In `list(number)`, `map(string)` or an `object`, the parts stay as they are
+    written, and an attribute with an `optional(…, default)` that is left out is
+    not known. A default that is written in another type than the variable's is
+    not converted at all (older), and nor is an argument of a module call. So with
+    `type = bool` and the default `"true"`, `var.a == true` is false for pluvian;
+    and a number 0 or 1 that a conditional makes into `"0"` or `"1"` is no bool, so a
+    1 that turns something on passes. A very large or very small number in a text
+    is not written as Terraform writes it (older).
+  - **A secret in such a file is never a violation** — by design: the rules on
+    hardcoded secrets go by the `.tf` files. pluvian cannot see whether a
+    `.tfvars` file is committed; a secret scanner can.
+  - **A secret in a `.tf` file, in what only such a file turns on, is
+    could-not-evaluate** — OPEN, LOW: in a `dynamic` block, or in an element of a
+    `for_each` with a new key. And a resource that such a file turns off is not
+    checked, also not for a secret.
+  - **A root with such files takes more memory** — OPEN, LOW. Its scopes are
+    built twice, so up to about twice as much for the values. A very large root
+    that just fitted may not fit any more.
+- **Two `.tf` files whose names are no valid text** — OPEN, LOW (pre-existing;
+  security gate of the `.tfvars` fix). Node gives U+FFFD for each byte that is not
+  UTF-8, so on Linux `zz\xff.tf` has the name of another file, and only that one is
+  read. For a `.tfvars` file this is an error since 2.5.1 (`readVarFile`). Fix: the
+  same where `.tf` files are listed.
+- **A map with a key `toString` can stop the check** — OPEN, LOW
+  (pre-existing; same gate): "unexpected error: TypeError", exit code 2. Since
+  2.5.1 the map can come from a `.tfvars` file too. The item on a module `source`
+  below is one case of it.
 - **`flatten` keeps a reference to a list** — OPEN, a **silent false pass**,
   LOW (pre-existing). With `lists = [var.extra]`, `public_access_cidrs =
   flatten(local.lists)` passes `listContains`, whatever `var.extra` has: what is
@@ -1991,8 +2018,8 @@ How to read them on `main`:
   found by the `.tf.json` gates: port 22 open to `::/0` there passed
   `denyIngress(Port.SSH)`. What is left:
   - **A `null` that comes from a variable, a local, a module call or an element
-    is could-not-evaluate** — OPEN, LOW. It is mostly "not set", but a `.tfvars`
-    file may set the variable, and Terraform gives one with `nullable = false`,
+    is could-not-evaluate** — OPEN, LOW. It is mostly "not set", but `-var-file`
+    may set the variable, and Terraform gives one with `nullable = false`,
     and an `optional(…, default)`, its default. Fix: read `nullable` where the
     arguments are bound (`call-args.ts`), with the `denyLiteral` item on it.
   - ✅ **`cidr_ipv6 = null` is could-not-evaluate** — DONE (2.5.1, with "All
@@ -2224,7 +2251,7 @@ How to read them on `main`:
   included — as set, so `mustBeSet(KmsKeyId)` passes. `denyLiteral` reads
   the chosen `null` as unset since round 18; `mustBeSet` does not. Fix: read
   a value that resolves to `null` as unset (as `collect` skips a literal
-  `null`), with the `.tfvars` caveat a variable holding `null` already has:
+  `null`), with the `-var-file` caveat a variable holding `null` already has:
   the default that picks `null` may be overridden. `mustBeTrue` /
   `mustBeFalse` read a chosen `null` — bare or `"${null}"` — as unknown
   (could-not-evaluate), where Terraform leaves the attribute unset and the
@@ -2528,8 +2555,8 @@ How to read them on `main`:
 - **A conditional decided by a variable's default passes** — design note
   (7c gate round 24, F9). `variable "use_secret" { default = true }` with
   `var.use_secret ? var.pw : "S3cret"` takes the reference branch, as a run
-  with no `.tfvars` would; a `.tfvars` that sets it to `false` is never
-  read (`.tfvars` handling is not built — `CLAUDE.md` §7).
+  that does not set it would. Since 2.5.1 a `.tfvars` file that Terraform loads
+  by itself counts too; `-var`, `-var-file` and `TF_VAR_*` do not.
 - **A configuration that names pluvian's reserved variables is read as
   their unknowns** — OPEN, LOW (7c security gate round 25, LOW-1).
   `variable "__pluvian_unknown_may_be_constant__" { default = "x" }` read
@@ -2678,7 +2705,12 @@ How to read them on `main`:
   item above). Each value pluvian does not know counts as safe, since
   `file(…)` and `var.password` are the recommended ways. So
   `"S3cret-${var.id}"` passes. A conditional that can give a written text is
-  could-not-evaluate since 2.5.1 (`givesText`). Not seen: a secret in a function
+  could-not-evaluate since 2.5.1, and so is an element of a `for_each` or a
+  `count.index` that is not known (`mayBeWritten`). Not seen: one with a key that is not
+  a plain name (`each.value["db/pw"]`), one in parentheses in a text, and an unknown
+  argument of a module that is only a part of the value (`"a-${var.pw}"`). The other way
+  round, `"a-${file("${each.key}.pem")}"` is could-not-evaluate for no reason. Texts in
+  conditionals in texts, 100 deep, are slow there. Not seen either: a secret in a function
   (`coalesce("S3cret", var.pw)`, `lookup`), in a local that a branch names, and
   one that is a number. Fix: could-not-evaluate for each value with more in it
   than one reference, except the calls that read a file or a secret store.

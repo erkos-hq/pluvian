@@ -62,10 +62,10 @@ If the protocol is not known, an Azure or GCP rule for every port is "could not 
 
 | Method                          | Fires when                                                                                  |
 | ------------------------------- | ------------------------------------------------------------------------------------------- |
-| `.mustBeTrue(attr…)`            | attr is not literally `true` (absent violates — for attrs whose safe value is `true`).      |
-| `.mustBeFalse(attr…)`           | attr is not literally `false` (absent violates — for attrs that default to `true`).         |
+| `.mustBeTrue(attr…)`            | attr is not `true` (absent violates — for attrs whose safe value is `true`).                |
+| `.mustBeFalse(attr…)`           | attr is not `false` (absent violates — for attrs that default to `true`).                   |
 | `.mustBeSet(attr…)`             | attr is absent / null (any non-empty value passes).                                         |
-| `.denyWhenTrue(attr…)`          | attr is literally `true`.                                                                   |
+| `.denyWhenTrue(attr…)`          | attr is `true`.                                                                             |
 | `.mustEqual(attr, value)`       | attr ≠ `value` (absent violates).                                                           |
 | `.mustBeAtLeast(attr, min)`     | numeric attr < `min` (absent violates).                                                     |
 | `.mustBeAtMost(attr, max)`      | numeric attr > `max` (absent violates).                                                     |
@@ -73,6 +73,15 @@ If the protocol is not known, an Azure or GCP rule for every port is "could not 
 | `.denyValue(attr, v1, v2, …)`   | attr in the denylist.                                                                       |
 | `.denyAcl(acl…)`                | S3 ACL is one of the denied values.                                                         |
 | `.denyLiteral(attr…)`           | attr is a literal value (a reference is the safe pattern — for hardcoded-secret detection). |
+
+`.denyLiteral` and `.denyPlaintextConnectionSecret` go by the `.tf` files: a secret in
+a `.tfvars` file is never a violation
+([more](../how-to/understand-could-not-evaluate.md#where-the-value-of-a-variable-comes-from)).
+
+`.mustBeTrue`, `.mustBeFalse`, `.denyWhenTrue`, `.mustBeAtLeast` and
+`.mustBeAtMost` also accept a value in quotes, as Terraform does: `"true"` is
+`true`, and `"30"` is `30`. `.mustEqual`, `.mustBeOneOf` and `.denyValue` compare the text: for
+them `"1"` is not `true`.
 
 `.couldNotEvaluateWhenLeftOut('reason')` applies to the last condition
 before it, which must be `.mustEqual`, `.mustBeOneOf`, `.mustBeAtLeast` or

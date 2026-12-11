@@ -26,7 +26,8 @@ import {
   RESOURCE_REF,
   ResourceGraph,
 } from './graph'
-import { expressionIn, givesText } from '../hcl/expression'
+import { expressionIn, mayBeWritten } from '../hcl/expression'
+import { toBool, toNumber } from '../hcl/scalar'
 import { traceRoot } from '../hcl/trace'
 import { Effect, AwsResource, Port, Cidr } from '../vocabulary'
 
@@ -449,10 +450,17 @@ function regionMatches(rule: Rule, r: NormalizedResource): boolean {
   )
 }
 
-const isLiteralNumber = (
-  v: NormalizedValue | undefined,
-): v is { kind: 'literal'; value: number } =>
-  v?.kind === 'literal' && typeof v.value === 'number'
+/** A number that is known, also one written as a text. */
+const numberIn = (v: NormalizedValue | undefined): number | undefined => {
+  const n = v?.kind === 'literal' ? toNumber(v.value) : undefined
+  return typeof n === 'number' ? n : undefined
+}
+
+/** The ports of a rule, if both are known. */
+function portsIn(ing: IngressRule): readonly [number, number] | undefined {
+  const [from, to] = [numberIn(ing.fromPort), numberIn(ing.toPort)]
+  return from === undefined || to === undefined ? undefined : [from, to]
+}
 
 /** A protocol by its number: those a `deny` is compared by, and all traffic. */
 const PROTOCOLS = new Map([
@@ -475,9 +483,9 @@ type Answer = boolean | 'unknown'
 const portInRange = (port: number, ing: IngressRule): Answer => {
   // AWS keeps no ports for all traffic: a rule for it says 0 to 0, or anything.
   if (protocolOf(ing) === 'all') return true
-  if (!isLiteralNumber(ing.fromPort) || !isLiteralNumber(ing.toPort))
-    return 'unknown'
-  if (port >= ing.fromPort.value && port <= ing.toPort.value) return true
+  const ports = portsIn(ing)
+  if (!ports) return 'unknown'
+  if (port >= ports[0] && port <= ports[1]) return true
   return ing.protocol?.kind === 'unresolved' ? 'unknown' : false
 }
 
@@ -585,8 +593,7 @@ function evalPortCidr(
 
   for (const ing of rules) {
     const all = protocolOf(ing) === 'all'
-    if (!all && !(isLiteralNumber(ing.fromPort) && isLiteralNumber(ing.toPort)))
-      reason ??= NOT_KNOWN
+    if (!all && !portsIn(ing)) reason ??= NOT_KNOWN
     else
       for (const source of ing.cidrBlocks) {
         const answers = c.ports.map((p) => opens(p, ing, source))
@@ -761,7 +768,7 @@ function evalMustHaveTags(
 }
 
 const isLiteralTrue = (v: NormalizedValue | undefined): boolean =>
-  v?.kind === 'literal' && v.value === true
+  v?.kind === 'literal' && toBool(v.value) === true
 
 /**
  * Boolean attribute must be true. An absent attribute counts as not-true
@@ -793,7 +800,7 @@ function evalMustBeTrue(
 }
 
 const isLiteralFalse = (v: NormalizedValue | undefined): boolean =>
-  v?.kind === 'literal' && v.value === false
+  v?.kind === 'literal' && toBool(v.value) === false
 
 /**
  * Boolean attribute must be explicitly false. Absent counts as a
@@ -903,8 +910,7 @@ function evalMustBeAtLeast(
       kind: 'cannotEvaluate',
       reason: `${c.attr} is an unresolved reference`,
     }
-  if (v?.kind === 'literal' && typeof v.value === 'number' && v.value >= c.min)
-    return { kind: 'pass' }
+  if ((numberIn(v) ?? NaN) >= c.min) return { kind: 'pass' }
   return { kind: 'violation', detail: `${c.attr} must be >= ${c.min}` }
 }
 
@@ -919,8 +925,7 @@ function evalMustBeAtMost(
       kind: 'cannotEvaluate',
       reason: `${c.attr} is an unresolved reference`,
     }
-  if (v?.kind === 'literal' && typeof v.value === 'number' && v.value <= c.max)
-    return { kind: 'pass' }
+  if ((numberIn(v) ?? NaN) <= c.max) return { kind: 'pass' }
   return { kind: 'violation', detail: `${c.attr} must be <= ${c.max}` }
 }
 
@@ -1030,10 +1035,11 @@ function evalRequireSslOnlyPolicy(
   }
 }
 
-const literalItems = (items: NormalizedValue[]): unknown[] =>
-  items
-    .filter((i) => i.kind === 'literal')
-    .map((i) => (i as { value: unknown }).value)
+/** The known items of a list, as text: Terraform makes `"22"` of a `22` there. */
+const literalItems = (items: NormalizedValue[]): string[] =>
+  items.flatMap((i) =>
+    i.kind === 'literal' && !Array.isArray(i.value) ? [String(i.value)] : [],
+  )
 
 const hasUnresolvedItem = (items: NormalizedValue[]): boolean =>
   items.some((i) => i.kind === 'unresolved')
@@ -1058,13 +1064,11 @@ function evalListContains(
       kind: 'cannotEvaluate',
       reason: `${c.attr} is an unresolved reference`,
     }
-  const found = literalItems(l.items).find((v) =>
-    c.values.includes(v as string),
-  )
+  const found = literalItems(l.items).find((v) => c.values.includes(v))
   if (found !== undefined)
     return {
       kind: 'violation',
-      detail: `${c.attr} contains "${String(found)}"`,
+      detail: `${c.attr} contains "${found}"`,
     }
   if (hasUnresolvedItem(l.items))
     return {
@@ -1405,18 +1409,20 @@ function evalDenyPlaintextEnvSecrets(
  * absent passes (nothing set here). Anything else may be a constant pluvian
  * cannot read: could-not-evaluate, never a silent pass (2.5.0, the flip).
  * Repeated blocks put an attribute in `lists`: every item is judged.
+ * The values of `.tfvars` files are left out (`without-files.ts`).
  */
 function evalDenyLiteral(
   c: DenyLiteral,
   r: NormalizedResource,
 ): ConditionOutcome {
+  const { attributes, lists } = r.withoutFiles ?? r
   const offending: string[] = []
   const unread: string[] = []
   for (const a of c.attrs) {
-    const list = r.lists?.[a]
+    const list = lists?.[a]
     const values =
       list === undefined
-        ? [r.attributes[a]]
+        ? [attributes[a]]
         : list.kind === 'resolved'
           ? list.items
           : [undefined]
@@ -2155,15 +2161,17 @@ function evalDenyLocalBackend(
  * provisioners) with a plaintext secret — a `connection.<key>` attribute
  * whose key matches the secret-name pattern (PASSWORD/SECRET/KEY/TOKEN/
   CREDENTIAL) AND whose value is a literal (not a `${ref}`). The safe pattern
- * is a reference (Secrets Manager / SSM / a runtime file read).
+ * is a reference (Secrets Manager / SSM / a runtime file read). The values of
+ * `.tfvars` files are left out (`without-files.ts`).
  */
 function evalDenyPlaintextConnectionSecret(
   _c: DenyPlaintextConnectionSecret,
   r: NormalizedResource,
 ): ConditionOutcome {
+  const { attributes } = r.withoutFiles ?? r
   const hits: string[] = []
   let maybe = false
-  for (const [attr, v] of Object.entries(r.attributes)) {
+  for (const [attr, v] of Object.entries(attributes)) {
     if (!attr.startsWith('connection.')) continue
     const field = attr.slice('connection.'.length)
     if (!SECRET_NAME_PATTERN.test(field)) continue
@@ -2171,9 +2179,8 @@ function evalDenyPlaintextConnectionSecret(
       hits.push(field)
       continue
     }
-    // A reference is the safe pattern. A conditional can give a written text.
-    const read = expressionIn(v.expr)
-    if (read && givesText(read)) maybe = true
+    // A reference is the safe pattern.
+    if (!v.notWritten && mayBeWritten(v.expr)) maybe = true
   }
   if (hits.length > 0)
     return {

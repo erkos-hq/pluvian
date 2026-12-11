@@ -15,6 +15,8 @@ import {
   subfoldersWithTf,
 } from './tf-files'
 import { readTfJson } from './tf-json'
+import { bindVarFiles, findVarFiles, readVarFile } from './var-files'
+import { derived, setWithoutFiles, withoutFiles } from './without-files'
 import {
   NormalizedResource,
   NormalizedOutput,
@@ -32,6 +34,7 @@ import {
   collectUngoverned,
   buildScope,
   countIsZero,
+  elementIn,
   expandForEach,
   providerDefaults,
   mergeProviderDefaults,
@@ -317,15 +320,34 @@ async function parseFile(file: string): Promise<ParsedFile> {
   }
 }
 
+const failed = (file: string, e: unknown): Result<never, EngineError> => {
+  const detail = e instanceof Error ? e.message : String(e)
+  return err({ kind: 'ParseFailed', file, detail })
+}
+
+/** The values that the `.tfvars` files of a root give (`var-files.ts`). */
+async function parseVarFiles(
+  dir: string,
+): Promise<Result<Map<string, unknown>, EngineError>> {
+  const values = new Map<string, unknown>()
+  let at = dir
+  try {
+    for (const file of findVarFiles(dir)) {
+      at = file
+      for (const [name, value] of Object.entries(await readVarFile(file)))
+        values.set(name, value)
+    }
+  } catch (e) {
+    return failed(at, e)
+  }
+  return ok(values)
+}
+
 /** Parse the files of `dir` that Terraform reads (no normalization). */
 async function parseDir(
   dir: string,
 ): Promise<Result<ParsedFile[], EngineError>> {
   if (!fs.existsSync(dir)) return err({ kind: 'PathNotFound', path: dir })
-  const failed = (file: string, e: unknown): Result<never, EngineError> => {
-    const detail = e instanceof Error ? e.message : String(e)
-    return err({ kind: 'ParseFailed', file, detail })
-  }
   let names: string[]
   try {
     names = findTfFiles(dir)
@@ -555,17 +577,20 @@ async function followModules(
         // What may be set from outside the `.tf` files (`outside.ts`): the
         // same for every element.
         const fromOutside = callFromOutside(args, block.for_each, callerScope)
+        const written = elementIn(block.for_each, withoutFiles(callerScope))
 
         for (const el of elements) {
-          // Module scope: its own defaults/locals, then caller inputs win.
-          const moduleScope = buildScope(
-            parsedModule.value.map((f) => f.parsed),
-          )
-          // Arguments are the CALLER's text: their each.* is THIS element and
-          // they resolve in the caller's scope, never an enclosing call's
-          // element (E1). The element itself is threaded in as each.* when
-          // keyed; never when unkeyed (`call-args.ts`).
-          bindCallArguments(moduleScope, args, el, callerScope, fromOutside)
+          const moduleScope = derived(callerScope, (from) => {
+            // Module scope: its own defaults/locals, then caller inputs win.
+            const own = buildScope(parsedModule.value.map((f) => f.parsed))
+            // Arguments are the CALLER's text: their each.* is THIS element and
+            // they resolve in the caller's scope, never an enclosing call's
+            // element (E1). The element itself is threaded in as each.* when
+            // keyed; never when unkeyed (`call-args.ts`).
+            const element = from === callerScope ? el : written(el)
+            bindCallArguments(own, args, element, from, fromOutside)
+            return own
+          })
           // Provider defaults for this module dir, merged with the inherited
           // chain: the child's own provider blocks (resolved against the
           // child's scope) override the inherited defaults on key conflicts.
@@ -769,28 +794,35 @@ export async function parseTf(
   if (parsedFiles.value.length === 0)
     return err(noTerraformFiles(dir, projectRoot))
 
+  const values = await parseVarFiles(dir)
+  if (!values.ok) return values
+
   // Build the cross-file var/local scope, then normalize direct resources.
-  const scope = buildScope(parsedFiles.value.map((p) => p.parsed))
-  // A root variable with no default is set outside the `.tf` files (`unwritten.ts`).
-  scope.set(ROOT_SCOPE, true)
+  const roots = parsedFiles.value.map((p) => p.parsed)
   // What each text names, shared by every scope of this root (`outside.ts`).
-  scope.set(TEXTS, new SharedTexts())
+  const texts = new SharedTexts()
+  const rootScope = (): Scope =>
+    buildScope(roots)
+      // A root variable with no default is set outside the `.tf` files
+      // (`unwritten.ts`).
+      .set(ROOT_SCOPE, true)
+      .set(TEXTS, texts)
+  const scope = rootScope()
+  if (bindVarFiles(scope, roots, values.value))
+    setWithoutFiles(scope, rootScope())
   // Provider default_tags/default_labels declared in this root dir — every
   // direct resource inherits them, and they're threaded into followed modules
   // (a child with no provider block inherits the root's defaults).
-  const pd = providerDefaults(
-    parsedFiles.value.map((p) => p.parsed),
-    scope,
-  )
+  const pd = providerDefaults(roots, scope)
   // Provider alias→region map for this root dir — threaded to `normalize`
   // (for providerRegion on resources) and into `followModules` (children
   // inherit the root's regions for GDPR/LGPD residency rules).
-  const regions = providerRegions(parsedFiles.value.map((p) => p.parsed))
+  const regions = providerRegions(roots)
   // Cross-file index of `data.aws_iam_policy_document` policies — lets a
   // consuming resource's `policy = data.aws_iam_policy_document.x.json`
   // resolve to the data source's parsed statements. Scoped per-directory
   // (data sources are module-local in Terraform).
-  const dataPolicies = buildDataPolicies(parsedFiles.value.map((p) => p.parsed))
+  const dataPolicies = buildDataPolicies(roots)
   const rootRel = toPosix(path.relative(projectRoot, dir))
 
   // Follow local module calls FIRST. A root resource may consume a child
