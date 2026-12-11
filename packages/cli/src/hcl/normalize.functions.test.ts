@@ -304,6 +304,29 @@ describe('normalize — ingress cidr_blocks spread from concat()', () => {
   // not nest a single array-valued literal.
   const raw = `resource "aws_security_group" "sg" {}`
 
+  it('does not know a text with a directive in a concat()', () => {
+    const parsed = {
+      resource: {
+        aws_security_group: {
+          sg: [
+            {
+              ingress: [
+                {
+                  from_port: 22,
+                  to_port: 22,
+                  cidr_blocks:
+                    '${concat(["%{ if true }${"0.0.0.0/0"}%{ endif }"], ["10.0.0.0/8"])}',
+                },
+              ],
+            },
+          ],
+        },
+      },
+    }
+    const res = normalize(parsed, 'main.tf', raw, buildScope([parsed]))
+    expect(res[0]?.ingress[0]?.cidrBlocks[0]?.kind).toBe('unresolved')
+  })
+
   it('spreads a concat() result across ingress cidrBlocks', () => {
     const parsed = {
       variable: {

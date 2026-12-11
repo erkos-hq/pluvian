@@ -15,6 +15,9 @@ import {
   NormalizedModuleCall,
   IngressRule,
   NormalizedValue,
+  PolicyInfo,
+  PolicyStatement,
+  PolicyText,
   address,
   displayAddress,
   providerSource,
@@ -26,7 +29,7 @@ import {
   RESOURCE_REF,
   ResourceGraph,
 } from './graph'
-import { expressionIn, mayBeWritten } from '../hcl/expression'
+import { canBe, expressionIn, mayBeWritten } from '../hcl/expression'
 import { toBool, toNumber } from '../hcl/scalar'
 import { traceRoot } from '../hcl/trace'
 import { Effect, AwsResource, Port, Cidr } from '../vocabulary'
@@ -929,73 +932,111 @@ function evalMustBeAtMost(
   return { kind: 'violation', detail: `${c.attr} must be <= ${c.max}` }
 }
 
+/** Whether all of these hold. One that does not is enough for a no. */
+const allOf = (...answers: Answer[]): Answer => {
+  if (answers.includes(false)) return false
+  return answers.includes('unknown') ? 'unknown' : true
+}
+
+/** Whether at least one of these holds. One that does is enough for a yes. */
+const anyOf = (answers: Answer[]): Answer => {
+  if (answers.includes(true)) return true
+  return answers.includes('unknown') && 'unknown'
+}
+
+/** Whether a text of a policy is one of these, in small or capital letters. */
+const textIs = (text: PolicyText, ...wanted: string[]): Answer => {
+  if (typeof text === 'string') return wanted.includes(text.toLowerCase())
+  const expr = text.expr.toLowerCase()
+  return wanted.some((w) => canBe(expr, w)) && 'unknown'
+}
+
+/** Whether a statement is there, has this effect, and `part` holds for it. */
+const statementIs = (
+  s: PolicyStatement,
+  effect: 'allow' | 'deny',
+  part: Answer,
+): Answer => allOf(textIs(s.effect, effect), part, s.maybe ? 'unknown' : true)
+
+const UNRESOLVED_POLICY =
+  'policy is not statically resolvable (jsonencode(var/local) or non-literal expression)'
+
+const unresolvedStatement = (parts: string): string =>
+  `a statement of the policy is not statically resolvable (its effect, its ${parts}, or whether it is there)`
+
+/**
+ * What a rule says of a policy in which no statement may allow what `opens` finds.
+ * One that does is a violation, whatever is not known of the others.
+ */
+function denyAllowing(
+  p: PolicyInfo | undefined,
+  opens: (s: PolicyStatement) => Answer,
+  detail: (s: PolicyStatement) => string,
+  parts: string,
+): ConditionOutcome {
+  if (!p) return { kind: 'pass' } // no inline policy document
+  if (p.kind === 'unresolved')
+    return { kind: 'cannotEvaluate', reason: UNRESOLVED_POLICY }
+  const answers = p.statements.map((s) => statementIs(s, 'allow', opens(s)))
+  const found = p.statements[answers.indexOf(true)]
+  if (found) return { kind: 'violation', detail: detail(found) }
+  return answers.includes('unknown')
+    ? { kind: 'cannotEvaluate', reason: unresolvedStatement(parts) }
+    : { kind: 'pass' }
+}
+
+/** The ways to write every action there is. */
+const EVERY_ACTION = ['*', '*:*']
+
 /**
  * Flag over-permissive IAM `Allow` statements:
- *  - `Action: "*"` (full privileges) — sharpened to "full administrative
- *    access" when paired with `Resource: "*";
+ *  - `Action: "*"`, or `"*:*"` (full privileges) — sharpened to "full
+ *    administrative access" when paired with `Resource: "*"`;
  *  - `NotAction` (allow everything EXCEPT a list) — an over-broad grant AWS
  *    warns against, and a real least-privilege anti-pattern.
- * A literal-JSON or `jsonencode(<HCL literal>)` policy is parsed; a
- * `jsonencode(var.x)`/`local.x`/bare-variable policy is `unresolved` =>
- * could-not-evaluate.
+ * What is not known is could-not-evaluate: the policy (`jsonencode(var.x)`, a
+ * bare variable), or the part of a statement that decides it.
  */
 function evalDenyIamWildcard(
   _c: DenyIamWildcard,
   r: NormalizedResource,
 ): ConditionOutcome {
-  const p = r.policy
-  if (!p) return { kind: 'pass' } // no inline policy document
-  if (p.kind === 'unresolved')
-    return {
-      kind: 'cannotEvaluate',
-      reason:
-        'IAM policy is not statically resolvable (jsonencode(var/local) or non-literal expression)',
-    }
-  for (const s of p.statements) {
-    if (s.effect.toLowerCase() !== 'allow') continue
-    if (s.actions.includes('*'))
-      return {
-        kind: 'violation',
-        detail: s.resources.includes('*')
-          ? 'Allow grants Action "*" on Resource "*" (full administrative access)'
-          : 'Allow statement grants Action "*" (full privileges)',
-      }
-    if (s.notActions.length > 0)
-      return {
-        kind: 'violation',
-        detail: `Allow with NotAction grants everything except ${s.notActions.join(', ')}`,
-      }
-  }
-  return { kind: 'pass' }
+  return denyAllowing(
+    r.policy,
+    (s) =>
+      anyOf([
+        ...s.actions.map((a) => textIs(a, ...EVERY_ACTION)),
+        ...s.notActions.map((a) => typeof a === 'string' || 'unknown'),
+      ]),
+    (s) => {
+      const action = EVERY_ACTION.find((a) => s.actions.includes(a))
+      // Not the list itself: it can have the value of a sensitive variable.
+      if (!action)
+        return 'Allow with NotAction grants every action that is not in its list'
+      return s.resources.includes('*')
+        ? `Allow grants Action "${action}" on Resource "*" (full administrative access)`
+        : `Allow statement grants Action "${action}" (full privileges)`
+    },
+    'actions',
+  )
 }
 
 /**
  * Flag an `Allow` statement with `Principal: "*"` (public access — everyone
  * can access the resource). CIS AWS: S3 bucket policies should not grant
- * public access. A `Deny` with `Principal: "*"` is fine (restrictive). A
- * `jsonencode(var.x)`/unresolved policy degrades to could-not-evaluate.
+ * public access. A `Deny` with `Principal: "*"` is fine (restrictive). What
+ * is not known of the policy degrades to could-not-evaluate.
  */
 function evalDenyPublicPrincipal(
   _c: DenyPublicPrincipal,
   r: NormalizedResource,
 ): ConditionOutcome {
-  const p = r.policy
-  if (!p) return { kind: 'pass' }
-  if (p.kind === 'unresolved')
-    return {
-      kind: 'cannotEvaluate',
-      reason:
-        'policy is not statically resolvable (jsonencode(var/local) or non-literal expression)',
-    }
-  for (const s of p.statements) {
-    if (s.effect.toLowerCase() !== 'allow') continue
-    if (s.principals.includes('*'))
-      return {
-        kind: 'violation',
-        detail: 'Allow statement grants access to Principal "*" (public)',
-      }
-  }
-  return { kind: 'pass' }
+  return denyAllowing(
+    r.policy,
+    (s) => anyOf(s.principals.map((p) => textIs(p, '*'))),
+    () => 'Allow statement grants access to Principal "*" (public)',
+    'principals',
+  )
 }
 
 /**
@@ -1003,10 +1044,10 @@ function evalDenyPublicPrincipal(
  * statement with `Condition: { Bool: { "aws:SecureTransport": "false" } }`
  * (CIS AWS — S3 bucket policies should reject HTTP). Passes when no policy
  * is present (combine with `mustHaveAssociated` to require a policy exists).
- * A `jsonencode(var.x)`/unresolved policy degrades to could-not-evaluate.
- * The `"false"` value is compared case-insensitively; only the `Bool`
- * operator is matched (not `BoolIfExists` — a weaker condition that does
- * not satisfy the CIS control).
+ * A policy that is not known, or one with a statement that may be it, degrades
+ * to could-not-evaluate. The `"false"` value is compared case-insensitively;
+ * only the `Bool` operator is matched (not `BoolIfExists` — a weaker condition
+ * that does not satisfy the CIS control).
  */
 function evalRequireSslOnlyPolicy(
   _c: RequireSslOnlyPolicy,
@@ -1015,19 +1056,22 @@ function evalRequireSslOnlyPolicy(
   const p = r.policy
   if (!p) return { kind: 'pass' } // no policy — not this rule's concern
   if (p.kind === 'unresolved')
+    return { kind: 'cannotEvaluate', reason: UNRESOLVED_POLICY }
+  const denied = anyOf(
+    p.statements.map((s) => {
+      const http = Object.entries(s.conditions.Bool ?? {})
+        .filter(([key]) => key.toLowerCase() === 'aws:securetransport')
+        .flatMap(([, values]) => values.map((v) => textIs(v, 'false')))
+      if (s.unknownConditions) http.push('unknown')
+      return statementIs(s, 'deny', anyOf(http))
+    }),
+  )
+  if (denied === true) return { kind: 'pass' }
+  if (denied === 'unknown')
     return {
       kind: 'cannotEvaluate',
-      reason:
-        'policy is not statically resolvable (jsonencode(var/local) or non-literal expression)',
+      reason: unresolvedStatement('conditions'),
     }
-  for (const s of p.statements) {
-    if (s.effect.toLowerCase() !== 'deny') continue
-    const bool = s.conditions.Bool
-    if (!bool) continue
-    const transport = bool['aws:SecureTransport']
-    if (transport && transport.some((v) => v.toLowerCase() === 'false'))
-      return { kind: 'pass' }
-  }
   return {
     kind: 'violation',
     detail:

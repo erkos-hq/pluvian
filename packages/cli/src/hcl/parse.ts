@@ -76,6 +76,10 @@ interface ParsedFile {
   directives: readonly Omit<IgnoreDirective, 'file'>[]
 }
 
+/** The files of a directory, in the order that Terraform reads them in. */
+const overridesLast = (files: readonly ParsedFile[]): ParsedFile[] =>
+  [...files].sort((a, b) => Number(a.override) - Number(b.override))
+
 /**
  * A `module {}` call pluvian did NOT follow (doc 08 DoD: never silently pass).
  * Surfaced as `couldNotEvaluate` (ruleId `pluvian.module-following`) by the
@@ -110,11 +114,10 @@ export interface ParseOutput {
    *  a silent skip is worse than an honest gap. */
   readonly ungoverned: UngovernedResource[]
   /** Cross-level index of `<moduleLabel>.<outputName>` → parsed PolicyInfo,
-   *  for followed DIRECT child modules' `output`s whose value bottoms out at
-   *  a `data.aws_iam_policy_document.<name>.json`. Consumed only at the root
-   *  level (threaded into root `normalize`) so a parent resource's
-   *  `policy = module.<label>.<output>` resolves. Parse-internal — the engine
-   *  ignores it. */
+   *  for followed DIRECT child modules' `output`s whose value is a policy (a
+   *  document, or JSON). Consumed by the resources and the documents of the
+   *  root, so a `policy = module.<label>.<output>` there resolves.
+   *  Parse-internal — the engine ignores it. */
   readonly moduleOutputPolicies: Map<string, PolicyInfo>
 }
 
@@ -635,14 +638,6 @@ async function followModules(
           // never by the key text, so the real keys `""` and `"?"` stay
           // distinct instances (`[]`, `[?]`).
           const keyTag = el.unkeyed ? '' : `[${traceLabel(el.key)}]`
-          // Cross-file index of the child module's own
-          // `data.aws_iam_policy_document` policies (data sources are
-          // module-local in Terraform — a child does NOT inherit the
-          // parent's). Threaded to normalize so a consuming resource's
-          // `policy = data.aws_iam_policy_document.x.json` resolves.
-          const childDataPolicies = buildDataPolicies(
-            parsedModule.value.map((f) => f.parsed),
-          )
           // Compute the trace prefix for nested recursion BEFORE normalizing
           // the child. We recurse into nested modules FIRST so that a child
           // resource's `policy = module.inner.x` AND a child output passthrough
@@ -683,13 +678,23 @@ async function followModules(
           // (resource-side `policy = module.inner.x`) and the child's output
           // index (passthrough re-export).
           const grandchildPolicies = nested.value.moduleOutputPolicies
+          // Cross-file index of the child module's own
+          // `data.aws_iam_policy_document` policies (data sources are
+          // module-local in Terraform — a child does NOT inherit the
+          // parent's). Threaded to normalize so a consuming resource's
+          // `policy = data.aws_iam_policy_document.x.json` resolves.
+          const childDataPolicies = buildDataPolicies(
+            overridesLast(parsedModule.value),
+            moduleScope,
+            grandchildPolicies,
+          )
 
           // Index the child's `output`s (keyed `<label>.<output>`) so a PARENT
           // resource's `policy = module.<label>.<output>` resolves. Resolves a
-          // data-source ref (base case) AND a passthrough
-          // (`output x = module.inner.y`) via the grandchild index above.
+          // data-source ref, JSON, and a passthrough (`output x =
+          // module.inner.y`) via the grandchild index above.
           for (const [k, v] of buildModuleOutputPolicies(
-            parsedModule.value.map((f) => f.parsed),
+            overridesLast(parsedModule.value),
             childDataPolicies,
             label,
             grandchildPolicies,
@@ -818,11 +823,6 @@ export async function parseTf(
   // (for providerRegion on resources) and into `followModules` (children
   // inherit the root's regions for GDPR/LGPD residency rules).
   const regions = providerRegions(roots)
-  // Cross-file index of `data.aws_iam_policy_document` policies — lets a
-  // consuming resource's `policy = data.aws_iam_policy_document.x.json`
-  // resolve to the data source's parsed statements. Scoped per-directory
-  // (data sources are module-local in Terraform).
-  const dataPolicies = buildDataPolicies(roots)
   const rootRel = toPosix(path.relative(projectRoot, dir))
 
   // Follow local module calls FIRST. A root resource may consume a child
@@ -844,6 +844,15 @@ export async function parseTf(
     regions,
   )
   if (!followed.ok) return followed
+  // Cross-file index of `data.aws_iam_policy_document` policies — lets a
+  // consuming resource's `policy = data.aws_iam_policy_document.x.json`
+  // resolve to the data source's parsed statements. Scoped per-directory
+  // (data sources are module-local in Terraform).
+  const dataPolicies = buildDataPolicies(
+    overridesLast(parsedFiles.value),
+    scope,
+    followed.value.moduleOutputPolicies,
+  )
 
   const resources: NormalizedResource[] = []
   const outputs: NormalizedOutput[] = []

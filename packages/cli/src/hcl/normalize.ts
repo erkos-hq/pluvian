@@ -13,6 +13,9 @@ import {
   Scalar,
   TagsInfo,
   PolicyInfo,
+  PolicyStatement,
+  PolicyText,
+  Unresolved,
   ListInfo,
   ContainerInfo,
   ContainerDef,
@@ -254,7 +257,8 @@ function toValue(raw: unknown): NormalizedValue {
     typeof raw === 'boolean'
   )
     return { kind: 'literal', value: raw }
-  return { kind: 'unresolved', expr: JSON.stringify(raw) }
+  // What an element of a `dynamic` leaves out is `undefined`: it has no text.
+  return { kind: 'unresolved', expr: JSON.stringify(raw) ?? '' }
 }
 
 // A value that is *exactly* one `var.x` / `local.y` / `each.value` /
@@ -693,7 +697,8 @@ function resolveValue(
  * each element is re-resolved via `resolveValue` so inner refs (a list whose
  * own elements are refs) are followed. Used by every ingress extraction site
  * so `cidr_blocks = concat(var.pub, var.priv)` produces one NormalizedValue
- * per cidr (not a single array-valued literal).
+ * per cidr (not a single array-valued literal), and for the lists of an
+ * `aws_iam_policy_document` (`textsIn`).
  */
 function resolveCidrList(
   raws: unknown[],
@@ -856,7 +861,8 @@ function resolveArgValue(
   // one resolves a `%{if …}`.
   const text = quotedText(s)
   if (text === undefined) return parseHclScalar(s)
-  return text.includes('%{') ? undefined : text
+  if (text.includes('%{')) return undefined
+  return text.includes('${') ? text : literalText(s)
 }
 
 /**
@@ -1083,9 +1089,9 @@ export function mergeProviderRegions(
 }
 
 /**
- * The values in these arguments of a rule: its sources, or its ports. One that is
- * left out, or `null` there, has none. One that is there and `undefined` is not
- * known (`RuleBlock`).
+ * The values in these arguments of a block: the sources or ports of a firewall
+ * rule, say, or the actions of a policy statement. One that is left out, or `null`
+ * there, has none. One that is there and `undefined` is not known (`RuleBlock`).
  */
 const valuesIn = (
   o: Record<string, unknown>,
@@ -1440,7 +1446,10 @@ function collectionOf(forEach: unknown, scope: Scope): unknown {
   return list ?? resolveRaw(forEach, scope)
 }
 
-/** One block that is a rule (`ingress`, `allow`), written or made by a `dynamic` one. */
+/**
+ * One block of a kind that can be there many times (`ingress`, `allow`, the
+ * `statement` of a policy), written or made by a `dynamic` one.
+ */
 interface RuleBlock {
   /**
    * What an element of the `dynamic` leaves out, or gives as `null`, is
@@ -2305,12 +2314,14 @@ function extractAttrs(
   return out
 }
 
-const toStrList = (v: unknown): string[] => {
-  if (typeof v === 'string') return [v]
-  if (Array.isArray(v))
-    return v.filter((x): x is string => typeof x === 'string')
-  return []
-}
+/**
+ * The texts in a part of a JSON policy, which has no `undefined`. AWS reads a
+ * `false` there as `"false"`, and a `null` as nothing.
+ */
+const toStrList = (v: unknown): string[] =>
+  (Array.isArray(v) ? (v as unknown[]) : [v])
+    .filter((x) => typeof x !== 'object')
+    .map(String)
 
 /**
  * Sentinel for an unresolvable HCL value (a `var.x`/`local.y`/`data.x`
@@ -2377,20 +2388,31 @@ function splitKeyVal(entry: string): { key: string; val: string } | null {
 }
 
 /**
- * Parse a quoted HCL string literal (double or single quotes). Handles `\"`
- * / `\\` escapes. If the string contains a `${...}` interpolation:
- *  - non-lenient (default): returns UNRESOLVED (the value is not statically
- *    knowable — used by `policyOf` where exact values matter, e.g. `Action: "*"`).
- *  - lenient: keeps the `${...}` in the output string (used by `containersOf`
- *    where we need to distinguish literal vs reference env var values without
- *    degrading the whole container_definitions to could-not-evaluate).
+ * The text of an expression that is one quoted text and nothing more, with its
+ * escapes read: `"\u002a"` is `*`. Undefined for any other, for one with a `${…}`
+ * in it, and for the one escape that JSON does not have (`\U…`). Its callers
+ * see to a `%{…}`.
  */
-function parseHclString(
-  s: string,
-  lenient = false,
-): string | typeof UNRESOLVED {
+function literalText(expression: string): string | undefined {
+  const text = quotedText(expression)
+  if (text === undefined || text.includes('${')) return undefined
+  // JSON has no tab of its own in a text, and HCL has.
+  if (!text.includes('\\')) return text
+  try {
+    return JSON.parse(expression) as string
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Parse a quoted HCL string literal (double or single quotes) leniently. Handles
+ * `\"` / `\\` escapes, and keeps a `${...}` in the output string. Used by
+ * `containersOf`, which needs to distinguish literal vs reference env var values
+ * without degrading the whole container_definitions to could-not-evaluate.
+ */
+function parseHclString(s: string): string | typeof UNRESOLVED {
   const quote = s[0]
-  if (quote !== '"' && quote !== "'") return UNRESOLVED
   let out = ''
   for (let i = 1; i < s.length; i++) {
     const c = s[i]
@@ -2405,11 +2427,6 @@ function parseHclString(
       continue
     }
     if (c === quote) return out
-    if (c === '$' && s[i + 1] === '{') {
-      if (!lenient) return UNRESOLVED
-      // In lenient mode, keep ${...} in the string so the caller can
-      // detect it via isInterpolated() and treat it as a reference.
-    }
     out += c
   }
   return UNRESOLVED // unterminated
@@ -2419,7 +2436,8 @@ function parseHclString(
  * Recursively parse an HCL literal expression (the inner argument of
  * `jsonencode(...)`) into a JS value. Handles:
  *  - quoted strings (with escapes; interpolated strings → UNRESOLVED in
- *    non-lenient mode, kept as-is in lenient mode)
+ *    non-lenient mode, kept as-is in lenient mode; one with a `%{…}` and no
+ *    `${…}` is kept as a text, for its reader to see)
  *  - object literals `{ k = v, ... }` (comma or newline separated)
  *  - array literals `[ ... ]` (comma or newline separated)
  *  - booleans (`true`/`false`), `null`, numbers
@@ -2428,7 +2446,8 @@ function parseHclString(
  * so the caller degrades the whole policy/containers to could-not-evaluate
  * rather than guessing. In lenient mode, interpolated strings are kept
  * (not UNRESOLVED) so `containersOf` can extract env vars from mixed
- * literal/reference configs without degrading the whole thing.
+ * literal/reference configs without degrading the whole thing. In non-lenient
+ * mode, a value with more after it (`"a" == var.b ? …`) is UNRESOLVED.
  */
 function parseHclValue(
   inner: string,
@@ -2438,15 +2457,13 @@ function parseHclValue(
   if (s.length === 0) return UNRESOLVED
 
   // Quoted string
-  if (s[0] === '"' || s[0] === "'") {
-    const v = parseHclString(s, lenient)
-    return v === UNRESOLVED ? UNRESOLVED : v
-  }
+  if (s[0] === '"' || s[0] === "'")
+    return lenient ? parseHclString(s) : (literalText(s) ?? UNRESOLVED)
 
   // Object literal
   if (s[0] === '{') {
     const close = matchBracket(s, 0)
-    if (close === -1) return UNRESOLVED
+    if (close === -1 || (!lenient && close < s.length - 1)) return UNRESOLVED
     const body = s.slice(1, close)
     const obj: Record<string, unknown> = {}
     for (const entry of splitTopLevelEntries(body)) {
@@ -2462,7 +2479,7 @@ function parseHclValue(
   // Array literal
   if (s[0] === '[') {
     const close = matchBracket(s, 0)
-    if (close === -1) return UNRESOLVED
+    if (close === -1 || (!lenient && close < s.length - 1)) return UNRESOLVED
     const body = s.slice(1, close)
     const arr: unknown[] = []
     for (const el of splitTopLevelEntries(body)) {
@@ -2487,131 +2504,359 @@ function parseHclValue(
 }
 
 /**
- * Extract the inner HCL expression from a `${jsonencode(<expr>)}` string.
- * Returns null if the string is not a jsonencode call (e.g. a bare `${var.x}`
- * or `${merge(...)}`). Handles multi-line input (hcl2json preserves newlines
- * inside the `${...}` wrapper) by matching balanced `()` after stripping the
- * outer `${...}` wrapper.
+ * The inner expression of a `${jsonencode(<expr>)}` string, without its comments.
+ * Null if the string is not one jsonencode call and nothing more (e.g. a bare
+ * `${var.x}`, `${merge(...)}`, or a conditional that starts with a call).
  */
 function jsonencodeInner(raw: string): string | null {
-  // Strip the ${...} wrapper if present (hcl2json wraps function calls).
-  const stripped = raw.replace(/^\$\{/, '').replace(/\}$/, '')
-  const m = /^jsonencode\s*\(/.exec(stripped)
-  if (!m) return null
-  let depth = 0
-  const start = m[0].length
-  for (let i = start; i < stripped.length; i++) {
-    const c = stripped[i]
-    if (c === '(') depth++
-    else if (c === ')') {
-      if (depth === 0) return stripped.slice(start, i).trim()
-      depth--
-    }
-  }
-  return null
+  const { code, mask } = expressionIn(raw) ?? { code: '', mask: '' }
+  const open = (/^jsonencode\s*\(/.exec(mask)?.[0].length ?? 0) - 1
+  return open > 0 && matchBracket(mask, open) === mask.length - 1
+    ? code.slice(open + 1, -1).trim()
+    : null
 }
 
 /**
- * Extract the `Principal` field from a parsed statement — all string values
- * flattened into a list (a bare `"*"` → `["*"]`; `{ "AWS": "*" }` → `["*"]`;
- * `{ "AWS": ["arn:...", "*"] }` → `["arn:...", "*"]`). Empty `[]` when absent.
+ * What a JSON policy has under this name. The AWS provider reads a name in any
+ * case, and writes it as AWS wants it, when it makes a document of others.
  */
-function principalOf(so: Record<string, unknown>): string[] {
-  const p = so.Principal
-  if (typeof p === 'string') return [p]
-  if (p && typeof p === 'object' && !Array.isArray(p)) {
-    const out: string[] = []
-    for (const v of Object.values(p as Record<string, unknown>))
-      out.push(...toStrList(v))
-    return out
-  }
-  return []
+const under = (o: unknown, name: string): unknown[] => {
+  // As Go does it: with `u`, the long s (U+017F) is an `s` here too.
+  const inAnyCase = new RegExp(`^${name}$`, 'iu')
+  return Object.entries(asObject(o)).flatMap(([key, value]) =>
+    inAnyCase.test(key) ? [value] : [],
+  )
 }
 
-/** Extract a `Condition` block from a parsed statement object. */
-function conditionsOf(
-  so: Record<string, unknown>,
-): Record<string, Record<string, string[]>> {
-  const cond = so.Condition
-  if (!cond || typeof cond !== 'object' || Array.isArray(cond)) return {}
-  const out: Record<string, Record<string, string[]>> = {}
-  for (const [op, val] of Object.entries(cond as Record<string, unknown>)) {
-    if (!val || typeof val !== 'object' || Array.isArray(val)) continue
-    const opMap: Record<string, string[]> = {}
-    for (const [k, v] of Object.entries(val as Record<string, unknown>))
-      opMap[k] = toStrList(v)
-    out[op] = opMap
+/** Whether a name in an object is one that its expression works out, or has an escape. */
+const hasUnknownName = (o: unknown): boolean =>
+  Object.keys(asObject(o)).some((key) => /^\(|\\|[$%]\{/.test(key))
+
+/** A text of a policy. The parser leaves a `%{if …}` as it is written. */
+const writtenText = (text: string): PolicyText =>
+  text.includes('%{') ? { kind: 'unresolved', expr: text } : text
+
+/** One text of a JSON policy, or a list of them. */
+const textsOf = (v: unknown): PolicyText[] => toStrList(v).map(writtenText)
+
+/**
+ * The values of a `Principal` field, flattened into a list (a bare `"*"` →
+ * `["*"]`; `{ "AWS": "*" }` → `["*"]`; `{ "AWS": ["arn:...", "*"] }` →
+ * `["arn:...", "*"]`).
+ */
+const principalsIn = (p: unknown): PolicyText[] =>
+  p && typeof p === 'object' && !Array.isArray(p)
+    ? Object.values(p).flatMap(textsOf)
+    : textsOf(p)
+
+/** The `Condition` of a statement, as operator → key → values. */
+function jsonConditions([condition, ...more]: unknown[]): Pick<
+  PolicyStatement,
+  'conditions' | 'unknownConditions'
+> {
+  if (more.length > 0) return { conditions: {}, unknownConditions: true }
+  const operators = asObject(condition)
+  const conditions = Object.fromEntries(
+    Object.entries(operators).map(([operator, keys]) => [
+      operator,
+      Object.fromEntries(
+        Object.entries(asObject(keys)).map(([k, v]) => [k, textsOf(v)]),
+      ),
+    ]),
+  )
+  return [operators, ...Object.values(operators)].some(hasUnknownName)
+    ? { conditions, unknownConditions: true }
+    : { conditions }
+}
+
+/** One statement of a JSON policy. */
+function jsonStatement(so: unknown): PolicyStatement {
+  // Of two names for one field that differ only in capital letters, the
+  // provider keeps the last.
+  // What AWS does with them is not known.
+  const field = (name: string, read: (v: unknown) => PolicyText[]) => {
+    const [value, ...more] = under(so, name)
+    return more.length > 0
+      ? [NOT_KNOWN]
+      : value === undefined
+        ? []
+        : read(value)
   }
-  return out
+  const text = (name: string) => {
+    const [first, ...more] = field(name, textsOf)
+    return more.length > 0 ? NOT_KNOWN : first
+  }
+  return {
+    sid: text('sid'),
+    effect: text('effect') ?? '',
+    actions: field('action', textsOf),
+    resources: field('resource', textsOf),
+    // An item of it is there, whatever it says.
+    notActions: field('notaction', toStrList),
+    principals: field('principal', principalsIn),
+    ...jsonConditions(under(so, 'condition')),
+  }
 }
 
 /**
- * Map a `data "aws_iam_policy_document" "x" {}` block's `statement {}`
- * nested blocks into a `PolicyInfo`. hcl2json emits `statement` as an array
- * of objects whose field names differ from the JSON-policy form
- * (`effect`/`actions`/`resources`/`not_actions`/`principals`/`condition`
- * — lowercase, snake_case) and whose `principals`/`condition` shapes are
- * the Terraform data-source form (`{ type, identifiers }` and
- * `{ test, variable, values }` respectively), not the JSON form. Returns
- * undefined when there are no statement blocks (so a non-policy resource
- * is unaffected).
+ * A directive as hcl2json writes it, whose expression has only names, numbers,
+ * brackets and operators other than `/` and `%`: no comment, no text and no
+ * directive.
  */
-function policyFromStatements(
-  block: Record<string, unknown> | undefined,
-): PolicyInfo | undefined {
-  const stmts = block?.statement
-  if (!Array.isArray(stmts) || stmts.length === 0) return undefined
-  const statements = stmts.map((s) => {
-    const so = asObject(s)
-    // Principals: the data-source form is `principals { type = "AWS";
-    // identifiers = [...] }` (a nested block). hcl2json wraps it as
-    // `[{ type, identifiers }]`; flatten identifiers across all entries.
-    const principals: string[] = []
-    const pRaw = so.principals
-    if (Array.isArray(pRaw)) {
-      for (const entry of pRaw) {
-        const eo = asObject(entry)
-        principals.push(...toStrList(eo.identifiers))
-      }
+const PLAIN_DIRECTIVE =
+  /^%\{(?:(?:if|for) [\w\s.,()[\]!=<>&|+\-*?:]*|else|end(?:if|for))\}/
+
+/**
+ * Whether each `%{if}` and `%{for}` of a JSON text ends in the same text of it.
+ * One that does not can add names to the JSON, or leave some out.
+ *
+ * hcl2json writes the text `%{` as `%%{`. It writes a `%` of the text before a
+ * directive the same way, when a `~` has taken the space between them
+ * (`a% %{~ if x }`). So a `%%{if` or `%%{endif` may be a directive, or no
+ * directive: not known.
+ *
+ * It writes a directive's expression as it is written, with its comments. So
+ * each other `%{` must start a directive with nothing in it that could hold one
+ * more, or the policy is not known.
+ */
+const hasWholeDirectives = (json: string): boolean =>
+  !/%%\{~?\s*(?:end)?(?:if|for)\b/.test(json) &&
+  [...json.matchAll(/(?<!%)%\{/g)].every(({ index }) =>
+    PLAIN_DIRECTIVE.test(json.slice(index, json.indexOf('}', index) + 1)),
+  ) &&
+  (json.match(/"(?:[^"\\]|\\.)*"/g) ?? []).every(
+    (text) =>
+      text.split(/%\{~?\s*(?:if|for)\b/).length ===
+      text.split(/%\{~?\s*end(?:if|for)\b/).length,
+  )
+
+/**
+ * Whether an object of a JSON text has a name twice. `JSON.parse` keeps the last
+ * one, and the provider's Go code can join the two.
+ */
+function hasNameTwice(json: string): boolean {
+  const objects: Set<string>[] = []
+  // A text, a name with its `:`, or what starts or ends an object.
+  for (const [token] of json.matchAll(/"(?:[^"\\]|\\.)*"\s*:?|[{}]/g)) {
+    if (token === '{') objects.push(new Set())
+    else if (token === '}') objects.pop()
+    else if (token.endsWith(':')) {
+      const names = objects[objects.length - 1]
+      const name = JSON.parse(token.slice(0, -1)) as string
+      if (names?.has(name)) return true
+      names?.add(name)
     }
-    // Condition: the data-source form is `condition { test = "IpAddress";
-    // variable = "aws:SourceIp"; values = [...] }` (a nested block) —
-    // reshape to the JSON-form operator→key→[values] the engine expects.
-    const conditions: Record<string, Record<string, string[]>> = {}
-    const cRaw = so.condition
-    if (Array.isArray(cRaw)) {
-      for (const entry of cRaw) {
-        const eo = asObject(entry)
-        const op = typeof eo.test === 'string' ? eo.test : ''
-        const variable = typeof eo.variable === 'string' ? eo.variable : ''
-        const values = toStrList(eo.values)
-        if (op && variable) {
-          const opMap = conditions[op] ?? {}
-          opMap[variable] = values
-          conditions[op] = opMap
-        }
-      }
+  }
+  return false
+}
+
+/** What can be any text, or none. */
+const NOT_KNOWN: Unresolved = { kind: 'unresolved', expr: '' }
+
+/** The statements of a document that is not known: any, any number, or none. */
+const ANY_STATEMENT: PolicyStatement = {
+  sid: NOT_KNOWN,
+  effect: NOT_KNOWN,
+  actions: [NOT_KNOWN],
+  resources: [NOT_KNOWN],
+  notActions: [NOT_KNOWN],
+  principals: [NOT_KNOWN],
+  conditions: {},
+  unknownConditions: true,
+}
+
+const policyText = (v: NormalizedValue): PolicyText => {
+  if (v.kind === 'literal') return writtenText(String(v.value))
+  // Else it is no expression: what an element of a `dynamic` leaves out, or a
+  // `null` that a variable has.
+  return isInterpolated(v.expr)
+    ? { kind: 'unresolved', expr: v.expr }
+    : NOT_KNOWN
+}
+
+/** The texts in an argument of a document that is a list. */
+const textsIn = (
+  block: Record<string, unknown>,
+  name: string,
+  scope: Scope,
+): PolicyText[] => valuesIn(block, [name], scope, true).map(policyText)
+
+/** A text of a block that may not be there. */
+const perhaps = (text: PolicyText): PolicyText =>
+  typeof text === 'string' ? { kind: 'unresolved', expr: text } : text
+
+/** The `condition` blocks of a statement, as the JSON has them. */
+function documentConditions(
+  statement: Record<string, unknown>,
+  scope: Scope,
+): Pick<PolicyStatement, 'conditions' | 'unknownConditions'> {
+  const conditions = new Map<string, Map<string, PolicyText[]>>()
+  let unknown = false
+  for (const b of ruleBlocks(statement, 'condition', scope, () => true)) {
+    const test = policyText(strictly(b.content.test, scope))
+    const key = policyText(strictly(b.content.variable, scope))
+    if (typeof test !== 'string' || typeof key !== 'string') {
+      unknown = true
+      continue
     }
-    return {
-      effect: typeof so.effect === 'string' ? so.effect : '',
-      actions: toStrList(so.actions),
-      resources: toStrList(so.resources),
-      notActions: toStrList(so.not_actions),
-      principals,
-      conditions,
+    const values = textsIn(b.content, 'values', scope)
+    const byKey = conditions.get(test) ?? new Map<string, PolicyText[]>()
+    conditions.set(test, byKey)
+    byKey.set(key, [
+      ...(byKey.get(key) ?? []),
+      ...(b.maybe ? values.map(perhaps) : values),
+    ])
+  }
+  return {
+    conditions: Object.fromEntries(
+      [...conditions].map(([test, byKey]) => [test, Object.fromEntries(byKey)]),
+    ),
+    ...(unknown && { unknownConditions: true }),
+  }
+}
+
+/** One `statement` block of a document. */
+function documentStatement(
+  { content, maybe }: RuleBlock,
+  scope: Scope,
+): PolicyStatement {
+  const textIn = (name: string): PolicyText | undefined =>
+    Object.hasOwn(content, name) && content[name] !== null
+      ? policyText(strictly(content[name], scope))
+      : undefined
+  const notActions = textsIn(content, 'not_actions', scope)
+  return {
+    sid: textIn('sid'),
+    effect: textIn('effect') ?? 'Allow',
+    actions: textsIn(content, 'actions', scope),
+    resources: textsIn(content, 'resources', scope),
+    // One that is an item of a written list is there, whatever it says.
+    notActions: Array.isArray(content.not_actions)
+      ? notActions.map((t) => (typeof t === 'string' ? t : t.expr))
+      : notActions,
+    principals: ruleBlocks(content, 'principals', scope, () => true).flatMap(
+      (b) => {
+        const who = textsIn(b.content, 'identifiers', scope)
+        return b.maybe ? who.map(perhaps) : who
+      },
+    ),
+    ...documentConditions(content, scope),
+    ...(maybe && { maybe }),
+  }
+}
+
+/** More than AWS takes in a policy. A list of documents can double at each step. */
+const MOST_STATEMENTS = 1_000
+
+/**
+ * The statements of one document that is made of these, as the AWS provider does
+ * it: one with the `sid` of an earlier one replaces it. Undefined if they have
+ * too many.
+ */
+function mergeStatements(
+  documents: PolicyStatement[][],
+): PolicyStatement[] | undefined {
+  if (documents.reduce((n, d) => n + d.length, 0) > MOST_STATEMENTS)
+    return undefined
+  // Each `sid` in the documents after this one, and whether it is certainly there.
+  const later = new Map<string, boolean>()
+  let unknownLater = false
+  const merged = [...documents].reverse().map((document) => {
+    const sids = document.map((s) => s.sid)
+    const left = document.flatMap((s, i): PolicyStatement[] => {
+      const { sid } = s
+      if (!sid) return [s]
+      const known = typeof sid === 'string'
+      // For two with one `sid` in one document, it depends on where that is from.
+      const twice =
+        known && (sids.indexOf(sid) < i || sids.includes(sid, i + 1))
+      if (known && !twice && later.get(sid)) return []
+      const mayGo =
+        twice || unknownLater || (known ? later.has(sid) : later.size > 0)
+      return [mayGo ? { ...s, maybe: true } : s]
+    })
+    for (const { sid, maybe } of document) {
+      if (typeof sid === 'string') {
+        if (sid) later.set(sid, later.get(sid) || !maybe)
+      } else if (sid) unknownLater = true
     }
+    return left
   })
-  return { kind: 'parsed', statements }
+  return merged.reverse().flat()
+}
+
+/**
+ * A copy of a scope without the variables that have an expression. Only the caller
+ * of a module can give one, and a `data.…` in it is a document of the caller.
+ */
+const withoutCallersText = (scope: Scope): Scope =>
+  new Map(
+    [...scope].filter(
+      ([name, value]) =>
+        !name.startsWith('var.') || !isInterpolated(JSON.stringify(value)),
+    ),
+  )
+
+/** Whether hcl2json gives a block here, or a list with one. */
+const hasBlock = (v: unknown): boolean =>
+  Array.isArray(v) ? v.length > 0 : !!v && typeof v === 'object'
+
+/** A `data "aws_iam_policy_document"` block as an override file changes it. */
+function overridden(
+  block: Record<string, unknown>,
+  by: Record<string, unknown>,
+): Record<string, unknown> {
+  const { statement, dynamic, ...rest } = block
+  const { statement: written, dynamic: made, ...given } = by
+  // Its statements, written or made by a `dynamic` block, replace all there
+  // are. In JSON, `"statement": []` is none.
+  const replaces = hasBlock(written) || hasBlock(asObject(made).statement)
+  return {
+    ...rest,
+    ...given,
+    ...(replaces
+      ? { statement: written, dynamic: made }
+      : { statement, dynamic }),
+  }
+}
+
+/** The contents of a file, and whether it is an override file. */
+export interface ConfigFile {
+  readonly parsed: Hcl2JsonRoot
+  readonly override: boolean
+}
+
+/**
+ * The policy of a `data "aws_iam_policy_document"`, as Terraform makes it.
+ * `documentsIn` gives the documents that an argument of it names.
+ */
+function policyFromDocument(
+  block: Record<string, unknown>,
+  outer: Scope,
+  documentsIn: (argument: string) => PolicyStatement[][],
+): PolicyInfo {
+  // The elements of its own `for_each` are not those of a module call around it.
+  const scope = block.for_each === undefined ? outer : withoutIteration(outer)
+  const statements = mergeStatements([
+    ...documentsIn('source_json'),
+    ...documentsIn('source_policy_documents'),
+    ruleBlocks(block, 'statement', scope, () => true).map((b) =>
+      documentStatement(b, scope),
+    ),
+    ...documentsIn('override_policy_documents'),
+    ...documentsIn('override_json'),
+  ])
+  return statements ? { kind: 'parsed', statements } : { kind: 'unresolved' }
 }
 
 /**
  * A sole `${data.aws_iam_policy_document.<name>.json}` reference — the
  * idiomatic Terraform pattern for composing an IAM policy from a data
- * source. Captured so `policyOf` can resolve it through the cross-file
+ * source. Captured so `policyFromText` can resolve it through the cross-file
  * `dataPolicies` index built by `buildDataPolicies`.
  */
 const DATA_POLICY_REF =
-  /^\$\{data\.aws_iam_policy_document\.([A-Za-z0-9_-]+)\.json\}$/
+  /^\$\{data\.aws_iam_policy_document\.([A-Za-z0-9_-]+)\.(?:minified_)?json\}$/
 
 /**
  * A sole `${module.<label>.<output>}` reference — a policy JSON a followed
@@ -2621,46 +2866,73 @@ const DATA_POLICY_REF =
  */
 const MODULE_POLICY_REF = /^\$\{module\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\}$/
 
+/** More documents in a row, each made of the next, than anyone writes. */
+const MOST_DOCUMENTS = 100
+
 /**
  * Build the cross-file index of `data.aws_iam_policy_document` policies:
- * data-source name → parsed `PolicyInfo`. Built once per directory (mirrors
- * `buildScope` / `providerDefaults` / `providerRegions`) and threaded into
- * `normalize` so a consuming resource's `policy = data.aws_iam_policy_document
- * .x.json` resolves to the data source's parsed statements at normalize
- * time. Data sources whose statements cannot be parsed are omitted (the
- * consuming ref then degrades to unresolved → could-not-evaluate).
+ * data-source name → its `PolicyInfo`. Built once per directory (data sources
+ * are module-local) and threaded into `normalize` so a consuming resource's
+ * `policy = data.aws_iam_policy_document.x.json` resolves to its statements.
+ * `files` has the override files last. `moduleOutputPolicies` are those of the
+ * modules that the directory calls: a document can be made of one.
  */
 export function buildDataPolicies(
-  roots: Hcl2JsonRoot[],
+  files: readonly ConfigFile[],
+  scope: Scope,
+  moduleOutputPolicies?: Map<string, PolicyInfo>,
 ): Map<string, PolicyInfo> {
+  const written = new Map<string, Record<string, unknown>>()
+  // Terraform has an error for one written twice, not in an override file.
+  const twice = new Set<string>()
+  for (const { parsed, override } of files)
+    for (const [name, blocks] of Object.entries(
+      parsed.data?.aws_iam_policy_document ?? {},
+    ))
+      for (const block of blocks.map(asObject)) {
+        const before = written.get(name)
+        if (before && !override) twice.add(name)
+        written.set(name, before ? overridden(before, block) : block)
+      }
   const idx = new Map<string, PolicyInfo>()
-  for (const root of roots) {
-    const byName = root.data?.aws_iam_policy_document
-    if (!byName) continue
-    for (const [name, blocks] of Object.entries(byName)) {
-      const block = (Array.isArray(blocks) ? blocks[0] : blocks) as
-        Record<string, unknown> | undefined
-      const p = policyFromStatements(block)
-      if (p?.kind === 'parsed') idx.set(name, p)
+  if (written.size === 0) return idx
+  const own = withoutCallersText(scope)
+  let reading = 0
+  const documentOf = (name: string): PolicyInfo | undefined => {
+    const block = written.get(name)
+    if (!block || idx.has(name) || reading > MOST_DOCUMENTS)
+      return idx.get(name)
+    if (twice.has(name)) {
+      idx.set(name, { kind: 'unresolved' })
+      return idx.get(name)
     }
+    // One that is made of itself, which Terraform has an error for, ends at the
+    // limit: not known.
+    reading++
+    const policy = policyFromDocument(block, scope, (argument) =>
+      textsIn(block, argument, own)
+        .filter((text) => text !== '')
+        .map((t) => (typeof t === 'string' ? t : t.expr))
+        .map((text) => policyFromText(text, documentOf, moduleOutputPolicies))
+        .map((p) => (p.kind === 'parsed' ? p.statements : [ANY_STATEMENT])),
+    )
+    reading--
+    idx.set(name, policy)
+    return policy
   }
+  for (const name of written.keys()) documentOf(name)
   return idx
 }
 
 /**
  * Build the cross-level index of `<moduleLabel>.<outputName>` → parsed
- * `PolicyInfo`, for a followed child module's `output`s whose value is a sole
- * `data.aws_iam_policy_document.<name>.json` reference. Lets a PARENT
- * resource's `policy = module.<label>.<output>` resolve to the child's
- * composed policy. Built per direct module call in `followModules` (the
- * child's own `childDataPolicies` index resolves the data-source ref).
- *
- * Scope: DIRECT child outputs only. A passthrough output
- * (`output x = module.inner.y`) does NOT resolve here (would need nested
- * reordering) — it degrades to unresolved → could-not-evaluate, honestly.
+ * `PolicyInfo`, for a followed child module's `output`s whose value is a policy
+ * (`policyFromText`): one of its documents, JSON, or an output of a module that it
+ * calls. Lets a PARENT resource's `policy = module.<label>.<output>` resolve to
+ * the child's policy. Built per direct module call in `followModules`.
  */
 export function buildModuleOutputPolicies(
-  roots: Hcl2JsonRoot[],
+  files: readonly ConfigFile[],
   childDataPolicies: Map<string, PolicyInfo>,
   label: string,
   /** Index of `<grandchildLabel>.<output>` → PolicyInfo for the child's OWN
@@ -2670,85 +2942,57 @@ export function buildModuleOutputPolicies(
   grandchildPolicies?: Map<string, PolicyInfo>,
 ): Map<string, PolicyInfo> {
   const idx = new Map<string, PolicyInfo>()
-  for (const root of roots) {
-    const outs = root.output
-    if (!outs) continue
-    for (const [outName, blocks] of Object.entries(outs)) {
-      const block = (Array.isArray(blocks) ? blocks[0] : blocks) as
-        Record<string, unknown> | undefined
-      const value = block?.value
-      if (typeof value !== 'string') continue
-      // Base case: the output IS a data-source policy ref.
-      const dm = DATA_POLICY_REF.exec(value)
-      if (dm) {
-        const dp = childDataPolicies.get(dm[1]!)
-        if (dp?.kind === 'parsed') idx.set(`${label}.${outName}`, dp)
-        continue
+  const seen = new Set<string>()
+  const twice = new Set<string>()
+  for (const { parsed, override } of files)
+    for (const [name, blocks] of Object.entries(parsed.output ?? {}))
+      for (const block of blocks.map(asObject)) {
+        const key = `${label}.${name}`
+        // Terraform has an error for one written twice, not in an override file.
+        if (seen.has(key) && !override) twice.add(key)
+        seen.add(key)
+        // An override file comes last, and replaces the value if it has one.
+        if (!Object.hasOwn(block, 'value')) continue
+        // One that is not a text is no policy.
+        const policy: PolicyInfo =
+          typeof block.value === 'string'
+            ? policyFromText(
+                block.value,
+                (document) => childDataPolicies.get(document),
+                grandchildPolicies,
+              )
+            : { kind: 'unresolved' }
+        if (policy.kind === 'parsed') idx.set(key, policy)
+        else idx.delete(key)
       }
-      // Recursive case: a passthrough — the output re-exports a NESTED
-      // module's policy output (`output x = module.inner.y`).
-      if (grandchildPolicies) {
-        const mm = MODULE_POLICY_REF.exec(value)
-        if (mm) {
-          const gp = grandchildPolicies.get(`${mm[1]!}.${mm[2]!}`)
-          if (gp) idx.set(`${label}.${outName}`, gp)
-        }
-      }
-    }
-  }
+  for (const key of twice) idx.delete(key)
   return idx
 }
 
 /**
- * Parse an IAM `policy` argument. A literal JSON document (heredoc/inline
- * string) OR a `jsonencode(<HCL literal>)` expression is parsed into
- * statements; a `jsonencode(var.x)` / `local.x` / bare variable, or malformed
- * input, is `unresolved` (=> "could not evaluate"). A
- * `data.aws_iam_policy_document.<name>.json` reference resolves through the
- * cross-file `dataPolicies` index (built by `buildDataPolicies`). For a
- * `data.aws_iam_policy_document` block itself, the `statement {}` nested
- * blocks are parsed via `policyFromStatements` (the data-source form).
+ * The policy that a text is. A literal JSON document (heredoc/inline string) OR
+ * a `jsonencode(<HCL literal>)` expression is parsed into statements. So is a
+ * reference to a `data "aws_iam_policy_document"` of the same module, or to an
+ * output of a module that it calls. Anything else (`var.x`, `local.x`,
+ * `jsonencode(var.x)`, malformed input) is `unresolved` (=> "could not evaluate").
  */
-function policyOf(
-  block: Record<string, unknown> | undefined,
-  dataPolicies?: Map<string, PolicyInfo>,
+function policyFromText(
+  raw: string,
+  documentOf: (name: string) => PolicyInfo | undefined,
   moduleOutputPolicies?: Map<string, PolicyInfo>,
-): PolicyInfo | undefined {
-  const raw = block?.policy
-  if (typeof raw !== 'string') {
-    // No inline `policy = …` attr — fall back to the data-source
-    // `statement {}` form (only present on data.aws_iam_policy_document).
-    return policyFromStatements(block)
-  }
-
-  // A data-source ref (`policy = data.aws_iam_policy_document.x.json`) —
-  // resolve through the cross-file index when available.
-  if (dataPolicies && isInterpolated(raw)) {
-    const m = DATA_POLICY_REF.exec(raw)
-    if (m) {
-      const dp = dataPolicies.get(m[1]!)
-      if (dp) return dp
-      // Ref to a data source not in the index (absent, or its statements
-      // did not parse) — honestly unresolved.
-      return { kind: 'unresolved' }
-    }
-  }
-
-  // A module-output ref (`policy = module.m.policy_json`) — resolve through
-  // the moduleOutputPolicies index when available. Only DIRECT child outputs
-  // resolve (a passthrough `module.outer` re-exporting `module.inner`'s output
-  // degrades to unresolved — honest, documented gap).
-  if (moduleOutputPolicies && isInterpolated(raw)) {
-    const mm = MODULE_POLICY_REF.exec(raw)
-    if (mm) {
-      const mp = moduleOutputPolicies.get(`${mm[1]!}.${mm[2]!}`)
-      if (mp) return mp
-      return { kind: 'unresolved' }
-    }
-  }
+): PolicyInfo {
+  const document = DATA_POLICY_REF.exec(raw)
+  if (document) return documentOf(document[1]!) ?? { kind: 'unresolved' }
+  const output = MODULE_POLICY_REF.exec(raw)
+  if (output)
+    return (
+      moduleOutputPolicies?.get(`${output[1]!}.${output[2]!}`) ?? {
+        kind: 'unresolved',
+      }
+    )
 
   let doc: unknown
-  if (isInterpolated(raw)) {
+  if (raw.includes('${')) {
     // Try jsonencode(<HCL literal>); fall back to unresolved for var/local/other.
     const inner = jsonencodeInner(raw)
     if (inner === null) return { kind: 'unresolved' }
@@ -2757,27 +3001,45 @@ function policyOf(
     doc = parsed
   } else {
     // Literal JSON (heredoc / inline string).
+    if (!hasWholeDirectives(raw)) return { kind: 'unresolved' }
     try {
       doc = JSON.parse(raw)
     } catch {
       return { kind: 'unresolved' }
     }
+    if (hasNameTwice(raw)) return { kind: 'unresolved' }
   }
+  // `null`, a number or a list is no policy.
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc))
+    return { kind: 'unresolved' }
 
-  const stmtRaw = asObject(doc).Statement
-  const list = Array.isArray(stmtRaw) ? stmtRaw : stmtRaw ? [stmtRaw] : []
-  const statements = list.map((s) => {
-    const so = asObject(s)
-    return {
-      effect: typeof so.Effect === 'string' ? so.Effect : '',
-      actions: toStrList(so.Action),
-      resources: toStrList(so.Resource),
-      notActions: toStrList(so.NotAction),
-      principals: principalOf(so),
-      conditions: conditionsOf(so),
-    }
-  })
-  return { kind: 'parsed', statements }
+  const [list, ...more] = under(doc, 'statement')
+  if (more.length > 0) return { kind: 'unresolved' }
+  // One statement, a list of them, or none.
+  const statements: unknown[] = [list ?? []].flat()
+  return [doc, ...statements].some(hasUnknownName)
+    ? { kind: 'unresolved' }
+    : { kind: 'parsed', statements: statements.map(jsonStatement) }
+}
+
+/** The policy of a block: what its `policy` is, or, for a document, the block. */
+function policyOf(
+  type: string,
+  name: string,
+  block: Record<string, unknown> | undefined,
+  dataPolicies?: Map<string, PolicyInfo>,
+  moduleOutputPolicies?: Map<string, PolicyInfo>,
+): PolicyInfo | undefined {
+  const documentOf = (document: string) => dataPolicies?.get(document)
+  if (type !== 'data.aws_iam_policy_document')
+    return typeof block?.policy === 'string'
+      ? policyFromText(block.policy, documentOf, moduleOutputPolicies)
+      : undefined
+  const document = documentOf(name)
+  // One without a statement is not about anything.
+  return document?.kind === 'parsed' && document.statements.length === 0
+    ? undefined
+    : document
 }
 
 /**
@@ -3026,7 +3288,7 @@ function normalizeOne(
     conditionalBlocks: extracted.conditionalBlocks.length
       ? extracted.conditionalBlocks
       : undefined,
-    policy: policyOf(block, dataPolicies, moduleOutputPolicies),
+    policy: policyOf(type, name, block, dataPolicies, moduleOutputPolicies),
     containers: containersOf(block),
     envVars: envVarsOf(type, block, scope),
     provisioners: provisionersOf(block),
@@ -3080,10 +3342,10 @@ export function normalize(
    *  module-local in Terraform), mirroring `scope`/`pd`/`regionMap`. */
   dataPolicies?: Map<string, PolicyInfo>,
   /** Cross-level index of `<moduleLabel>.<outputName>` → parsed PolicyInfo,
-   *  for child-module `output`s whose value bottoms out at a
-   *  `data.aws_iam_policy_document.<name>.json`. Lets a PARENT resource's
-   *  `policy = module.m.policy_json` resolve to the child's parsed statements.
-   *  Built by `followModules` (direct-child outputs only). */
+   *  for child-module `output`s whose value is a policy: a document, or JSON.
+   *  Lets a PARENT resource's `policy = module.m.policy_json` resolve to the
+   *  child's parsed statements. Built by `followModules` (direct-child outputs
+   *  only). */
   moduleOutputPolicies?: Map<string, PolicyInfo>,
 ): NormalizedResource[] {
   const out: NormalizedResource[] = []

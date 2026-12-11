@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  canBe,
   conditionalIn,
   conditionsIn,
   expressionIn,
@@ -137,5 +138,70 @@ describe('mayBeWritten', () => {
       '${f(each.value)}',
     ])
       expect([value, mayBeWritten(value)]).toEqual([value, false])
+  })
+})
+
+describe('canBe', () => {
+  const one = (n: number) => '${a}'.repeat(n)
+  it.each([
+    ['', '*', true],
+    ['${a}', '*', true],
+    ['${a}*', '*', true],
+    ['${a}x', '*', false],
+    ['x${a}', '*', false],
+    ['${a}x${b}', '*', false],
+    ['${a}:${b}', '*', false],
+    ['${a}:${b}', '*:*', true],
+    ['*:${b}', '*:*', true],
+    [':${a}:', '*:*', false],
+    ['${a}s3:*', '*:*', false],
+    // A `}` that does not end it.
+    ['${{ b = { c = "d" } }}', '*', true],
+    ['${f("}x")}', '*', true],
+    ['${f("${g("}")}x")}', '*', true],
+    ['${f("}x")}x', '*', false],
+    // What is in one is not known, if it cannot be read.
+    ['x${a', '*', true],
+    ['x%{ if a }y%{ endif }', '*', true],
+    // Nor what is too long, or has too much in it, to be read each time.
+    [`x${one(8)}`, '*', false],
+    [`x${one(9)}`, '*', true],
+    [`x${'y'.repeat(495)}${one(1)}`, '*', false],
+    [`x${'y'.repeat(496)}${one(1)}`, '*', true],
+  ])('%s as %s: %s', (text, wanted, expected) => {
+    expect(canBe(text, wanted)).toBe(expected)
+  })
+
+  it.each([
+    ['aws_iam_role.r.arn', false],
+    ['aws_iam_role.r.unique_id', true],
+    ['aws_s3_object.o.id', true],
+    ['data.aws_iam_policy_document.d.policy_id', true],
+    ['data.aws_service.s.service_id', true],
+    ['aws_cloudfront_origin_access_identity.o.iam_arn', false],
+    ['data.aws_caller_identity.c.id', false],
+    ['data.aws_caller_identity.c.arn', false],
+    ['aws_caller_identity.c.account_id', true],
+    ['data.aws_other.c.account_id', true],
+    ['aws_lambda_permission.p.source_arn', true],
+    ['aws_iam_role.r[0].arn', false],
+    ['aws_iam_role.r["a"].arn', false],
+    ['aws_iam_role.r[*].arn', false],
+    ['aws_iam_role.r.*.arn', false],
+    ['data.aws_caller_identity.c.account_id', false],
+    ['data.aws_service_principal.s.name', false],
+    ['data.aws_service_principal.s[0].name', false],
+    ['aws_service_principal.s.name', true],
+    ['data.aws_iam_role.s.name', true],
+    ['aws_iam_role.r.tags.arn', true],
+    ['aws_ssm_parameter.p.value', true],
+    ['data.external.e.arn', true],
+    ['var.aws_role.arn', true],
+    ['aws_a.b.valid', true],
+    ['aws_a.b.arns', true],
+    ['a ? "*" : aws_a.b.arn', true],
+    ['aws_a.b.arn == "" ? "*" : aws_a.b.arn', true],
+  ])('${%s} as a wildcard: %s', (expression, expected) => {
+    expect(canBe(`\${${expression}}`, '*')).toBe(expected)
   })
 })
