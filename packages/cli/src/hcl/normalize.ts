@@ -563,17 +563,31 @@ function resolveValue(raw: unknown, scope: Scope, depth = 8): NormalizedValue {
 function resolveCidrList(raws: unknown[], scope: Scope): NormalizedValue[] {
   const out: NormalizedValue[] = []
   for (const raw of raws) {
-    if (typeof raw === 'string') {
-      const list = resolveListExpr(raw, scope)
-      if (list) {
-        for (const c of list) out.push(resolveValue(c, scope))
+    let list = typeof raw === 'string' ? resolveListExpr(raw, scope) : undefined
+    if (!list) {
+      const value = resolveValue(raw, scope)
+      // A call behind a reference (`local.admin`, `admin = concat(…)`) is one
+      // value that holds the whole list: no rule would find an address in it.
+      list = listIn(value)
+      if (!list) {
+        out.push(value)
         continue
       }
     }
-    out.push(resolveValue(raw, scope))
+    for (const c of list) {
+      const value = resolveValue(c, scope)
+      // `flatten(local.lists)`: an entry can be a list again. Not known.
+      out.push(
+        listIn(value) ? { kind: 'unresolved', expr: String(raw) } : value,
+      )
+    }
   }
   return out
 }
+
+/** The list that one value holds, if it holds one. */
+const listIn = (v: NormalizedValue): readonly Scalar[] | undefined =>
+  v.kind === 'literal' && Array.isArray(v.value) ? v.value : undefined
 
 /** The start of a function call: its name, then `(`. */
 const CALL_START = /^([a-z_][a-z0-9_]*)\s*\(/
@@ -928,22 +942,30 @@ export function mergeProviderRegions(
   return out
 }
 
-function mapIngressObj(o: unknown, scope: Scope): IngressRule {
+/**
+ * One `ingress` or `egress` block. `written` is the same block before the
+ * element of a `dynamic` was put in.
+ */
+function mapIngressObj(
+  o: unknown,
+  scope: Scope,
+  written: unknown = o,
+): IngressRule {
   const oo = asObject(o)
-  const raw = oo.cidr_blocks
-  // hcl2json gives `cidr_blocks` as an array (list literal) OR a string (a
-  // whole-list ref like `var.allowed_cidrs`, or a list-yielding function call
-  // like `concat(...)`/`toset(...)`). resolveCidrList handles all three shapes
-  // and spreads a function-call result into individual cidr entries.
-  const raws: unknown[] = Array.isArray(raw)
-    ? raw
-    : raw !== undefined
-      ? [raw]
-      : []
+  const sources = ['cidr_blocks', 'ipv6_cidr_blocks'].flatMap((name) => {
+    // Only a `null` written here is "not set". For one that comes from a
+    // variable or an element Terraform may take a default, which can be open.
+    const own = asObject(written)[name]
+    if (own === undefined || own === null) return []
+    // hcl2json gives an array for a list literal, and a string for anything
+    // else (`var.allowed`, `concat(...)`), which `resolveCidrList` spreads.
+    const raw = oo[name]
+    return Array.isArray(raw) ? (raw as unknown[]) : [raw]
+  })
   return {
     fromPort: resolveValue(oo.from_port, scope),
     toPort: resolveValue(oo.to_port, scope),
-    cidrBlocks: resolveCidrList(raws, scope),
+    cidrBlocks: resolveCidrList(sources, scope),
   }
 }
 
@@ -1182,7 +1204,11 @@ function dynamicBlocks(
       for (const el of elements)
         for (const c of contents)
           out.push(
-            mapIngressObj(substituteIterator(asObject(c), iterator, el), scope),
+            mapIngressObj(
+              substituteIterator(asObject(c), iterator, el),
+              scope,
+              c,
+            ),
           )
     } else {
       for (const c of contents) out.push(mapIngressObj(c, scope))

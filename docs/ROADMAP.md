@@ -1012,7 +1012,10 @@ own-the-WASM future mitigation.
   text too (harmless today only because the resolver cannot traverse). Not fixed in 2.5.0 because resolving it to a map would bypass the
   partial-key `merge` semantics tags rely on. Fix: evaluate in the caller's
   scope into a value that keeps "unknown" per key, or carry the caller scope
-  with the text.
+  with the text. Since 2.5.1 it also decides ports in an inline `ingress` or
+  `egress` block: with `cidrs = concat(var.extra, […])`, where `var.extra` has
+  no value for the caller, the module's own `var.extra` counts. If that one is
+  open, this is a false violation; if it is closed, a silent false pass.
 - **Literal-name association by cloud identifier** — OPEN. The literal link
   (`bucket = "data"` → `aws_s3_bucket.data`) compares the literal with the
   parent's Terraform LABEL. Comparing it with the parent's identifier
@@ -1176,9 +1179,8 @@ own-the-WASM future mitigation.
     refuses such a module. Fix: could-not-evaluate.
   - **No Quick Fix in a `.tf.json` file** — OPEN (extension). It would have to
     write the block's `"//"`, and join one that is there.
-  - **`cidr_blocks: null` is could-not-evaluate** — OPEN, LOW, in both syntaxes,
-    but tools that write JSON often put `null` for what is not set. Terraform
-    takes it for not set. Fix: read it as no sources.
+  - ✅ **`cidr_blocks: null` was could-not-evaluate** — DONE (2.5.1), in both
+    syntaxes, with the item on `ipv6_cidr_blocks` below.
 - **More `denyLiteral` silent passes the 2.5.0 gate round found** — OPEN
   (pre-existing: `main` passes them too, so the flip did not add them; step
   8c, corpus `gate8c/…`). A `null` argument to a `nullable = false` variable
@@ -1862,13 +1864,41 @@ How to read them on `main`:
   `aws_network_acl_rule` (`protocol = "-1"`);
   `aws_vpc_security_group_ingress_rule` with `ip_protocol = "-1"` is
   could-not-evaluate. Fix: a protocol of `-1`/`all` (or its number form)
-  opens ports 0–65535, in `normalize.ts` where each rule's ports are read.
-- **`ipv6_cidr_blocks` of an inline `ingress` or `egress` block is not read** —
-  OPEN, a **silent false pass** (pre-existing; found by the `.tf.json` gates).
-  Port 22 open to `::/0` there passes `denyIngress(Port.SSH)`, also from a
-  `dynamic` block. `aws_security_group_rule` and
-  `aws_vpc_security_group_ingress_rule` read theirs. Fix: in `mapIngressObj`
-  (`normalize.ts`), add it to the sources.
+  opens ports 0–65535, in `normalize.ts` where each rule's ports are read. As
+  the protocol is not read, the type and code of an ICMP rule also count as
+  ports: `protocol = "icmp"` from 0 to 255 is a false violation.
+- ✅ **`ipv6_cidr_blocks` of an inline `ingress` or `egress` block was not
+  read** — DONE (2.5.1; `mapIngressObj`, `normalize.ts`). A silent false pass,
+  found by the `.tf.json` gates: port 22 open to `::/0` there passed
+  `denyIngress(Port.SSH)`. What is left:
+  - **A `null` that comes from a variable, a local, a module call or an element
+    is could-not-evaluate** — OPEN, LOW. It is mostly "not set", but a `.tfvars`
+    file may set the variable, and Terraform gives one with `nullable = false`,
+    and an `optional(…, default)`, its default. Fix: read `nullable` where the
+    arguments are bound (`call-args.ts`), with the `denyLiteral` item on it.
+  - **`cidr_ipv6 = null` is could-not-evaluate** — OPEN, LOW. The same for
+    `cidr_ipv4`, and for `cidr_block` and `ipv6_cidr_block` of a network ACL.
+    Fix: take a `null` written there for not set.
+- **`denyEgress` reads only AWS security groups** — OPEN, a **silent false
+  pass** (pre-existing; found with the item above; no preset uses it). An
+  inline `egress` block and `aws_vpc_security_group_egress_rule` are read. Port
+  22 open to `0.0.0.0/0` passes in an `aws_network_acl` (its `egress` block has
+  `cidr_block`, not `cidr_blocks`), an `aws_network_acl_rule` with `egress =
+  true`, a `google_compute_firewall` with `direction = "EGRESS"` and an
+  `azurerm_network_security_rule` with `direction = "Outbound"`; for
+  `aws_security_group_rule` see below. Fix: give each a writer in `egressFor`
+  (`normalize.ts`), as `ingressFor` has.
+- **An Azure rule whose sources a function builds passes** — OPEN, a **silent
+  false pass** (pre-existing; found with the item above).
+  `source_address_prefixes = concat(…)`, or a local that holds such a call, is
+  one value with the whole list in it, which `denyIngress` finds no address in;
+  also in an inline `security_rule`. A variable is could-not-evaluate. Fix: read
+  the list in `azureRuleToIngress` with `resolveCidrList` (`normalize.ts`).
+- **Nearly the whole internet is not the internet** — OPEN, a **silent false
+  pass**, LOW (pre-existing; found with the item above). `denyIngress` and
+  `denyEgress` look for `0.0.0.0/0` and `::/0`, so `["0.0.0.0/1",
+  "128.0.0.0/1"]` and `2000::/3` (all public IPv6 addresses) pass. Fix: decide
+  how wide a network may be; a rule could say so.
 - **`aws_security_group_rule` with a list variable for `cidr_blocks` has no
   sources** — OPEN, a **silent false pass** (pre-existing; 7c quality gate
   round 12, HIGH). `cidr_blocks = var.cidrs` with a default of
@@ -2504,6 +2534,13 @@ How to read them on `main`:
   operands and the elements of a list in a function call
   (`tolist(["a\")b"])`); an object in `merge(…)` is decoded. Fix: decode
   HCL's escapes there too.
+- **A condition that starts with a quoted text is read as one text** — OPEN, a
+  **silent false pass**, LOW (pre-existing; found by the security gate of the
+  `ipv6_cidr_blocks` fix). In a list in a function call, `concat(["prod" ==
+  var.env ? "0.0.0.0/0" : "10.0.0.0/8"], [])`, `parseHclScalar` takes all from
+  the first `"` to the last for one string, in which no rule finds an address.
+  Fix: no text where a `"` that is not escaped stands before the last one,
+  outside a `${…}`.
 - **A multi-megabyte expression read by many resources is up to ~12× slower
   per reader than 2.4.4** — OPEN, LOW, performance only (7c security gate
   rounds 7–8). The

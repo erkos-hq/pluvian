@@ -47,8 +47,8 @@ Grouped by what they check. The first argument is often a typed enum (`Port`, `A
 
 | Method                              | Fires when                                                                                                                    |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `.denyIngress(Port…, from?: Cidr…)` | An ingress rule (SG / NACL / GCP firewall / Azure NSG) opens one of the ports. Default `from = [0.0.0.0/0, ::/0]` (internet). |
-| `.denyEgress(Port…, from?: Cidr…)`  | Same, for egress.                                                                                                             |
+| `.denyIngress(Port…)`               | An ingress rule (SG / NACL / GCP firewall / Azure NSG) opens one of the ports to the internet: `0.0.0.0/0` or `::/0` (IPv6).  |
+| `.denyEgress(Port…)`                | The same for egress, only in AWS security groups: an `egress` block or `aws_vpc_security_group_egress_rule`.                  |
 
 `denyIngress` reads the cloud-neutral `ingress` field — one rule covers AWS SGs, AWS NACLs, GCP firewalls, and Azure NSGs.
 
