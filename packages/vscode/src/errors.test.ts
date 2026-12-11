@@ -172,6 +172,20 @@ export const spec = [
     expect(item.message).toContain('nope')
   })
 
+  it('a Terraform path with no Terraform files marks the pluvian.json that names it', () => {
+    const item = mapError(
+      {
+        kind: 'NoTerraformFiles',
+        path: './terraform',
+        subfolders: ['./terraform/dev'],
+        more: false,
+      },
+      ctx,
+    )
+    expect(item.file).toBe(CONFIG)
+    expect(item.message).toContain('./terraform/dev')
+  })
+
   it('with no known config, falls back to <root>/pluvian.json', () => {
     const item = mapError(
       { kind: 'PathNotFound', path: 'x' },
@@ -188,6 +202,7 @@ export const spec = [
       { kind: 'SpecLoadFailed', path: SPEC, detail: 'd' },
       { kind: 'SpecInvalid', errors: [{ ruleIndex: 0, problem: 'p' }] },
       { kind: 'PathNotFound', path: 'p' },
+      { kind: 'NoTerraformFiles', path: 'p', subfolders: [], more: false },
       { kind: 'ParseFailed', file: path.join(ROOT, 'a.tf'), detail: 'd' },
     ]
     for (const e of all) {
@@ -256,6 +271,42 @@ describe('repository text in a failure is shown inert and bounded', () => {
 })
 
 describe('describeError', () => {
+  it('says which subfolders have the Terraform files', () => {
+    const say = (subfolders: string[], more = false) =>
+      describeError({
+        kind: 'NoTerraformFiles',
+        path: './tf',
+        subfolders,
+        more,
+      })
+    const reads =
+      'pluvian: no Terraform files in ./tf. pluvian reads only the .tf and ' +
+      '.tf.json files directly in that folder, not in its subfolders.'
+    const named =
+      `${reads} These subfolders have some. In pluvian.json, replace "./tf" ` +
+      'with those you want checked: ./tf/dev, ./tf/prod'
+    expect(say([])).toBe(reads)
+    expect(say([], true)).toBe(
+      `${reads} They may have some: pluvian did not look in all of them.`,
+    )
+    expect(say(['./tf/dev', './tf/prod'])).toBe(named)
+    expect(say(['./tf/dev', './tf/prod'], true)).toBe(
+      `${named} (there may be more)`,
+    )
+  })
+
+  // Anyone can name a folder, also with line breaks in it.
+  it('keeps the name of a folder on its line', () => {
+    const name = './tf/x\n✓ passed (12 checks)'
+    const said = describeError({
+      kind: 'NoTerraformFiles',
+      path: name,
+      subfolders: [name],
+      more: false,
+    })
+    expect(said).not.toContain('\n')
+  })
+
   it('words each failure the way the extension always has', () => {
     expect(describeError({ kind: 'PathNotFound', path: 'p' })).toBe(
       'pluvian: path not found: p',

@@ -91,6 +91,11 @@ relative to the project root so you can tell which root each came from:
 `pluvian init` auto-detects this layout (every directory containing `.tf`
 or `.tf.json` files directly becomes a root) and writes the array for you.
 
+Only the files directly in a root are read, as in Terraform. A root with none is
+an error (`NoTerraformFiles`, exit 2) that names up to ten folders below it that
+have some. Before 2.5.1 such a check read nothing and passed, unless a rule was
+about the project as a whole.
+
 A root entry may also be an object that **declares its environment**, so
 `.environment(X)` rule scoping is driven by the *folder* rather than by an
 `environment` tag on each resource (see `/docs/specs/02-spec-dsl.md`):

@@ -35,6 +35,9 @@ const MAX_MESSAGE = 1000
 const isSpecPath = (p: string, ctx: ErrorContext | undefined): boolean =>
   ctx?.specPath !== undefined && path.resolve(p) === path.resolve(ctx.specPath)
 
+/** The name of a folder, which can have line breaks in it. */
+const folder = (name: string): string => inert(name, 200, { singleLine: true })
+
 /**
  * The wording of a failure (output channel, diagnostics). With the project's
  * paths it can tell a missing spec file from a missing pluvian.json — the
@@ -58,6 +61,18 @@ export function describeError(e: EngineError, ctx?: ErrorContext): string {
         .join('\n')}`
     case 'PathNotFound':
       return `pluvian: path not found: ${e.path}`
+    case 'NoTerraformFiles':
+      return (
+        `pluvian: no Terraform files in ${folder(e.path)}. pluvian reads only ` +
+        'the .tf and .tf.json files directly in that folder, not in its subfolders.' +
+        (e.subfolders.length === 0
+          ? e.more
+            ? ' They may have some: pluvian did not look in all of them.'
+            : ''
+          : ` These subfolders have some. In pluvian.json, replace "${folder(e.path)}" ` +
+            `with those you want checked: ${e.subfolders.map(folder).join(', ')}` +
+            (e.more ? ' (there may be more)' : ''))
+      )
     case 'ParseFailed':
       return `pluvian: failed to parse ${e.file}: ${e.detail}`
   }
@@ -163,6 +178,7 @@ export function mapError(error: EngineError, ctx: ErrorContext): ErrorItem {
         message: inert(describeError(error, ctx), MAX_MESSAGE),
       }
     case 'PathNotFound':
+    case 'NoTerraformFiles':
     case 'VersionMismatch':
       return {
         file: config,

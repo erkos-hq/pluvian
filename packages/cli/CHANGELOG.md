@@ -459,6 +459,36 @@ conditional, as in `var.on ? "S3cret-${var.id}" : "x"`. The last one is about `.
 where such a text was "could not evaluate" already outside a conditional, and about
 `.denyPlaintextConnectionSecret()`.
 
+### Fixed — a `terraform` path with no Terraform files passed
+
+With `"terraform": "./terraform"` and all the code in `terraform/dev` and `terraform/prod`,
+pluvian read nothing and said "✓ passed", unless a rule was about the project as a whole. Like
+Terraform, it reads the files directly in a directory, not those in its subfolders. Such a path is
+now an error, as one that does not exist already was:
+
+```
+✗ no Terraform files in ./terraform
+  pluvian reads only the .tf and .tf.json files directly in that folder, not in its subfolders.
+  These subfolders have some. In pluvian.json, replace "./terraform" with those you want checked:
+    ./terraform/dev
+    ./terraform/prod
+```
+
+The check ends with exit code 2. In VS Code, the error is on `pluvian.json`.
+
+**Before you upgrade:**
+
+- A check that had nothing to read now stops, also if it found something before, such as a missing
+  backend. List the folders that have the code instead:
+  `"terraform": ["./terraform/dev", "./terraform/prod"]`.
+- If one path of a list has no Terraform files, the whole check stops, also for the other paths.
+  Take it out of the list until it has some.
+- A new project stops too until it has its first `.tf` file, also right after `pluvian init`.
+- The message names ten folders at most. It leaves out `modules`, `node_modules`, folders that
+  start with a dot, and what is below a link. In a very large tree it only looks in the nearest
+  folders, and says that there may be more.
+- For programs that call `check()`: `EngineError` has a new kind, `NoTerraformFiles`.
+
 ### Fixed — the VS Code extension's store page (extension only)
 
 The extension's page on the Marketplace and Open VSX still said it was an

@@ -25,6 +25,17 @@ export type EngineError =
   | { readonly kind: 'SpecInvalid'; readonly errors: RuleValidationError[] }
   | { readonly kind: 'PathNotFound'; readonly path: string }
   | {
+      /** A `terraform` path with no Terraform files directly in it. */
+      readonly kind: 'NoTerraformFiles'
+      /** As `pluvian.json` would name it: `./terraform`. */
+      readonly path: string
+      /** Folders below it that have some, named the same way: ten at most, and
+       *  never `modules` and the like (`isNeverRoot`). */
+      readonly subfolders: readonly string[]
+      /** Whether there may be others. */
+      readonly more: boolean
+    }
+  | {
       readonly kind: 'ParseFailed'
       readonly file: string
       readonly detail: string

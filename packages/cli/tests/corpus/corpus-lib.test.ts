@@ -109,8 +109,8 @@ describe('the committed corpus', () => {
     for (const c of corpus.cases) expect(corpus.specs[c.spec]).toBeDefined()
   })
 
-  // A root with no Terraform directly in it is checked as an empty project:
-  // the case would "pass" while testing nothing (step 8a: 21 cases did).
+  // A root with no Terraform directly in it is an error, so the case would test
+  // nothing (step 8a: 21 cases did, and passed).
   it('has Terraform directly in every case’s root', () => {
     const hollow = corpus.cases.filter(
       (c) =>
