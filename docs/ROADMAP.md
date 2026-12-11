@@ -958,7 +958,7 @@ own-the-WASM future mitigation.
   `tryEvalFunctionCall` evaluator sits in the `resolveValue` chain and returns
   a list-literal `NormalizedValue` for any resolvable list argument;
   `resolveListExpr` is the single entry point wired into `expandForEach` /
-  `forEachIsEmpty` / `dynamicBlocks` (so `for_each = toset(["dev","prd"])`
+  `forEachIsEmpty` (and `ruleBlocks` since 2.5.1; so `for_each = toset(["dev","prd"])`
   now expands to two real instances — was: one honest follow) and into
   `collect` (list-attr routing: a function-call result lands in
   `NormalizedResource.lists`, never `attributes`, so scalar-attr evaluators
@@ -975,8 +975,7 @@ own-the-WASM future mitigation.
   `String(v.value)` engine paths. 44 new unit tests in
   `normalize.functions.test.ts` + the obsolete `parse.test.ts` "toset followed
   once" assertion rewritten to assert the new (correct) expansion. Remaining
-  niche: deeper `flatten()` recursion (Terraform's is recursive; we cover one
-  level — the common `[var.a, var.b]` shape) and other built-ins
+  niche: deeper `flatten()` recursion (done in 2.5.1) and other built-ins
   (`keys`/`values`/`length`/`contains`) — low ROI, add on demand.
 - **`data.aws_iam_policy_document` through `followModules`** — ✅ **DONE
   (v1.9.17 / v1.9.18).** A child module consuming its OWN data doc
@@ -1015,7 +1014,35 @@ own-the-WASM future mitigation.
   with the text. Since 2.5.1 it also decides ports in an inline `ingress` or
   `egress` block: with `cidrs = concat(var.extra, […])`, where `var.extra` has
   no value for the caller, the module's own `var.extra` counts. If that one is
-  open, this is a false violation; if it is closed, a silent false pass.
+  open, this is a false violation; if it is closed, a silent false pass. A
+  condition is left in that text only if it is one comparison or a switch
+  (`on = var.env == "prod"`), as before 2.5.1: since pluvian reads `&&`, `||`,
+  `!` and parentheses, `undecided` (`call-args.ts`) puts the unknown in the
+  place of any other, also in a `merge` or a text. And where such a conditional
+  would decide something new, the module it is given to does not read it: in the
+  entries of a network ACL, for the protocol of a rule, in a list that a function
+  gives to a `dynamic` block, below a joined condition, and by way of a local of
+  the module (`strict`, `normalize.ts`). Where it reads a list that way, this
+  holds for each conditional in it, as it cannot be seen whose it is. Precision:
+  `on = var.a && var.b`, with both known, is could-not-evaluate in the module;
+  `settleCondition` in the caller's scope would settle it.
+  - **New in 2.5.1, a silent false pass, LOW:** through two modules, the one in
+    the middle decides a conditional it was given with its own variable
+    (`soleRef`), and passes on a plain `"deny"`. An entry of a network ACL in the
+    inner module then closes a port that can be open. This was a violation,
+    since pluvian did not read the numbers of the entries. A joined condition of
+    the inner module can pass in the same way, which was could-not-evaluate, and
+    so can a list in `toset(…)` for a `dynamic` block of a security group. The
+    other way round, it can be a false violation. It takes a conditional that
+    pluvian does not settle in the root (for a variable without a default, a data
+    source, the workspace, or a branch such as `tonumber(…)`), and a variable or a
+    local of the same name in the middle module that it can read. None of 702
+    calls of local modules in public repos has this shape. A text without a
+    conditional (`no = "${var.base}0"`), in a list or through two modules, is also
+    read with the module's own `base`, and can close a port. Fix: mark the
+    argument, as `argumentFromOutside` does, and read it strictly. Making it
+    unknown for every rule was tried: it loses violations of the corpus, which are
+    right only by luck.
 - **Literal-name association by cloud identifier** — OPEN. The literal link
   (`bucket = "data"` → `aws_s3_bucket.data`) compares the literal with the
   parent's Terraform LABEL. Comparing it with the parent's identifier
@@ -1034,7 +1061,11 @@ own-the-WASM future mitigation.
   (In module arguments `call-args.ts` makes a directive or escape that names
   `each.*`/`count.index` unknown; a directive on caller variables,
   `%{if var.tls}…`, is passed on as text, so this false pass also travels
-  through module arguments.)
+  through module arguments. In a list given to a function, `toset(["%{if
+  …}"])`, and in a joined condition or a `for_each`, it is could-not-evaluate
+  since 2.5.1. The parser writes a conditional
+  inside a longer text as such a directive, so `"x-${var.on ? "a" : "b"}"` is
+  one too, and a module that compares the argument decides wrongly.)
   A fix was built in step 7c and archived unmerged (tag
   `archive/step-7c-round-27`, `docs/RETHINK-BRIEF.md`). **Moved to 2.6.0**
   (the user's decision, 2026-12-07). A stopgap (a live directive is
@@ -1579,13 +1610,14 @@ How to read them on `main`:
   4). `normalize.ts` reads only inline `security_rule` blocks, so a dynamic
   rule allowing SSH from `*` passes `denyIngress` — the other common Azure
   shape besides the `for_each` one the archive tag fixed. Fix: expand it as AWS
-  `dynamic "ingress"` is (`dynamicBlocks`), an unknown value marking the rule
-  `admitsUnknown`. The 7c test gate round 26 found the same for an
-  `aws_network_acl` `dynamic "ingress"` and a `google_compute_firewall`
-  `dynamic "allow"` (n01, `main` too): never read, both pass `denyIngress`.
+  `dynamic "ingress"` is (`ruleBlocks`), a block that may not exist as a
+  `maybe`. The 7c test gate round 26 found the same for a
+  `google_compute_firewall` `dynamic "allow"` (n01, `main` too): never read, it
+  passes `denyIngress`. (Also for an `aws_network_acl` `dynamic "ingress"`,
+  which is read since 2.5.1.)
 - **An `ingress` or `egress` written as an attribute is never read** —
   OPEN, a **silent false pass** (pre-existing, `main` too; 7c quality gate
-  round 26 F3, security gate round 26). `inlineBlocks` reads only a list of
+  round 26 F3, security gate round 26). `ruleBlocks` reads only a list of
   blocks, so `ingress = local.rules`, `ingress = var.rules` or `ingress =
   concat(local.rules, var.extra)` on an `aws_security_group`, with port 22
   open to `0.0.0.0/0`, passes `denyIngress`; `egress` likewise. Fix: resolve
@@ -1760,7 +1792,7 @@ How to read them on `main`:
   from inside a string value" below.
 - **A `dynamic` block over a map does not collapse keys equal in NFC** —
   OPEN, INFO (pre-existing on `main`; 7c security gate round 9).
-  `dynamicBlocks` / `dynamicInstances` iterate `Object.values(map)`, so
+  `ruleBlocks` / `dynamicInstances` iterate `Object.values(map)`, so
   `{ "Caf\u00e9" = …, Cafe\u0301 = … }` gives two blocks where Terraform
   has one. It can only add a block, so the usual effect is a false
   violation. Fix: iterate the map through `mapElements`.
@@ -1829,17 +1861,16 @@ How to read them on `main`:
   auto-loaded files in Terraform's order and use their values (through the
   declared type); a variable an explicit `-var-file` or `TF_VAR_` may set
   stays a documented gap.
-- **`flatten` reads one level** — OPEN, a precision gap (pre-existing; 7c
-  security gate round 13). Terraform's `flatten` is recursive; pluvian's
-  reads one level. On `main`, `public_access_cidrs = flatten([["10.0.0.0/8"],
-  [var.extra]])` with `var.extra` a list holding `"0.0.0.0/0"` passes
-  `listContains`; since round 13 a nested list left as an item is
-  could-not-evaluate for the list checks, and an inline security group's
-  `cidr_blocks = flatten(…)` is could-not-evaluate too (quality gate round
-  14). A GCP firewall's `source_ranges` from a deeper `flatten` still
-  passes, but because a `source_ranges` that is not a literal list is read
-  as no sources (the GCP item), not because of the depth. Fix: flatten
-  recursively, with the resolver's budget.
+- **`flatten` keeps a reference to a list** — OPEN, a **silent false pass**,
+  LOW (pre-existing). With `lists = [var.extra]`, `public_access_cidrs =
+  flatten(local.lists)` passes `listContains`, whatever `var.extra` has: what is
+  left in the list is the text of the reference. For the sources of a rule it is
+  could-not-evaluate. Fix: resolve the items of a local before flattening.
+- ✅ **`flatten` reads one level** — DONE (2.5.1; `tryEvalFunctionCall`,
+  `normalize.ts`). Terraform's `flatten` is recursive. With one level,
+  `public_access_cidrs = flatten([[["0.0.0.0/0"]], ["10.0.0.0/8"]])` passed
+  `listContains`, and empty lists that were left counted as elements of a
+  `dynamic` block, so a `deny` that is not there closed a port.
 - **`listMustInclude` counts items of a `dynamic` block that may not
   exist** — OPEN, a **silent false pass**, LOW (rare; pre-existing; 7c
   security gate round 13, confirmed by the quality gate round 14). A
@@ -1854,19 +1885,88 @@ How to read them on `main`:
   `denyIngress(Port.SSH)`. Fix: resolve the list (`resolveListExpr`), and
   could-not-evaluate when it does not resolve — with the `source_ranges`
   item.
-- **"All traffic" network rules pass `denyIngress`** — OPEN, a **silent
-  false pass** in shipped presets (pre-existing on `main`; 7c gates round
-  12, quality and security HIGH; recommended next). `ingress { from_port =
-  0, to_port = 0, protocol = "-1", cidr_blocks = ["0.0.0.0/0"] }` opens
-  every port, but pluvian reads no `protocol` and finds port 22 outside
-  0–0: core-security and cis-aws pass it. The same for
-  `aws_security_group_rule` (`protocol = "-1"` or `"all"`) and
-  `aws_network_acl_rule` (`protocol = "-1"`);
-  `aws_vpc_security_group_ingress_rule` with `ip_protocol = "-1"` is
-  could-not-evaluate. Fix: a protocol of `-1`/`all` (or its number form)
-  opens ports 0–65535, in `normalize.ts` where each rule's ports are read. As
-  the protocol is not read, the type and code of an ICMP rule also count as
-  ports: `protocol = "icmp"` from 0 to 255 is a false violation.
+- ✅ **"All traffic" network rules pass `denyIngress`** — DONE (2.5.1;
+  `portInRange` and `closedFirst`, `evaluate.ts`). A silent false pass in
+  shipped presets: a protocol of `-1` or `all` opens every port in AWS, and its
+  ports are written 0 to 0. What is left:
+  - **A rule for ping opens port 22** — OPEN, a **false violation** in shipped
+    presets (pre-existing; recommended next). `allow { protocol = "icmp" }` in a
+    `google_compute_firewall` has no ports, which is read as every port, so a
+    rule that only allows ping is "port 22 open" (`cisGcp`). The same for an
+    `azurerm_network_security_rule` with `protocol = "Icmp"` and `*` for the
+    ports, and in AWS for `protocol = "icmp"` from 0 to 255, which are types and
+    codes, not ports. Fix: a protocol without ports (ICMP, and others such as
+    GRE or ESP) opens none, in all three clouds; GCP and Azure rules need
+    their protocol in `IngressRule` first. To decide with it: a range of UDP
+    ports is "port 22 open" too, though SSH is reached over TCP.
+  - **The sources of an `aws_security_group_rule` from an element are
+    could-not-evaluate** — OPEN, precision, and common: `for_each =
+    local.rules` with `cidr_blocks = each.value.cidr_blocks`. They passed
+    before. An inline block has the same limit. Fix: `resolveCidrList` follows a
+    field of `each.value` that is a list.
+  - **A `deny` entry that is an `aws_network_acl_rule` only makes the port
+    could-not-evaluate** — OPEN, precision. Such a resource may have a `count`
+    that leaves it out, and its ACL is compared as text. Fix: record in
+    normalizing that a resource is always created (no `count` or `for_each`, or
+    one that is known).
+  - **One network ACL in two modules** — OPEN, LOW, a **false violation** in two
+    cases. A `deny` in the root that names the ACL as `module.m.acl_id` closes
+    nothing for an `allow` inside that module. And where a module is given an ACL
+    (`acl_id = aws_network_acl.a.id`) and declares one of the same name itself,
+    the one it is given is taken for its own. Fix: follow the ACL's id through
+    module calls.
+  - **A `dynamic` block that is there can be could-not-evaluate** — OPEN,
+    precision: a violation that was right is lost. `hasElement` reads
+    `<condition> ? [1] : []` where `holds` knows the condition. Not read: the
+    same in a local, in parentheses or in another conditional, `var.on ?
+    var.rules : []`, `!= null` or `length(…) > 0` joined with another condition,
+    a `for`, functions such as `compact`, `keys` and `setunion`, and in a module a
+    switch that its caller gives as a comparison or another condition (`open =
+    var.env != "prod"`, `open = !var.closed`). In 677
+    directories of public repos, no such block was one that `main` flagged. Fix:
+    follow a local and a variable in `hasElement`, and read `!= null` and
+    `length(…)` in `settleCondition`.
+  - **Very many separate `deny` rules are slow** — OPEN, LOW, performance only.
+    Each `aws_network_acl_rule` that allows is compared with each that denies:
+    1,000 of both with numbers of their own take up to 1 s, 5,000 up to 15 s. AWS
+    takes 40 in one ACL.
+  - **The default network ACL of `terraform-aws-modules/vpc` is
+    could-not-evaluate** — OPEN, precision. It allows all traffic, with its
+    source in `lookup(ingress.value, "cidr_block", null)`. Fix: follow
+    `lookup` in a map that is known.
+  - **The default security group and network ACL are in no preset** — OPEN, a
+    **silent false pass** (pre-existing). `coreSecurity` names
+    `aws_security_group` and `cisAws` names `aws_network_acl`, so
+    `aws_default_security_group` and `aws_default_network_acl` open to
+    everything pass. A rule of one's own finds both. Fix: name them in the
+    presets.
+  - **A prefix list is no source** — OPEN, LOW, a silent false pass
+    (pre-existing). A rule whose source is a prefix list passes, also when the
+    list is an `aws_ec2_managed_prefix_list` in the project with `0.0.0.0/0`
+    in it. Fix: read the entries of a list that is in the project.
+  - **A value pluvian reads wrongly can close a port** — OPEN, LOW (found by the
+    security gate). In a network ACL a wrong number or action of a `deny` entry
+    now makes a pass, where it made no difference before. Three known ways are
+    values that were read wrongly before: a variable's default replaced in an
+    override file that comes first by name (`a_override.tf`), `iterator = each` in
+    a resource with its own `for_each`, and a number or an action that is chosen
+    by comparing a variable with its default as it is written, where its `type`
+    makes something else of that (`var.n == "3"` for a `number` with `default =
+    "3"`, which is false). Two more come through modules: see "New in 2.5.1" in
+    "Compound module-call arguments in the caller's scope".
+  - **The order of Azure and GCP rules is not read** — OPEN, LOW (a false
+    violation; pre-existing). A `Deny` or `deny` rule with a lower `priority`
+    closes a port before a later one opens it. Fix: as for network ACLs.
+- ✅ **A quoted reference in a branch is text** — DONE (2.5.1; `quotedText`,
+  `expression.ts`). A silent false pass, found by the security gate of the item
+  above: `cidr_blocks = [var.on ? "${var.c}" : "10.0.0.0/8"]` had the text
+  `${var.c}` in it. It is resolved as the reference.
+- **A `terraform` directory with only subdirectories passes** — OPEN, a
+  **silent false pass** (pre-existing; found by the test gate of the item
+  above). With `"terraform": "./terraform"` and all `.tf` files in
+  `terraform/dev` and `terraform/prod`, nothing is read and the check says "✓
+  passed". Fix: say that a root has no Terraform files, as could-not-evaluate
+  or as an error, and name the subdirectories that have some.
 - ✅ **`ipv6_cidr_blocks` of an inline `ingress` or `egress` block was not
   read** — DONE (2.5.1; `mapIngressObj`, `normalize.ts`). A silent false pass,
   found by the `.tf.json` gates: port 22 open to `::/0` there passed
@@ -1876,9 +1976,9 @@ How to read them on `main`:
     file may set the variable, and Terraform gives one with `nullable = false`,
     and an `optional(…, default)`, its default. Fix: read `nullable` where the
     arguments are bound (`call-args.ts`), with the `denyLiteral` item on it.
-  - **`cidr_ipv6 = null` is could-not-evaluate** — OPEN, LOW. The same for
-    `cidr_ipv4`, and for `cidr_block` and `ipv6_cidr_block` of a network ACL.
-    Fix: take a `null` written there for not set.
+  - ✅ **`cidr_ipv6 = null` is could-not-evaluate** — DONE (2.5.1, with "All
+    traffic" above). The same for `cidr_ipv4`, and for `cidr_block` and
+    `ipv6_cidr_block` of a network ACL: a `null` written there is not set.
 - **`denyEgress` reads only AWS security groups** — OPEN, a **silent false
   pass** (pre-existing; found with the item above; no preset uses it). An
   inline `egress` block and `aws_vpc_security_group_egress_rule` are read. Port
@@ -1897,16 +1997,15 @@ How to read them on `main`:
 - **Nearly the whole internet is not the internet** — OPEN, a **silent false
   pass**, LOW (pre-existing; found with the item above). `denyIngress` and
   `denyEgress` look for `0.0.0.0/0` and `::/0`, so `["0.0.0.0/1",
-  "128.0.0.0/1"]` and `2000::/3` (all public IPv6 addresses) pass. Fix: decide
+  "128.0.0.0/1"]` and `2000::/3` (all public IPv6 addresses) pass. The other way
+  round, a network ACL that denies the two halves before it allows `0.0.0.0/0`
+  is a false violation. Fix: decide
   how wide a network may be; a rule could say so.
-- **`aws_security_group_rule` with a list variable for `cidr_blocks` has no
-  sources** — OPEN, a **silent false pass** (pre-existing; 7c quality gate
-  round 12, HIGH). `cidr_blocks = var.cidrs` with a default of
-  `["0.0.0.0/0"]` passes, and with no default it passes instead of
-  could-not-evaluate: `normalize.ts` reads the attribute only when it is a
-  literal array. The inline `ingress {}` path resolves it (ROADMAP above);
-  GCP `source_ranges` has the same bug (OPEN above). Fix: read it as the
-  inline path does.
+- ✅ **`aws_security_group_rule` with a list variable for `cidr_blocks` has no
+  sources** — DONE (2.5.1, with "All traffic" above). A silent false pass:
+  `cidr_blocks = var.cidrs` passed, whatever the variable had. The rule is now
+  read as an inline `ingress {}` block is (`mapIngressObj`). GCP
+  `source_ranges` has the same bug (OPEN above).
 - **`data "aws_iam_policy_document"` reads unknowns as safe** — OPEN, a
   **silent false pass** (pre-existing; 7c security gate round 12, HIGH;
   recommended next). `policyFromStatements` reads the block with no scope:
@@ -2532,15 +2631,43 @@ How to read them on `main`:
   pre-existing (step 8e2's quality gate, round 3). `parseHclScalar` returns
   `a\")b` for `"a\")b"`; Terraform reads `a")b`. It reads a conditional's
   operands and the elements of a list in a function call
-  (`tolist(["a\")b"])`); an object in `merge(…)` is decoded. Fix: decode
-  HCL's escapes there too.
-- **A condition that starts with a quoted text is read as one text** — OPEN, a
-  **silent false pass**, LOW (pre-existing; found by the security gate of the
-  `ipv6_cidr_blocks` fix). In a list in a function call, `concat(["prod" ==
-  var.env ? "0.0.0.0/0" : "10.0.0.0/8"], [])`, `parseHclScalar` takes all from
-  the first `"` to the last for one string, in which no rule finds an address.
-  Fix: no text where a `"` that is not escaped stands before the last one,
-  outside a `${…}`.
+  (`tolist(["a\")b"])`); an object in `merge(…)` is decoded. Since 2.5.1 a
+  comparison with such a text is could-not-evaluate; a branch and an element
+  still keep the backslash. Fix: decode HCL's escapes there too.
+- ✅ **A condition that starts with a quoted text is read as one text** — DONE
+  (2.5.1; `expression.ts`, and `settleCondition` in `normalize.ts`). Worse than first
+  seen: not only such a condition in a list, but every condition with two
+  comparisons was read as one, as in `var.env != "dev" && var.env != "test" ?
+  true : false`, so a rule on any attribute could pass, or fail, on the wrong
+  value. Conditions with `&&`, `||`, `!` and parentheses are read part by part.
+  Left, as precision: `<` and `>`, a function, a text on the left side, and
+  `null` (read in a `for_each` only).
+- **Two values of different types are compared as written** — OPEN, a **silent
+  false pass**, LOW (pre-existing; see the numbers and texts of step 7c above).
+  `var.on == "true"` is true in Terraform for a `string` variable with `default
+  = true`, and `var.p == "22"` where a module is given `var.c ? 22 : "x"`: the
+  `type`, or the other branch, makes a text of the value. pluvian says false. In
+  a condition with `&&`, `||`, `!` or parentheses, and in a `for_each`, this is
+  could-not-evaluate since 2.5.1 (`comparable`, `canBeText`). One comparison
+  by itself is left as it was: not deciding it would lose violations that are
+  right (10 of the corpus). Where the `type` makes the two sides differ
+  (`string`, `default = 3`, compared with `3`), both kinds say true: pluvian does
+  not read the `type` there. In a joined condition this is new, as that was
+  could-not-evaluate before 2.5.1. Fix: step 7c's typed values.
+- **A secret beside a reference passes `denyPlaintextConnectionSecret`** — OPEN,
+  a **silent false pass**, LOW (pre-existing; found by the security gate of the
+  item above). Each value pluvian does not know counts as safe, since
+  `file(…)` and `var.password` are the recommended ways. So
+  `"S3cret-${var.id}"` passes. A conditional that can give a written text is
+  could-not-evaluate since 2.5.1 (`givesText`). Not seen: a secret in a function
+  (`coalesce("S3cret", var.pw)`, `lookup`), in a local that a branch names, and
+  one that is a number. Fix: could-not-evaluate for each value with more in it
+  than one reference, except the calls that read a file or a secret store.
+- **A very long condition is read again by each resource** — OPEN, LOW,
+  performance only (found by the security gate of the item above). One with
+  8,000 comparisons (200 KB) takes 10 to 50 ms each time a resource reads it.
+  Before 2.5.1 it took less than 1 ms, as all the comparisons were taken for one
+  text. Linear in both. Fix: keep the answer with the scope.
 - **A multi-megabyte expression read by many resources is up to ~12× slower
   per reader than 2.4.4** — OPEN, LOW, performance only (7c security gate
   rounds 7–8). The
@@ -2561,12 +2688,10 @@ How to read them on `main`:
   edges of ONE value that exclude each other (`b ←(possible) sse →(possible)
   a`), so a bucket that was a pass can be could-not-evaluate. Fix: do not
   continue from a node over another possible edge of the value just taken.
-- **AWS NACL rule with an unresolved `rule_action` / `egress` counts as an
-  allow-ingress** — OPEN (pre-existing, noticed in 7c; a false violation,
-  never a pass). `naclEntryToIngress` / `naclRuleToIngress` skip a rule only
-  on a literal `deny` / `egress = true`; an unresolved one is treated as an
-  inbound allow, so a public port-22 entry whose action is `var.action` is a
-  violation. Fix: mark it `admitsUnknown` as Azure does (could-not-evaluate).
+- ✅ **AWS NACL rule with an unresolved `rule_action` / `egress` counts as an
+  allow-ingress** — DONE (2.5.1; `maybe` in `naclIngress`, `normalize.ts`). A
+  false violation: a public port-22 entry whose action is `var.action` is
+  could-not-evaluate now. The same for `type` of an `aws_security_group_rule`.
 - ✅ **Only the first `terraform` block of a file is read** — FIXED in 2.5.1
   (a silent pass on valid Terraform, pre-existing; found 2026-12-10 while
   fixing "an argument that hides blocks is an error", `DECISIONS.md`).

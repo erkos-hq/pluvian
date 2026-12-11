@@ -3,6 +3,7 @@ import {
   moduleInstance,
   traceLabel,
   tracePath,
+  traceRoot,
   traceRootDir,
   traceRootPath,
 } from './trace'
@@ -10,6 +11,27 @@ import {
 // A followed-module instance key is `<dir>␀ (label)`: the NUL keeps it disjoint
 // from any root directory (whose raw name may look like `foo (bar)`).
 const NUL = '\0'
+
+describe('traceRoot — the root a file or a module trace belongs to', () => {
+  it('is the same for a root file and for the modules it calls', () => {
+    for (const [root, ...files] of [
+      ['.', 'main.tf', 'modules/sg/main.tf (sg)', 'm/a.tf (x) › n/a.tf (y)'],
+      ['env/prd', 'env/prd/main.tf', 'env/prd › modules/sg/main.tf (sg[k])'],
+      ['env/prd', 'env/prd › m/a.tf (x) › n/a.tf.json (y)'],
+      // A directory is written as a trace writes it.
+      [traceRootPath('foo (bar)'), 'foo (bar)/main.tf'],
+      [traceRootPath('foo (bar)'), 'foo %28bar%29 › m/a.tf (x)'],
+    ] as const)
+      expect(files.map(traceRoot)).toEqual(files.map(() => root))
+  })
+
+  it('is another for another root', () => {
+    expect(traceRoot('dev/main.tf')).not.toBe(traceRoot('prod/main.tf'))
+    expect(traceRoot('dev › m/a.tf (x)')).not.toBe(
+      traceRoot('prod › m/a.tf (x)'),
+    )
+  })
+})
 
 describe('moduleInstance — the module instance a file trace belongs to', () => {
   it('a root file → its directory', () => {

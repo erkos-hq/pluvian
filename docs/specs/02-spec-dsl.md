@@ -492,8 +492,8 @@ builds the engine:
 > `ingress { ... }` blocks; (b) `dynamic "ingress"` blocks — **expanded**:
 > when the `for_each` resolves (via scope) to a concrete list/map, the
 > block is iterated into concrete ingress rules with `<iterator>.value`
-> references substituted; when it cannot be resolved, the values remain
-> "could not evaluate" rather than a silent pass; (c) the standalone
+> references substituted; when it cannot be resolved, the block is "could
+> not evaluate" rather than a silent pass, as there may be none (2.5.1); (c) the standalone
 > `aws_vpc_security_group_ingress_rule` resource, treated as a decomposed
 > form of security-group ingress; and (d) **`var`/`local` resolution** —
 > a value that is a sole `${var.x}` / `${local.y}` reference is resolved
@@ -504,19 +504,21 @@ builds the engine:
 > **resource-level** `count`/`for_each`, function-wrapped collections
 > (`toset(...)`), `each.*`, and module-input resolution — all of which
 > correctly remain "could not evaluate" when they would affect a result.
+> (All but `.tfvars` have been built since: see `docs/ROADMAP.md`.)
 
 > **v1.4–v1.6 — conservative ternary evaluator.** The engine resolves the
 > common AI-generated pattern `local.is_prod = var.env == "prd"` followed
 > by `${local.is_prod ? true : false}`. Three forms are handled:
 > (1) inline compare `${ref (==|!=) scalar ? scalar : scalar}` (the
 > original #16 path); (2) bare-ref condition `${local.is_prod ? a : b}`
-> where the local stores a comparison interpolation (resolved via
-> `tryEvalComparison`); (3) ref branches — the chosen branch may be a
+> where the local stores a comparison interpolation; (3) ref branches — the chosen branch may be a
 > sole `var`/`local` ref, resolved through scope via `resolveValue`.
 > Compound branches (arithmetic, function calls) stay unresolved. Ref
 > chains (var→local→literal) resolve through depth-bounded recursion.
 > Non-boolean literals as ternary conditions (strings/numbers) are
-> refused — Terraform forbids them.
+> refused — Terraform forbids them. Since 2.5.1 `settleCondition` also reads
+> conditions joined by `&&`, `||`, `!` and parentheses, part by part. A
+> part that is not known leaves the whole unknown, unless another decides.
 
 > **v1.4–v1.6 — `denyIfAssociated` condition.** The inverse of
 > `mustHaveAssociated`. Flags a resource if a separate `childType`
@@ -647,9 +649,12 @@ builds the engine:
 > inline `ingress {}` blocks on `aws_network_acl`, and the same on
 > `aws_default_network_acl`. Only INGRESS + ALLOW rules are openings —
 > a literal `egress = true` is outbound (skip), and a literal
-> `rule_action`/`action = "deny"` is restrictive (skip); an absent or
-> unresolved direction/action includes the rule honestly (the AWS
-> provider defaults `egress` to false). `cidr_block` + `ipv6_cidr_block`
+> `rule_action`/`action = "deny"` is restrictive: since 2.5.1 one in the
+> ACL's own blocks closes its ports for the entries with a higher number,
+> and one in a resource of its own makes them could-not-evaluate. An absent
+> direction is ingress (the AWS provider defaults `egress` to false); an
+> unresolved direction, or an action that is absent or unresolved, is
+> could-not-evaluate. `cidr_block` + `ipv6_cidr_block`
 > both feed `cidrBlocks`. The `cisAws` preset ships a `warn` rule
 > (`nacl-no-public-ssh-rdp`) targeting both `aws_network_acl` and
 > `aws_network_acl_rule` — the subnet-edge analog of the SG

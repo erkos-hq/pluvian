@@ -40,6 +40,8 @@ describe('normalize — aws_network_acl_rule (standalone) → ingress', () => {
         fromPort: { kind: 'literal', value: 22 },
         toPort: { kind: 'literal', value: 22 },
         cidrBlocks: [{ kind: 'literal', value: '0.0.0.0/0' }],
+        protocol: { kind: 'literal', value: '6' },
+        ruleNumber: { kind: 'literal', value: 100 },
       },
     ])
   })
@@ -173,6 +175,8 @@ describe('normalize — aws_network_acl inline ingress/egress blocks', () => {
         fromPort: { kind: 'literal', value: 22 },
         toPort: { kind: 'literal', value: 22 },
         cidrBlocks: [{ kind: 'literal', value: '0.0.0.0/0' }],
+        protocol: { kind: 'literal', value: '6' },
+        ruleNumber: { kind: 'literal', value: 100 },
       },
     ])
   })

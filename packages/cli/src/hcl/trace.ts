@@ -101,6 +101,14 @@ function splitHop(hop: string): { tf: string; label: string } | undefined {
   return undefined
 }
 
+/** The root a file or a module trace belongs to, as a trace starts with it. */
+export function traceRoot(file: string): string {
+  if (!file.endsWith(')')) return traceRootPath(moduleInstance(file))
+  // A module the project's own directory calls starts with a call.
+  const first = file.split(HOP, 1)[0]!
+  return first.endsWith(')') ? '.' : first
+}
+
 /**
  * The module instance a file trace belongs to: the trace with its LAST
  * physical file replaced by that file's directory. A Terraform module is a

@@ -1,0 +1,16 @@
+{
+  "resource": {
+    "aws_network_acl": {
+      "empty": { "vpc_id": "vpc-1" }
+    },
+    "aws_network_acl_rule": {
+      "open": {
+        "network_acl_id": "${aws_network_acl.empty.id}",
+        "rule_number": 100,
+        "rule_action": "allow",
+        "protocol": "-1",
+        "cidr_block": "0.0.0.0/0"
+      }
+    }
+  }
+}

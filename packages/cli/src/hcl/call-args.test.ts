@@ -491,6 +491,59 @@ describe('callArgument — what it never does', () => {
     )
   })
 
+  it('a joined condition that does not settle is never left for the module to decide', () => {
+    const arg = (expr: string) =>
+      callArgument(interp(expr), UNKEYED, enclosing())
+    // `var.on` has no value here. The module can have one of its own.
+    for (const condition of [
+      'var.on && var.env == "prd"',
+      'var.on || var.env != "prd"',
+      'var.env != "${var.on}"',
+      '!var.on',
+      '! /* no */ var.on',
+      '! (var.on)',
+    ])
+      expect([condition, arg(condition)]).toEqual([condition, UNKNOWN_ARGUMENT])
+    expect(callArgument('x-${!var.on ? "a" : "b"}', UNKEYED, enclosing())).toBe(
+      UNKNOWN_ARGUMENT,
+    )
+    // What a conditional can give is still seen: a resource can be in it.
+    const [start, end] = UNKNOWN_ARGUMENT.split('}')
+    for (const condition of [
+      // The module can have a local of that name, with such a condition in it.
+      'local.on',
+      'var.on && var.x',
+      '(var.on)',
+      '(var.on) /* yes */',
+      'var.on /* yes */',
+      'var.on == "x${var.x}"',
+      '!var.on',
+      'var.env == "?" && var.on',
+      'var.env == "x${"?"}" && var.on',
+    ])
+      expect(
+        // A comment leaves spaces.
+        String(arg(`${condition} ? aws_kms_key.a.arn : var.b`)).replace(
+          / +/g,
+          ' ',
+        ),
+      ).toBe(`${start} ? aws_kms_key.a.arn : var.b}${end}`)
+    expect(arg('var.on ? var.x ? 1 : 2 : 3')).toBe(
+      `${start} ? ${UNKNOWN_ARGUMENT.slice(2, -1)} ? 1 : 2 : 3}${end}`,
+    )
+    expect(arg('var.env == "prd" && !(var.env == "x") ? 1 : 2')).toBe(1)
+    // Other text is kept, also if `&&` or `?` is in it.
+    for (const text of [
+      'yum update && echo ${var.on} ! (done)?',
+      '${var.on} && ${aws_kms_key.a.arn}',
+      interp('merge(var.tags, { a = "b" })'),
+      // One comparison, or a switch (known gap).
+      interp('var.on == "x"'),
+      interp('var.on == "x" ? 1 : var.x ? 2 : 3'),
+    ])
+      expect(callArgument(text, UNKEYED, enclosing())).toBe(text)
+  })
+
   it('does not take text that merely looks like each.* outside an interpolation', () => {
     expect(callArgument('each.key', el('k', 1), enclosing())).toBe('each.key')
   })
@@ -555,6 +608,61 @@ describe('callFromOutside', () => {
     expect(marked.element).toBe(true)
     expect([...marked.args]).toEqual(['first'])
     expect(callFromOutside(args, fe, enclosing(false)).element).toBe(false)
+  })
+})
+
+describe('callArgument — the conditions in a call that does not settle', () => {
+  const given = (text: string) =>
+    callArgument(interp(text), UNKEYED, new Map<string, unknown>())
+  const U = UNKNOWN_ARGUMENT.slice(2, -1)
+
+  it('takes them out, and leaves the rest', () => {
+    for (const [text, expected] of [
+      [
+        'merge({ a = "b" }, { c = local.on ? "d" : "e" })',
+        `merge({ a = "b" }, { c = ${U} ? "d" : "e" })`,
+      ],
+      [
+        'merge(var.tags, { c = (var.a) && f(var.b) ? var.d : local.e })',
+        `merge(var.tags, { c = ${U} ? var.d : local.e })`,
+      ],
+      [
+        'merge(var.tags, { c = !var.a, d = [var.b] })',
+        `merge(var.tags, { c = ${U}, d = [var.b] })`,
+      ],
+      [
+        'merge(var.tags, var.a && var.b ? { c = 1 } : {})',
+        `merge(var.tags, ${U} ? { c = 1 } : {})`,
+      ],
+      [
+        'concat([var.a || var.b ? "c" : "d"], [])',
+        `concat([${U} ? "c" : "d"], [])`,
+      ],
+      // Also in a text.
+      [
+        'merge(var.tags, { c = "d-${local.on ? "e" : "f"}", g = "${var.h}" })',
+        `merge(var.tags, { c = "${'$'}{${U}}", g = "${'$'}{var.h}" })`,
+      ],
+      // One in a branch, and one in another.
+      [
+        'var.a || var.b ? var.c : var.d == "e" ? var.f : "g"',
+        `${U} ? var.c : ${U} ? var.f : "g"`,
+      ],
+      [
+        '[(var.a ? var.b : var.c) == "d" ? [var.e] : !var.f, var.a <= 1]',
+        `[${U} ? [var.e] : ${U}, var.a <= 1]`,
+      ],
+    ] as const)
+      expect([text, given(text)]).toEqual([text, interp(expected)])
+  })
+
+  it('leaves a text that only looks like one', () => {
+    for (const text of [
+      'merge(var.tags, { note = "r && d", more = "(a) ? !var.b" })',
+      'merge(var.tags, { c = var.on ? "a" : "b" })',
+      'merge({ note = "r && d" }, { c = var.on ? "a" : "b" })',
+    ])
+      expect(given(text)).toBe(interp(text))
   })
 })
 

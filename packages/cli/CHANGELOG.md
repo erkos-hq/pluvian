@@ -359,6 +359,106 @@ resource "aws_security_group" "web" {
   of a `dynamic` block leaves out, and `flatten` of a local with entries that such functions
   build.
 
+### Fixed — a rule for all traffic opened no port
+
+`.denyIngress(…)` and `.denyEgress(…)` did not read the protocol of an AWS rule. One for all
+traffic has the ports 0 to 0, so the most open rule possible passed the check:
+
+```hcl
+resource "aws_security_group" "web" {
+  ingress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1" # all traffic, on every port
+    cidr_blocks = ["0.0.0.0/0"] # passed, fails now
+  }
+}
+```
+
+- A protocol of `-1` or `all` now opens every port, whatever the ports say. This holds for
+  `.denyIngress` in security groups, `aws_security_group_rule`,
+  `aws_vpc_security_group_ingress_rule` and network ACLs, and for `.denyEgress` in the two
+  places it reads: the `egress` blocks of a security group and
+  `aws_vpc_security_group_egress_rule`. The finding ends in "(all traffic)".
+- **Network ACLs are read in order.** The entry with the lowest number decides, so "deny 22,
+  deny 3389, then allow all" in one `aws_network_acl` passes. So does the same with a range of
+  ports in the last entry, which was flagged before. Between separate `aws_network_acl_rule`
+  resources, pluvian says that it could not evaluate this: it cannot tell whether each of them
+  is always created.
+- The `dynamic "ingress"` blocks of a network ACL are read. They passed unseen.
+- The sources of an `aws_security_group_rule` are read when they come from a variable, a local
+  or a function. `cidr_blocks = var.allowed` passed, whatever the variable had.
+
+**Before you upgrade:**
+
+- A check can newly fail where all traffic is open to the internet, or where such a variable
+  has `0.0.0.0/0` or `::/0` in it. With `.denyEgress(…)`, the usual "allow everything out"
+  rule of a security group now fails, as it does open those ports.
+- A `dynamic` block of a security group can newly fail if a function gives its list, as in
+  `for_each = toset(var.cidrs)`, and the list has an open address. It was "could not evaluate".
+- There can be new findings that could not be evaluated. They do not fail a check. One is all
+  traffic from a source that is only known later, such as `[aws_vpc.main.cidr_block]` or
+  `[module.vpc.vpc_cidr_block]`. Others are an
+  `aws_security_group_rule` with `cidr_blocks = each.value.cidr_blocks`, a protocol in a
+  variable without a default, and a network ACL with `dynamic` blocks.
+- Some violations are now "could not evaluate", and no longer fail a check, as the port may
+  not be open:
+  - a `dynamic "ingress"` or `dynamic "egress"` block of a security group that may not be
+    there, as in `for_each = var.open ? [1] : []` when `open` has no default or is `false`;
+  - such a block that is there, with a `for_each` pluvian does not work out. It works out a
+    list, set or map that it knows, and `<condition> ? [1] : []` where it knows whether the
+    condition holds. It does not work out a `for`, a function such as `compact(…)`,
+    `var.on ? var.rules : []`, or a conditional that is in a local, in parentheses or in another
+    conditional. Nor does it know a switch of a module if the caller gives a comparison or
+    another condition for it, as in `open = var.env != "prod"` or `open = !var.closed`;
+  - a rule whose `type`, `action`, `rule_action` or `egress` is not known;
+  - a range of ports in a network ACL, after a `deny` that may close the port: one in another
+    resource, in a `dynamic` block that may not be there, or with a number, action, protocol,
+    port or source that is not known.
+
+### Fixed — conditions and lists that were read wrongly
+
+In `a == "x" || b == "y"`, pluvian took everything from the first quote to the last for one
+text. The condition was then decided by a comparison that is not there, and any rule could
+pass, or fail, on the wrong value:
+
+```hcl
+variable "env" {
+  default = "dev"
+}
+
+resource "aws_db_instance" "main" {
+  # This is false. pluvian read true, and the rule on encryption passed.
+  storage_encrypted = var.env != "dev" && var.env != "test" ? true : false
+}
+```
+
+- Conditions with `&&`, `||`, `!` and parentheses are now read part by part. A part can be a
+  switch (`var.on`), or a variable or local compared with a text, a number, `true` or `false`.
+  A local that holds such a condition is read too. What pluvian cannot decide in such a
+  condition is "could not evaluate", as before: a variable without a default where it matters,
+  `>`, a function, or a comparison with a text that has a conditional in it, such as
+  `"app-${var.on ? "a" : "b"}"`.
+- A quoted reference in a conditional is followed. `var.on ? "${var.cidr}" : "10.0.0.0/8"` was the
+  text `${var.cidr}`, in which no rule found `0.0.0.0/0`.
+- A condition that starts with a text, in a list that is given to a function, is "could not
+  evaluate". `concat(["prod" == var.env ? "0.0.0.0/0" : "10.0.0.0/8"], [])` was one text. So is a
+  text with a `%{if …}` in such a list, and one with two conditionals, which was read as one.
+- `flatten` takes away every level of lists, as it does in Terraform. It took one, so a rule did
+  not find `0.0.0.0/0` in `flatten([[["0.0.0.0/0"]], ["10.0.0.0/8"]])`.
+- `.denyValue(…)` passed a value it could not read if there was a `{` in it, as in
+  `lookup({ prod = "Owner" }, var.env)`. That is "could not evaluate" now.
+- `.denyPlaintextConnectionSecret()` passed `var.use_key ? "" : "S3cret"` if `use_key` had no
+  default. A conditional that can give a text which is written in it is "could not evaluate" now.
+
+**Before you upgrade:** a verdict can change either way where a value depends on such a condition.
+A check can newly fail. `.environment(…)` rules now see resources whose environment tag depends on
+one. Some violations become "could not evaluate", which does not fail a check: where a condition
+compares with a text pluvian cannot read, and where a secret has a reference in it and stands in a
+conditional, as in `var.on ? "S3cret-${var.id}" : "x"`. The last one is about `.denyLiteral(…)`,
+where such a text was "could not evaluate" already outside a conditional, and about
+`.denyPlaintextConnectionSecret()`.
+
 ### Fixed — the VS Code extension's store page (extension only)
 
 The extension's page on the Marketplace and Open VSX still said it was an
