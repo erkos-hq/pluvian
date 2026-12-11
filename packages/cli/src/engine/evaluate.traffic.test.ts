@@ -537,7 +537,7 @@ const allowAll: Entry = { no: 100, action: '"allow"' }
 const denySsh: Entry = { no: 10, protocol: '"tcp"', ports: [22, 22] }
 const denyRdp: Entry = { no: 20, protocol: '6', ports: [3389, 3389] }
 const UNKNOWN_ENTRY = [
-  'unknown: it is not known whether there is such a rule, or whether it allows ingress',
+  'unknown: it is not known whether there is such a rule for ingress, or whether its action and protocol open a port',
 ]
 const UNKNOWN_ORDER = [
   'unknown: a `deny` entry of the network ACL may close the port first',

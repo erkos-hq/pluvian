@@ -454,7 +454,7 @@ const isLiteralNumber = (
 ): v is { kind: 'literal'; value: number } =>
   v?.kind === 'literal' && typeof v.value === 'number'
 
-/** A protocol by its number: the two that have ports, and all traffic. */
+/** A protocol by its number: those a `deny` is compared by, and all traffic. */
 const PROTOCOLS = new Map([
   [-1, 'all'],
   [6, 'tcp'],
@@ -574,7 +574,7 @@ function evalPortCidr(
       return 'a `deny` entry of the network ACL may close the port first'
     if (inRange === 'unknown') return MAYBE_ALL
     return ing.maybe
-      ? `it is not known whether there is such a rule, or whether it allows ${direction}`
+      ? `it is not known whether there is such a rule for ${direction}, or whether its action and protocol open a port`
       : true
   }
 

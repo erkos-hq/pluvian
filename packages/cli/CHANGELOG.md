@@ -489,6 +489,87 @@ The check ends with exit code 2. In VS Code, the error is on `pluvian.json`.
   folders, and says that there may be more.
 - For programs that call `check()`: `EngineError` has a new kind, `NoTerraformFiles`.
 
+### Fixed — a rule for ping was "port 22 open"
+
+`.denyIngress(…)` read the ports of a rule whatever its protocol. Ping uses ICMP, which has no
+ports, so a rule that only lets ping in could fail the check:
+
+```hcl
+resource "google_compute_firewall" "ping" {
+  name          = "allow-ping"
+  network       = "default"
+  source_ranges = ["0.0.0.0/0"]
+  allow {
+    protocol = "icmp" # was "port 22 open to 0.0.0.0/0", passes now
+  }
+}
+```
+
+In Google Cloud this was every such rule, and in Azure each one with `*` for the ports. In AWS it
+was one from 0 to 255, for example: those are a type and a code of ICMP, not ports.
+
+- A rule for a protocol without ports now opens none: ICMP, for IPv4 and IPv6, and the
+  protocols of VPNs and tunnels: ESP, AH, GRE and IPIP. Their numbers count too, such as `"1"`
+  for ICMP. In AWS this also holds for `.denyEgress(…)`.
+- Any other protocol is still read by its ports, also one that is misspelled. UDP is too: the
+  CIS benchmark for AWS wants the ports of SSH and RDP closed for UDP as well.
+
+**Before you upgrade:**
+
+- A rule for one of those protocols gives no finding any more: no violation, and no "could not
+  evaluate" for a port or a source that is not known.
+- In Azure and GCP, a rule for every port is now "could not evaluate" if pluvian does not know its
+  protocol, as with `protocol = var.protocol` without a default, or `protocol = lower("TCP")`. It
+  was a violation, so a check can stop failing there. If the rule names some of the ports, it is a
+  violation as before.
+- pluvian takes the `default` of a variable for its value, and does not read `.tfvars` files. If
+  such a file turns `icmp` into `tcp`, the rule passes now. It was a violation, by accident. The
+  same goes for the ports and the direction in the next section.
+- In GCP, a finding about a rule with `protocol = "all"` now ends in "(all traffic)".
+
+### Fixed — Azure and Google Cloud rules that are not written out were not read
+
+`.denyIngress(…)` skipped the parts of these rules that a variable, a function or a `dynamic` block
+gives. This passed, whatever the variables had:
+
+```hcl
+resource "google_compute_firewall" "ssh" {
+  name          = "allow-ssh"
+  network       = "default"
+  source_ranges = var.allowed # passed, also with the default ["0.0.0.0/0"]
+  dynamic "allow" {
+    for_each = var.ports # passed, also with the default ["22"]
+    content {
+      protocol = "tcp"
+      ports    = [allow.value]
+    }
+  }
+}
+```
+
+These rules are now read like those of AWS:
+
+- Google Cloud: the `source_ranges`, `direction` and `ports` of a firewall, and its
+  `dynamic "allow"` blocks.
+- Azure: the direction, access, ports and sources of an `azurerm_network_security_rule` or a
+  `security_rule` block, and the `dynamic "security_rule"` blocks of a group.
+- Azure: an empty list no longer hides the other argument, as in `destination_port_ranges = []`
+  beside `destination_port_range = "22"`. `Inbound`, `Allow` and `Internet` count in any
+  case, and the source `Any` is everyone.
+
+**Before you upgrade:**
+
+- A check can newly fail where a variable, a local, a function or a `dynamic` block opens a port to
+  the internet.
+- There can be new findings that could not be evaluated. They do not fail a check. They are about
+  parts that pluvian does not know: a variable without a default, `each.value.ranges` of a list it
+  cannot work out, or a rule without any source or port, as in an override file.
+- Some violations are now "could not evaluate", and no longer fail a check:
+  - a Google Cloud rule with `ports = var.ports` that is not known. It counted as every port. If
+    the ports are known, only those count, so it can pass too;
+  - in a module, a source that is decided by a condition of the caller, as in
+    `source = var.open ? "*" : "10.0.0.0/8"`.
+
 ### Fixed — the VS Code extension's store page (extension only)
 
 The extension's page on the Marketplace and Open VSX still said it was an
