@@ -17,6 +17,13 @@ describe('moduleInstance — the module instance a file trace belongs to', () =>
     expect(moduleInstance('env/prd/main.tf')).toBe('env/prd')
   })
 
+  it('a file in JSON is in the same one as a `.tf` beside it', () => {
+    expect(moduleInstance('tf/storage.tf.json')).toBe('tf')
+    expect(moduleInstance('tf › modules/sg/a.tf.json (sg[k])')).toBe(
+      moduleInstance('tf › modules/sg/b.tf (sg[k])'),
+    )
+  })
+
   it('a root file at the project root → "."', () => {
     expect(moduleInstance('main.tf')).toBe('.')
   })
@@ -199,8 +206,9 @@ describe('traceRootDir — a bare root directory never looks like a file or a tr
     expect(traceRootDir('')).toBe('.')
   })
 
-  it('never ends in `.tf` (a root FILE) or `)` (a module trace)', () => {
+  it('never ends as a root FILE or in `)` (a module trace)', () => {
     expect(traceRootDir('x%/y.tf')).toBe('x%25/y.tf/')
+    expect(traceRootDir('y.tf.json')).toBe('y.tf.json/')
     expect(traceRootDir('a.tf (b)')).toBe('a.tf %28b%29')
     for (const d of ['x.tf', 'a/b.tf', 'x (y)', 'n.tf)']) {
       const t = traceRootDir(d)

@@ -30,7 +30,7 @@ palette entry explains how to scaffold one instead of erroring.
 
 ## What you see
 
-- **Squiggles on `.tf` files**, updated on save (~0.5s debounce):
+- **Squiggles on `.tf` and `.tf.json` files**, updated on save (~0.5s debounce):
   red for `block` violations, yellow for `warn`, blue for
   `require_approval` (hover shows the named approvers), faded hints for
   could-not-evaluate gaps. Ungoverned resource types appear as hints only
@@ -57,6 +57,9 @@ palette entry explains how to scaffold one instead of erroring.
   directive (`# pluvian:ignore <ruleId>: <reason>`) above the block; fill
   the `<reason>` placeholder and save. Several findings on one block take one
   comment each. Ungoverned hints get no Quick Fix: no rule is behind them.
+  Nor do findings in a `.tf.json` file, as JSON has no comments: write the
+  directive in the block's `"//"` yourself
+  ([how](./handle-exceptions.md#syntax)).
 
 ## Editor and CI never disagree
 

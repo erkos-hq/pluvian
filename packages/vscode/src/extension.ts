@@ -4,7 +4,7 @@
 import * as path from 'path'
 import * as vscode from 'vscode'
 import { initCommand, pinNotice, runCheck } from './engine-bridge'
-import { type FindingItem, type Severity } from './diagnostics'
+import { isTerraformFile, type FindingItem, type Severity } from './diagnostics'
 import { describeThrown, type ErrorItem } from './errors'
 import { inert } from './inert'
 import { runProject } from './project-run'
@@ -236,7 +236,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const schedule = debounce(() => void run('file change'), DEBOUNCE_MS)
   const isTf = (doc: vscode.TextDocument): boolean =>
-    doc.uri.scheme === 'file' && doc.fileName.endsWith('.tf')
+    doc.uri.scheme === 'file' && isTerraformFile(doc.fileName)
   const isContract = (doc: vscode.TextDocument): boolean =>
     doc.uri.scheme === 'file' &&
     (path.basename(doc.fileName) === 'pluvian.json' ||
@@ -246,7 +246,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // nested projects. `**/pluvian.json` catches nested configs too.
   for (const folder of folders) {
     const tfWatcher = vscode.workspace.createFileSystemWatcher(
-      new vscode.RelativePattern(folder, '**/*.tf'),
+      new vscode.RelativePattern(folder, '**/*.{tf,tf.json}'),
     )
     const specWatcher = vscode.workspace.createFileSystemWatcher(
       new vscode.RelativePattern(folder, '**/.pluvian/**'),
@@ -283,6 +283,8 @@ export function activate(context: vscode.ExtensionContext): void {
   // decision with a justification, not a dismiss button.
   const ignoreProvider: vscode.CodeActionProvider = {
     provideCodeActions: (document, range) => {
+      // JSON has no comments. There the directive is the block's `"//"`.
+      if (document.fileName.endsWith('.json')) return []
       // While a project's check is failing, the findings on screen predate the
       // edit that broke it — their lines may not point at the block any more.
       if (!canOfferIgnore(states, document.uri.fsPath)) return []

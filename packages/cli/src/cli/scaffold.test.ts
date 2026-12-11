@@ -79,6 +79,15 @@ describe('initProject', () => {
     expect(res.terraform).toBe('./infra')
   })
 
+  it('detects a folder that only has .tf.json files', () => {
+    const dir = mk()
+    fs.mkdirSync(path.join(dir, 'stacks', 'prd'), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'stacks', 'prd', 'cdk.tf.json'), '{}')
+    fs.writeFileSync(path.join(dir, 'package.json'), '{}')
+    const res = initProject(dir, '1.2.3')
+    expect(res.terraform).toBe('./stacks/prd')
+  })
+
   it('honors an explicit --terraform override', () => {
     const dir = mk()
     fs.writeFileSync(path.join(dir, 'main.tf'), 'resource "x" "y" {}')

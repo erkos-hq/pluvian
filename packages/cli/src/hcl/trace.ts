@@ -1,3 +1,5 @@
+import { endsAsTf } from './tf-files'
+
 /**
  * The file-trace format (owned by `parse.ts`). A resource's `file` is either
  *  - a root file, project-root-relative: `env/prd/main.tf`, or
@@ -72,18 +74,18 @@ export const traceLabel = escaper('()[]')
 
 /**
  * A bare root DIRECTORY used as a `file` (the synthesized default
- * `terraform {}` settings entry): escaped like a root hop, and never ending in
- * `.tf` — so it can equal neither a root file's raw path (ends `.tf`) nor a
+ * `terraform {}` settings entry): escaped like a root hop, and never ending as a
+ * Terraform file does — so it can equal neither a root file's raw path nor a
  * module trace (ends `)`). The project's own directory is `.`.
  */
 export const traceRootDir = (rootRel: string): string => {
   const e = traceRootPath(rootRel) || '.'
-  return e.endsWith('.tf') ? `${e}/` : e
+  return endsAsTf(e) ? `${e}/` : e
 }
 
 /**
- * Split one hop into its physical `.tf` path and its ` (label)` call suffix
- * (empty for a root file); `undefined` when the hop is not a `.tf` file.
+ * Split one hop into its physical path and its ` (label)` call suffix (empty for
+ * a root file); `undefined` when the hop is not a Terraform file.
  * String ops, not a regex (a lazy-match regex here is quadratic on long
  * input). A label is paren-free (`traceLabel`), so the LAST ` (` starts it —
  * even when the path itself contains ` (`.
@@ -91,18 +93,18 @@ export const traceRootDir = (rootRel: string): string => {
 function splitHop(hop: string): { tf: string; label: string } | undefined {
   if (hop.endsWith(')')) {
     const at = hop.lastIndexOf(' (')
-    if (at !== -1 && hop.slice(0, at).endsWith('.tf'))
+    if (at !== -1 && endsAsTf(hop.slice(0, at)))
       return { tf: hop.slice(0, at), label: hop.slice(at) }
     return undefined
   }
-  if (hop.endsWith('.tf')) return { tf: hop, label: '' }
+  if (endsAsTf(hop)) return { tf: hop, label: '' }
   return undefined
 }
 
 /**
  * The module instance a file trace belongs to: the trace with its LAST
- * physical `.tf` file replaced by that file's directory. A Terraform module
- * is a directory, so every `.tf` of one root — or of one call of a followed
+ * physical file replaced by that file's directory. A Terraform module is a
+ * directory, so every file of one root — or of one call of a followed
  * module — shares this key, while two calls of the same module, two roots, and
  * a root vs a module it calls stay distinct.
  *
@@ -120,7 +122,7 @@ function splitHop(hop: string): { tf: string; label: string } | undefined {
 export function moduleInstance(file: string): string {
   if (!file.endsWith(')')) {
     // A root file (raw path; may itself contain ` › `, ` (` …) — or not a file.
-    if (!file.endsWith('.tf')) return file
+    if (!endsAsTf(file)) return file
     const slash = file.lastIndexOf('/')
     return slash === -1 ? '.' : file.slice(0, slash)
   }

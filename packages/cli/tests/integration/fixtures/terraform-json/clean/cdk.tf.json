@@ -1,0 +1,16 @@
+{
+  "//": { "metadata": { "stackName": "clean" } },
+  "resource": {
+    "aws_security_group": {
+      "web": {
+        "//": { "metadata": { "path": "clean/web" } },
+        "ingress": [
+          { "from_port": 443, "to_port": 443, "cidr_blocks": ["0.0.0.0/0"] }
+        ]
+      }
+    },
+    "aws_s3_bucket": {
+      "logs": { "acl": "private", "tags": { "team": "web" } }
+    }
+  }
+}

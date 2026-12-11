@@ -727,7 +727,7 @@ builds the engine:
   `.pluvian/spec.ts` (real `@erkos/pluvian` import + an AWS baseline rule
   set), refusing to overwrite existing files. It **auto-detects existing
   Terraform** and points `pluvian.json`'s `terraform` at it: every
-  directory containing `.tf` *directly* is a root — one root → a string
+  directory containing `.tf` or `.tf.json` files *directly* is a root — one root → a string
   (`"."` / `"./infra"`), several (e.g. `env/{dev,stg,prd}`) → an **array**
   (each evaluated with its own scope), mapping recognizable env folder
   names to a declared `environment` (`{ path, environment }`) so

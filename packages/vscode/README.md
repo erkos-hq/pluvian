@@ -54,7 +54,9 @@ of the extension, so there is nothing else to install.
   `pluvian` output channel lists them.
 - **Accepting a finding:** put the cursor on it and press `Ctrl+.` (`Cmd+.` on
   macOS). This adds a `# pluvian:ignore` comment for that rule above the
-  resource. Fill in the reason: it stays in the code for reviewers.
+  resource. Fill in the reason: it stays in the code for reviewers. (Not in a
+  `.tf.json` file, as JSON has no comments. There, write
+  `"//": "pluvian:ignore <rule>: <reason>"` in the resource yourself.)
 - **Half-typed files:** while a file does not parse, the last findings stay and
   the error is marked where it is.
 

@@ -27,7 +27,9 @@ readEngineConfig ─► enforceVersion ─► loadSpec ─┐
   engine itself refuses on a mismatch; since v2.5.0 the CLI answers that
   refusal by re-running the pinned version (spec 03 §"Pin re-exec").
 - **loadSpec** — load `.pluvian/spec.ts`, produce validated `RuleBuilder[]`.
-- **parseTf** — read `.tf` files through the HCL parser adapter.
+- **parseTf** — read `.tf` files through the HCL parser adapter, and
+  `.tf.json` files through a reader of our own that gives the same shape
+  (`hcl/tf-json.ts`).
 - **normalize** — convert the parser's raw output into pluvian's own
   resource model (see "The normalized resource model" below).
 - **evaluate** — run every rule against the normalized model, producing

@@ -113,6 +113,12 @@ describe('file resolution', () => {
     expect(physicalFile(PROJECT_FILE)).toBe(PROJECT_FILE)
   })
 
+  it('physicalFile finds the file of a module written in JSON', () => {
+    expect(physicalFile('env › modules/sg/main.tf.json (sg)')).toBe(
+      'modules/sg/main.tf.json',
+    )
+  })
+
   it('physicalFile leaves root paths with parentheses, and root directories, alone', () => {
     expect(physicalFile('env (old)/main.tf')).toBe('env (old)/main.tf')
     expect(physicalFile('env/prd (old)')).toBe('env/prd (old)')

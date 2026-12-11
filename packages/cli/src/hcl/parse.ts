@@ -8,6 +8,8 @@ import { bindCallArguments, callFromOutside } from './call-args'
 import { ROOT_SCOPE } from './unwritten'
 import { SharedTexts, TEXTS } from './outside'
 import { Blocks, LineFinder, linesOf, readBlocks } from './block-lines'
+import { isOverrideFile, isTfFile, isTfJson } from './tf-files'
+import { readTfJson } from './tf-json'
 import {
   NormalizedResource,
   NormalizedOutput,
@@ -39,17 +41,12 @@ import {
 } from './normalize'
 import { providersIn } from './providers'
 
-/** The `.tf` files Terraform reads: not one whose name starts with a dot. */
 function findTfFiles(dir: string): string[] {
-  const entries = fs.readdirSync(dir) as string[]
-  return entries
-    .filter((e) => e.endsWith('.tf') && !e.startsWith('.'))
-    .map((e) => path.join(dir, e))
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((e) => isTfFile(e.name) && !e.isDirectory())
+    .map((e) => path.join(dir, e.name))
 }
-
-/** Terraform puts what such a file says over what the other files say. */
-const isOverrideFile = (file: string): boolean =>
-  /(?:^|_)override\.tf$/.test(path.basename(file))
 
 const toPosix = (p: string): string => p.split(path.sep).join('/')
 
@@ -285,7 +282,29 @@ function hidingArgument(file: string, blocks: Blocks): string | undefined {
   return `${place}: Unsupported argument; "${name}" is a block type. As an argument outside any block it would hide the file's ${name} blocks, and Terraform does not accept it.`
 }
 
-/** Parse the `.tf` files of `dir` that Terraform reads (no normalization). */
+/** What one file says. Throws for a file that cannot be read or parsed. */
+async function parseFile(file: string): Promise<ParsedFile> {
+  const name = path.basename(file)
+  const text = fs.readFileSync(file, 'utf8')
+  const override = isOverrideFile(name)
+  if (isTfJson(name)) {
+    const { parsed, headers, directives } = await readTfJson(name, text)
+    return { file, parsed, lineOf: linesOf(headers), override, directives }
+  }
+  const parsed = (await hcl2json(name, text)) as Hcl2JsonRoot
+  const blocks = readBlocks(text)
+  const hiding = hidingArgument(file, blocks)
+  if (hiding) throw new Error(hiding)
+  return {
+    file,
+    parsed,
+    lineOf: linesOf(blocks.headers),
+    override,
+    directives: scanIgnores(text, '', blocks),
+  }
+}
+
+/** Parse the files of `dir` that Terraform reads (no normalization). */
 async function parseDir(
   dir: string,
 ): Promise<Result<ParsedFile[], EngineError>> {
@@ -304,20 +323,9 @@ async function parseDir(
   for (const file of names) {
     try {
       // The read rides inside the same guard as the parser: a vanished or
-      // unreadable .tf (TOCTOU/EACCES) is a ParseFailed, never a raw
+      // unreadable file (TOCTOU/EACCES) is a ParseFailed, never a raw
       // exception escaping the Result contract.
-      const text = fs.readFileSync(file, 'utf8')
-      const parsed = (await hcl2json(path.basename(file), text)) as Hcl2JsonRoot
-      const blocks = readBlocks(text)
-      const detail = hidingArgument(file, blocks)
-      if (detail) return err({ kind: 'ParseFailed', file, detail })
-      out.push({
-        file,
-        parsed,
-        lineOf: linesOf(blocks.headers),
-        override: isOverrideFile(file),
-        directives: scanIgnores(text, '', blocks),
-      })
+      out.push(await parseFile(file))
     } catch (e) {
       return failed(file, e)
     }
@@ -724,10 +732,11 @@ async function followModules(
 
 /**
  * Read a terraform directory, parse each .tf via the official parser
- * (hcl2json / WASM), and normalize into pluvian's model. Async because
- * the WASM parser is async. Reported file paths are made relative to
- * `projectRoot` (defaults to `dir`) so output is readable and portable —
- * and, for multi-root layouts, shows which root each finding came from.
+ * (hcl2json / WASM) and each .tf.json (`tf-json.ts`), and normalize into
+ * pluvian's model. Async because the WASM parser is async. Reported file paths
+ * are made relative to `projectRoot` (defaults to `dir`) so output is readable
+ * and portable — and, for multi-root layouts, shows which root each finding
+ * came from.
  * A single `parseTf` call builds ONE scope, so calling it once per root
  * keeps each root's `var`/`local` values isolated. Local `module {}` calls
  * are followed (doc 08), evaluating the module's resources with the

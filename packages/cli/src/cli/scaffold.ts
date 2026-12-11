@@ -1,5 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
+import { endsAsTf } from '../hcl/tf-files'
 import { TerraformRoot } from '../version/config'
 import { Environment } from '../vocabulary'
 import { composeSpec, ProfileName } from './profiles'
@@ -39,7 +40,7 @@ const ignored = (rel: string): boolean =>
     .some((p) => p.startsWith('.') || p === 'node_modules' || p === 'modules')
 
 /**
- * Every directory (relative to `dir`) that contains `.tf` files *directly* —
+ * Every directory (relative to `dir`) that has Terraform files *directly* —
  * i.e. every Terraform root module. `env/{dev,stg,prd}` yields three.
  */
 export function tfRootDirs(dir: string): string[] {
@@ -47,7 +48,7 @@ export function tfRootDirs(dir: string): string[] {
   const entries = fs.readdirSync(dir, { recursive: true }) as string[]
   const roots = new Set<string>()
   for (const e of entries) {
-    if (!e.endsWith('.tf') || ignored(e)) continue
+    if (!endsAsTf(e) || ignored(e)) continue
     const rel = path.dirname(e)
     roots.add(rel === '.' ? '.' : './' + rel.split(/[\\/]/).join('/'))
   }

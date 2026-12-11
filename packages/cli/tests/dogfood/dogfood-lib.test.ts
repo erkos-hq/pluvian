@@ -30,6 +30,7 @@ beforeAll(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-dogfood-test-'))
   write('main.tf')
   write('modules/a/main.tf')
+  write('modules/json/main.tf.json')
   write('examples/one/main.tf')
   write('examples/two/main.tf')
   write('examples/docs-only/README.md', 'x')
@@ -58,15 +59,20 @@ describe('copyTerraform', () => {
         'examples/two/main.tf',
         'main.tf',
         'modules/a/main.tf',
+        'modules/json/main.tf.json',
       ].map((f) => path.normalize(f)),
     )
-    expect(n).toBe(5)
+    expect(n).toBe(6)
   })
 })
 
 describe('expandRoots', () => {
   const roots = (patterns: string[]) =>
     expandRoots(path.join(dir, 'src'), patterns)
+
+  it('counts a folder that only has .tf.json files', () => {
+    expect(roots(['modules/*'])).toEqual(['modules/a', 'modules/json'])
+  })
 
   it('keeps only folders that hold Terraform, once, sorted', () => {
     expect(roots(['.', 'examples/*', '.'])).toEqual([

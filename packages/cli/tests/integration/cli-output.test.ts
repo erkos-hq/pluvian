@@ -33,6 +33,7 @@ const run = (
   dir: string,
   args: string[],
   extra: Record<string, string | undefined> = {},
+  node: string[] = [],
 ) => {
   const env = { ...process.env }
   for (const k of Object.keys(env))
@@ -41,7 +42,7 @@ const run = (
   for (const [k, v] of Object.entries(extra))
     if (v === undefined) delete env[k]
     else env[k] = v
-  const r = spawnSync(process.execPath, [JITI, MAIN, ...args], {
+  const r = spawnSync(process.execPath, [...node, JITI, MAIN, ...args], {
     cwd: dir,
     env,
     encoding: 'utf8',
@@ -160,5 +161,56 @@ describe('the approval signal on GitHub Actions (end-to-end)', () => {
     expect(fs.readFileSync(githubEnv, 'utf8')).toBe(
       'PLUVIAN_REQUIRES_APPROVAL=false\n',
     )
+  })
+})
+
+describe('a check that cannot be finished is never a pass (end-to-end)', () => {
+  const PORT_OPEN = `resource "aws_security_group" "g" {
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+`
+  const SPEC = `import { rule, AwsResource, Port } from ${JSON.stringify(path.join(CLI_ROOT, 'src', 'index'))}
+export const spec = [
+  rule().id('no-ssh').resource(AwsResource.SecurityGroup).denyIngress(Port.SSH).message('no SSH'),
+]
+`
+  const withFiles = (files: Record<string, string> = {}): string => {
+    const dir = project({ spec: 'spec.ts', terraform: '.' })
+    const all = { 'spec.ts': SPEC, 'main.tf': PORT_OPEN, ...files }
+    for (const [name, text] of Object.entries(all))
+      fs.writeFileSync(path.join(dir, name), text)
+    return dir
+  }
+
+  // The parser runs out of stack on such a text, and can stop working for good:
+  // parsing again then never ends, and Node leaves with exit code 0.
+  it.each([
+    ['brackets', '('.repeat(2500) + '1' + ')'.repeat(2500)],
+    ['signs', '!'.repeat(20000) + 'true'],
+  ])('a `.tf.json` text nested too deep: %s', (_, expression) => {
+    const text = JSON.stringify({ '//': '${' + expression + '}' })
+    const r = run(withFiles({ 'z.tf.json': text }), ['check'])
+    expect(r.code).toBe(2)
+    expect(r.stderr).toMatch(/z\.tf\.json.*Maximum call stack size exceeded/s)
+  })
+
+  it('a parser that never answers', () => {
+    const dir = withFiles()
+    const stuck = path.join(dir, 'stuck.cjs')
+    const parser = require.resolve('@cdktf/hcl2json')
+    fs.writeFileSync(
+      stuck,
+      `require(${JSON.stringify(parser)})
+require.cache[${JSON.stringify(parser)}].exports = { parse: () => new Promise(() => {}) }
+`,
+    )
+    const r = run(dir, ['check'], {}, ['--require', stuck])
+    expect(r.code).toBe(2)
+    expect(r.stdout).toBe('')
+    expect(r.stderr).toMatch(/stopped before it was done/)
   })
 })
