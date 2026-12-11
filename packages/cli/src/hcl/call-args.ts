@@ -38,6 +38,7 @@
  *     never bound in any scope (`buildScope`, `bindCallArguments`, the call
  *     scope), so it can never get a value.
  */
+import { conditionsIn, expressionIn, withTexts } from './expression'
 import {
   RESERVED_UNKNOWN_VARIABLE,
   resolveLiteral,
@@ -284,6 +285,48 @@ function compound(text: string, scope: Scope, orElse: Sized): Sized {
 }
 
 /**
+ * What has more in it than a switch or one comparison (`&&`, `||`, `!`, a
+ * parenthesis or a local before the `?`), or compares with a `"${…}"`.
+ */
+const JOINED =
+  /&&|\|\||!\s*(?:\(|(?:var|local)\.)|(?:\)|\blocal\.[\w-]+)\s*\?|[!=]=\s*"[^"]*[$%]\{/
+
+/**
+ * A compound text that does not settle, as the module may see it. The module
+ * can have variables of the same names, and must not decide a condition with
+ * them: in its place it gets the unknown. All else is kept, such as the keys of
+ * a `merge` and a resource that a branch names. One comparison, or a switch, is
+ * left there all the same (ROADMAP).
+ */
+function undecided(text: string): string {
+  const read = expressionIn(text)
+  if (!read) {
+    // Of a longer text, only its `${…}` is read, and only if it has no other.
+    const [, only, ...others] = text.split('${')
+    const inside = others.length > 0 ? '' : `${only ?? ''}`.split('}')[0]!
+    return JOINED.test(inside) ? UNKNOWN_ARGUMENT : text
+  }
+  const withoutPlainTexts = withTexts(read, (t) => (t.includes('${') ? t : ''))
+  const plain =
+    !JOINED.test(withoutPlainTexts) &&
+    // No conditional in the first branch of another, and no comment.
+    !/\?[^:]*\?/.test(read.mask) &&
+    text.trim().slice(2, -1).trim() === read.code
+  if (plain) return text
+  let given = ''
+  let at = 0
+  const upTo = (end?: number) => {
+    const code = read.code.slice(at, end)
+    return withTexts({ code, mask: read.mask.slice(at, end) }, undecided)
+  }
+  for (const [from, to] of conditionsIn(read)) {
+    given += upTo(from) + UNKNOWN_KEY
+    at = to
+  }
+  return `\${${given}${upTo()}}`
+}
+
+/**
  * Resolve the caller's `var`/`local` refs in the CALLER's scope, at every
  * depth (inside lists and maps, and inside what a ref resolves to). Raw, they
  * would be read later against the child's variables of the same name. A sole
@@ -296,7 +339,8 @@ function compound(text: string, scope: Scope, orElse: Sized): Sized {
  * honest meanwhile. Caller text that names `each.*`/`count.index` (an element
  * value, a local) is the caller's own iteration: settled here, or unknown. A
  * compound string that does not settle is kept raw (carried: ROADMAP,
- * "Compound module-call arguments in the caller's scope").
+ * "Compound module-call arguments in the caller's scope"), without a
+ * condition that is more than one comparison (`undecided`).
  */
 function inCaller(v: unknown, scope: Scope, hops: number): Sized {
   if (typeof v === 'string') {
@@ -307,7 +351,7 @@ function inCaller(v: unknown, scope: Scope, hops: number): Sized {
     // No caller var/local: resource/data/module refs, `path.*`, a function
     // of literals — passed on as written.
     if (!/\b(var|local)\./.test(v)) return one(v)
-    return compound(v, scope, one(v))
+    return compound(v, scope, one(undecided(v)))
   }
   if (Array.isArray(v)) return list(v.map((x) => inCaller(x, scope, hops)))
   if (isPlainObject(v))

@@ -29,10 +29,22 @@ import {
   MEMO,
   RESERVED_UNKNOWN_VARIABLE,
   DECLARED,
+  ROOT_SCOPE,
   isUnwritten,
 } from './unwritten'
 import { ELEMENT_FROM_OUTSIDE, readsOutside } from './outside'
-import { codeMask } from './code-mask'
+import { codeMask, CodeMask } from './code-mask'
+import {
+  conditionalIn,
+  expressionIn,
+  hasSign,
+  inParentheses,
+  matchBracket,
+  mayHaveConditional,
+  partOf,
+  partsOf,
+  quotedText,
+} from './expression'
 import { lineFinder, LineFinder } from './block-lines'
 import { objectKeys } from './object-keys'
 
@@ -270,12 +282,6 @@ const soleRefKey = (m: RegExpMatchArray): string => {
 }
 
 /**
- * Resolve a raw value against the scope. A sole `var`/`local`/`each`
- * reference is followed (through chains, depth-bounded) to its literal; a
- * reference with no known value, or any non-sole-reference expression,
- * stays unresolved — which correctly yields "could not evaluate".
- */
-/**
  * Parse a scalar HCL literal (quoted string / boolean / number) from a bare
  * expression string. Returns the JS value, or undefined for anything else
  * (refs, compound exprs, null, objects, arrays). Used by the conservative
@@ -286,77 +292,198 @@ function parseHclScalar(s: string): string | number | boolean | undefined {
   if (t === 'true') return true
   if (t === 'false') return false
   if (t === 'null') return undefined
-  const q = t[0]
-  if (q === '"' || q === "'") {
-    // Minimal: accept a simple quoted string (no embedded quotes for safety).
-    if (t.length >= 2 && t[t.length - 1] === q) return t.slice(1, -1)
-    return undefined
-  }
+  const text = quotedText(t)
+  // An escape or a `${…}` stands for another text than the one written.
+  if (text !== undefined) return /\\|[$%]\{/.test(text) ? undefined : text
   if (/^-?\d+(\.\d+)?$/.test(t)) return Number(t)
   return undefined
 }
 
-/** Index of `ch` in `s` at brace/paren/bracket/quote depth 0, or -1. */
-function topLevelIndex(s: string, ch: string): number {
-  let depth = 0
-  let quote: string | null = null
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i]
-    if (quote) {
-      if (c === quote && s[i - 1] !== '\\') quote = null
-    } else if (c === '"' || c === "'") {
-      quote = c
-    } else if (c === '(' || c === '{' || c === '[') {
-      depth++
-    } else if (c === ')' || c === '}' || c === ']') {
-      depth--
-    } else if (c === ch && depth === 0) {
-      return i
-    }
-  }
-  return -1
+/**
+ * The right side of a comparison, if it is known: a text, a number or a bool, or
+ * a text that is one reference. No conditional is followed, as on the left side.
+ */
+function comparedWith(
+  operand: string,
+  scope: Scope,
+  depth: number,
+): Scalar | undefined {
+  const text = quotedText(operand.trim())
+  if (text === undefined || !SOLE_REF.test(text)) return parseHclScalar(operand)
+  const value = toValue(resolveRaw(text, scope, depth))
+  return value.kind === 'literal' ? (value.value as Scalar) : undefined
 }
 
 /**
- * CONSERVATIVE comparison evaluator — the no-ternary form
- * `${<var|local>.x (==|!=) <scalar>}`. Returns the boolean result, or
- * undefined for anything else (compound conditions, non-scalar operands,
- * unresolvable refs, ternaries). Used by `tryEvalTernary` to resolve a
- * bare-ref condition whose scope entry IS a comparison interpolation
- * (`local.is_prod = var.env == "prd"`), the pattern ROADMAP item 3 calls out.
+ * Whether it is known if two values are equal. `3` and `"3"` can be one: the
+ * `type` of a variable, or the other branch of a conditional, makes a text of a
+ * number, and pluvian does not follow that (ROADMAP). Nor does it work out a
+ * text with a `%{if …}` in it, which the parser also makes of a conditional. A
+ * large whole number has lost digits by now.
  */
-function tryEvalComparison(
-  raw: string,
+const comparable = (a: Scalar | readonly Scalar[], b: Scalar): boolean =>
+  typeof a === typeof b &&
+  ![a, b].some(
+    (v) =>
+      /[$%]\{/.test(String(v)) ||
+      (typeof v === 'number' && Math.abs(v) > Number.MAX_SAFE_INTEGER),
+  )
+
+/**
+ * Whether a condition holds, or undefined when pluvian cannot say. It reads a
+ * switch (`var.on`, or a local with a condition in it), a comparison
+ * `<var|local>.x (==|!=) <scalar>`, and these joined by `&&`, `||`, `!` and
+ * parentheses. A part that is not known only counts where it decides.
+ *
+ * Two values that are not `comparable` are taken as they are written unless
+ * `strict`. The parts of a condition are read strictly.
+ *
+ * `seen` has the answer for each name: one that is asked for many times, in a
+ * local that is itself asked for many times, is worked out once.
+ */
+function settleCondition(
+  condition: CodeMask,
+  scope: Scope,
+  depth: number,
+  strict = true,
+  seen = new Map<string, boolean | undefined>(),
+): boolean | undefined {
+  if (depth <= 0) return undefined
+  // A local can hold a conditional, which is no condition.
+  if (hasSign(condition, '?')) return undefined
+  const { code, mask } = condition
+  // `||` binds less than `&&`.
+  for (const [sign, decides] of [
+    ['||', true],
+    ['&&', false],
+  ] as const) {
+    const parts = partsOf(condition, sign)
+    if (parts.length === 1) continue
+    const answers = parts.map((part) =>
+      settleCondition(part, scope, depth, true, seen),
+    )
+    if (answers.includes(decides)) return decides
+    return answers.includes(undefined) ? undefined : !decides
+  }
+  const within = (from: number, to?: number) =>
+    settleCondition(partOf(condition, from, to), scope, depth - 1, true, seen)
+  if (inParentheses(mask)) return within(1, -1)
+
+  const compared = /^((?:var|local)\.[\w-]+)\s*([!=]=)\s*(.+)$/.exec(code)
+  if (compared) {
+    const right = comparedWith(compared[3]!, scope, depth - 1)
+    const raw = resolveRaw(`\${${compared[1]}}`, scope, depth - 1)
+    if (right === undefined || raw === undefined) return undefined
+    const left = toValue(raw)
+    if (left.kind !== 'literal') return undefined
+    if (strict && !comparable(left.value, right)) return undefined
+    return (left.value === right) === (compared[2] === '==')
+  }
+
+  // `!` binds more than `==`: it is about one name, or about parentheses.
+  const name = /^(?:var|local)\.[\w-]+$/
+  const not = /^!\s*/.exec(mask)?.[0].length
+  if (not !== undefined) {
+    if (!name.test(code.slice(not)) && !inParentheses(mask.slice(not)))
+      return undefined
+    const answer = within(not)
+    return answer === undefined ? undefined : !answer
+  }
+
+  // Non-boolean literals (strings/numbers) are NOT truthy in Terraform.
+  if (!name.test(code)) return undefined
+  const asked = `${depth} ${code}`
+  if (seen.has(asked)) return seen.get(asked)
+  // Not that of a variable: it is the caller's, who has other variables.
+  const written = code.startsWith('local.') && writtenIn(code, scope)
+  const known = resolveRaw(`\${${code}}`, scope, depth - 1)
+  const value =
+    known === undefined && written
+      ? settleCondition(written, scope, depth - 1, strict, seen)
+      : known
+  const answer = typeof value === 'boolean' ? value : undefined
+  seen.set(asked, answer)
+  return answer
+}
+
+/** The expression a local or a variable holds, if it holds one. */
+const writtenIn = (name: string, scope: Scope): CodeMask | undefined =>
+  expressionIn(String(scope.get(name)))
+
+/** Whether a condition is a switch or one comparison, here or in its local. */
+function isSingle(condition: CodeMask, scope: Scope, depth: number): boolean {
+  if (depth <= 0 || /^[!(]/.test(condition.mask)) return false
+  if (hasSign(condition, '&&') || hasSign(condition, '||')) return false
+  const written = writtenIn(condition.code, scope)
+  return written === undefined || isSingle(written, scope, depth - 1)
+}
+
+/**
+ * Whether only single conditions (`isSingle`) lead to what a conditional gives,
+ * here and in those that it gives, taking values as they are written. Not if the
+ * first branch is another conditional. What is not given does not matter.
+ */
+function isPlain(e: CodeMask, scope: Scope, depth: number): boolean {
+  if (depth <= 0) return false
+  const parts = conditionalIn(e)
+  if (parts) {
+    if (!isSingle(parts.condition, scope, depth) || hasSign(parts.yes, '?'))
+      return false
+    const answer = asWritten(parts.condition, scope, depth)
+    const given = answer ? parts.yes : parts.no
+    return answer !== undefined && isPlain(given, scope, depth - 1)
+  }
+  const written = writtenIn(referenceIn(e), scope)
+  return written === undefined || isPlain(written, scope, depth - 1)
+}
+
+/**
+ * Whether a single condition holds, taking values as they are written. A variable
+ * of a module can hold a comparison of the caller: it is read with the variables
+ * of the module (ROADMAP), but only here, where nothing else is asked.
+ */
+function asWritten(
+  condition: CodeMask,
   scope: Scope,
   depth: number,
 ): boolean | undefined {
-  if (!isInterpolated(raw) || depth <= 0) return undefined
-  let s = raw.trim()
-  if (s.startsWith('${') && s.endsWith('}')) s = s.slice(2, -1).trim()
-  // A ternary is not a comparison — let tryEvalTernary handle it.
-  if (topLevelIndex(s, '?') !== -1) return undefined
-  const cm = /^(var|local)\.([A-Za-z0-9_-]+)\s*(==|!=)\s*(.+)$/.exec(s)
-  if (!cm) return undefined
-  const refKey = `${cm[1]}.${cm[2]}`
-  const condScalar = parseHclScalar(cm[4]!)
-  if (condScalar === undefined) return undefined
-  const refRaw = resolveRaw(`\${${refKey}}`, scope, depth - 1)
-  if (refRaw === undefined) return undefined
-  const refLit = toValue(refRaw)
-  if (refLit.kind !== 'literal') return undefined
-  return cm[3] === '=='
-    ? refLit.value === condScalar
-    : refLit.value !== condScalar
+  const { code } = condition
+  const passed = /^var\.[\w-]+$/.test(code) && writtenIn(code, scope)
+  return passed
+    ? settleCondition(passed, scope, depth - 1, false)
+    : settleCondition(condition, scope, depth, false)
+}
+
+/** An expression, or `var.n` for `"${var.n}"`, which is the same. */
+const referenceIn = ({ code }: CodeMask): string =>
+  expressionIn(quotedText(code) ?? '')?.code ?? code
+
+/**
+ * Whether a conditional can give a text in one of its branches. Yes when that is
+ * not known, so that no answer depends on how much `depth` is left.
+ */
+function canBeText(e: CodeMask, scope: Scope, depth: number): boolean {
+  if (depth <= 0) return true
+  const { code, mask } = e
+  if (inParentheses(mask)) return canBeText(partOf(e, 1, -1), scope, depth - 1)
+  const branches = conditionalIn(e)
+  if (branches)
+    return [branches.yes, branches.no].some((branch) =>
+      canBeText(branch, scope, depth - 1),
+    )
+  const scalar = code === 'null' ? null : parseHclScalar(code)
+  if (scalar !== undefined) return typeof scalar === 'string'
+  const name = referenceIn(e)
+  const written = name.startsWith('local.') && writtenIn(name, scope)
+  if (written) return canBeText(written, scope, depth - 1)
+  const known = resolveRaw(`\${${name}}`, scope, depth - 1)
+  return known === undefined || typeof known === 'string'
 }
 
 /**
- * CONSERVATIVE ternary evaluator (#16). Evaluates ONLY the safe form
- * `${<var|local>.x (==|!=) <scalar> ? <scalar> : <scalar>}` — a strict-equality
- * ternary whose ref resolves (via scope) to a literal and whose branches are
- * both scalar literals — OR the bare-ref form `${<ref> ? <scalar> : <scalar>}`
- * where <ref> resolves to a boolean literal (directly, or through a local
- * whose value is itself a conservative comparison interpolation — ROADMAP #3:
- * `local.is_prod = var.env == "prd"`). Branches may also be sole refs that
+ * CONSERVATIVE ternary evaluator (#16). Evaluates ONLY a conditional whose
+ * condition `settleCondition` can settle, and whose branches are scalar literals:
+ * `${var.env == "prod" ? true : false}`. Branches may also be sole refs that
  * resolve through scope (`${local.is_prod ? 30 : var.retention}` where
  * `var.retention` has a default) — the chosen branch is resolved via
  * `resolveValue`, so ref chains, nested ternaries, and comparison locals
@@ -365,81 +492,52 @@ function tryEvalComparison(
  * true/false written in the files (`outside.ts`) chose a branch that is a
  * resource reference, that branch unresolved with its `resolvedRef`, so the
  * association index links through it (2.5.0 dogfood review, fix 6). Returns
- * undefined for ANYTHING else (compound conditions, non-ternary exprs,
- * unresolvable refs) so the caller falls through to the honest unresolved
- * path — never a guess, never a false verdict.
+ * undefined for ANYTHING else (non-ternary exprs, unresolvable refs) so the
+ * caller falls through to the honest unresolved path — never a guess, never a
+ * false verdict.
  */
 function tryEvalTernary(
   raw: string,
   scope: Scope,
   depth: number,
+  asked: boolean,
 ): NormalizedValue | undefined {
-  if (!isInterpolated(raw) || depth <= 0) return undefined
-  let s = raw.trim()
-  if (s.startsWith('${') && s.endsWith('}')) s = s.slice(2, -1).trim()
-  const qIdx = topLevelIndex(s, '?')
-  if (qIdx === -1) return undefined
-  const cond = s.slice(0, qIdx).trim()
-  const rest = s.slice(qIdx + 1)
-  const cIdx = topLevelIndex(rest, ':')
-  if (cIdx === -1) return undefined
-  const trueB = rest.slice(0, cIdx).trim()
-  const falseB = rest.slice(cIdx + 1).trim()
-  // Condition form 1: <ref> (==|!=) <scalar>  (inline compare — the original #16 path).
-  const cm = /^(var|local)\.([A-Za-z0-9_-]+)\s*(==|!=)\s*(.+)$/.exec(cond)
-  let chosen: string | undefined
+  if (depth <= 0 || !raw.includes('?')) return undefined
+  const read = expressionIn(raw)
+  const parts = read && conditionalIn(read)
+  if (!read || !parts) return undefined
+  const cond = parts.condition.code
+  // One comparison, or a switch, takes values as they are written (ROADMAP), but
+  // not if a condition with more in it has a say in what this gives.
+  const strict = asked || !isPlain(read, scope, depth)
+  const answer = strict
+    ? settleCondition(parts.condition, scope, depth)
+    : asWritten(parts.condition, scope, depth)
+  if (answer === undefined) return undefined
+  // Beside a text, Terraform makes a text of a number: see `comparable`.
+  const known = (value: Scalar | readonly Scalar[]) =>
+    !strict || typeof value === 'string' || !canBeText(read, scope, depth)
+      ? ({ kind: 'literal', value } as const)
+      : undefined
+  const chosen = (answer ? parts.yes : parts.no).code
   // Whether a plain true/false value written in the files chose the branch
   // (not a comparison, nothing that may be set from outside the files — a
   // root variable's default, here or passed into a module: `outside.ts`):
   // only then may a branch that is a resource reference stand for the whole
   // conditional.
-  let chosenByWrittenBool = false
-  if (cm) {
-    const refKey = `${cm[1]}.${cm[2]}`
-    const condScalar = parseHclScalar(cm[4]!)
-    if (condScalar === undefined) return undefined
-    const refRaw = resolveRaw(`\${${refKey}}`, scope, depth - 1)
-    if (refRaw === undefined) return undefined
-    const refLit = toValue(refRaw)
-    if (refLit.kind !== 'literal') return undefined
-    const eq = refLit.value === condScalar
-    chosen = (cm[3] === '==' ? eq : !eq) ? trueB : falseB
-  } else {
-    // Condition form 2: bare <ref> — must resolve to a boolean (directly or
-    // via a comparison stored in a local; ROADMAP item 3). Non-boolean literals
-    // (strings/numbers) are NOT truthy in Terraform — refuse to guess.
-    const bm = /^(var|local)\.([A-Za-z0-9_-]+)$/.exec(cond)
-    if (!bm) return undefined
-    const refKey = `${bm[1]}.${bm[2]}`
-    let bool: boolean | undefined
-    // (a) scope entry is a raw interpolation string → try evaluating it as a
-    //     comparison (local.is_prod = "${var.env == \"prd\"}").
-    const scopeRaw = scope.get(refKey)
-    if (typeof scopeRaw === 'string' && isInterpolated(scopeRaw)) {
-      bool = tryEvalComparison(scopeRaw, scope, depth - 1)
-    }
-    // (b) fall back to resolveRaw → boolean literal (local.is_prod = true).
-    if (bool === undefined) {
-      const refRaw = resolveRaw(`\${${refKey}}`, scope, depth - 1)
-      if (refRaw === undefined) return undefined
-      const refLit = toValue(refRaw)
-      if (refLit.kind !== 'literal' || typeof refLit.value !== 'boolean')
-        return undefined
-      bool = refLit.value
-      chosenByWrittenBool = !readsOutside(`\${${refKey}}`, scope)
-    }
-    chosen = bool ? trueB : falseB
-  }
+  const ref = `\${${cond}}`
+  const chosenByWrittenBool =
+    typeof resolveRaw(ref, scope, depth - 1) === 'boolean' &&
+    !readsOutside(ref, scope)
   const chosenScalar = parseHclScalar(chosen)
-  if (chosenScalar !== undefined) {
-    return { kind: 'literal', value: chosenScalar }
-  }
-  // Branch is a sole ref (var.x / local.y / each.z), not a scalar.
-  // Resolve it through scope — the same path resolveValue uses for bare
-  // refs. Compound expressions (var.x * 2, function calls) stay
+  if (chosenScalar !== undefined) return known(chosenScalar)
+  // Branch is a sole ref (var.x / local.y / each.z) or a text with one in it,
+  // not a scalar. Resolve it through scope — the same path resolveValue uses for
+  // bare refs. Compound expressions (var.x * 2, function calls) stay
   // unresolved (conservative — never a guess).
-  const branchValue = resolveValue('$' + '{' + chosen + '}', scope, depth - 1)
-  if (branchValue.kind === 'literal') return branchValue
+  const branch = quotedText(chosen) ?? `\${${chosen}}`
+  const branchValue = resolveValue(branch, scope, depth - 1, strict)
+  if (branchValue.kind === 'literal') return known(branchValue.value)
   // A branch that is a resource reference: the association index links
   // through it (`resolvedRef`), as Terraform does. A comparison stays
   // undecided — `==`/`!=` here compare values as written, without the type
@@ -468,6 +566,7 @@ function tryEvalConcat(
   raw: string,
   scope: Scope,
   depth: number,
+  strict: boolean,
 ): NormalizedValue | undefined {
   if (depth <= 0) return undefined
   const firstOpen = raw.indexOf('${')
@@ -485,7 +584,9 @@ function tryEvalConcat(
   // the whole `${fn(...)}` has one interpolation) must NOT be string-coerced
   // (String(['a','b']) = 'a,b' is a false value); fall through so
   // tryEvalFunctionCall handles it instead.
-  const innerValue = resolveValue('$' + '{' + inner + '}', scope, depth - 1)
+  const sole = '$' + '{' + inner + '}'
+  if (sole === raw) return undefined // nothing around it: the caller had it
+  const innerValue = resolveValue(sole, scope, depth - 1, strict)
   if (innerValue.kind !== 'literal' || Array.isArray(innerValue.value))
     return undefined
   const prefix = raw.slice(0, firstOpen)
@@ -496,7 +597,25 @@ function tryEvalConcat(
   }
 }
 
-function resolveValue(raw: unknown, scope: Scope, depth = 8): NormalizedValue {
+/**
+ * Whether what an element gives can be a conditional of the module's caller, who
+ * has other variables. It cannot be seen whose it is. A root has no caller.
+ */
+const canBeCallers = (given: unknown, scope: Scope): boolean =>
+  mayHaveConditional(String(given)) && !scope.has(ROOT_SCOPE)
+
+/**
+ * What a value is in `scope`, or that it is not known. `strict` says not known
+ * in two more cases, where pluvian otherwise goes by what is written (ROADMAP):
+ * a conditional of the caller, which a module would decide with its own variables
+ * of the same names, and one that compares two values that are not `comparable`.
+ */
+function resolveValue(
+  raw: unknown,
+  scope: Scope,
+  depth = 8,
+  strict = false,
+): NormalizedValue {
   if (typeof raw === 'string') {
     // each.value.<field> — field access on a for_each OBJECT element
     // (ROADMAP #9). SOLE_REF matches only `each.value`/`each.key` exactly;
@@ -519,25 +638,35 @@ function resolveValue(raw: unknown, scope: Scope, depth = 8): NormalizedValue {
           ? (eachVal as Record<string, unknown>)[ef[1]!]
           : undefined
         if (fieldVal !== undefined)
-          return resolveValue(fieldVal, scope, depth - 1)
+          return strict && canBeCallers(fieldVal, scope)
+            ? toValue(fieldVal)
+            : resolveValue(fieldVal, scope, depth - 1, strict)
       }
       return { kind: 'unresolved', expr: raw }
     }
     const m = SOLE_REF.exec(raw)
     if (m) {
       const key = soleRefKey(m)
-      if (depth > 0 && scope.has(key))
-        return resolveValue(scope.get(key), scope, depth - 1)
-      return { kind: 'unresolved', expr: raw }
+      if (depth <= 0 || !scope.has(key))
+        return { kind: 'unresolved', expr: raw }
+      const held = scope.get(key)
+      // Only the caller of a module can give a variable a text with a `${…}`.
+      const callers =
+        m[1] === 'var'
+          ? isInterpolated(String(held))
+          : m[1] === undefined && canBeCallers(held, scope)
+      return strict && callers
+        ? toValue(held)
+        : resolveValue(held, scope, depth - 1, strict)
     }
     // Conservative ternary eval (#16) — only the safe strict-equality form;
     // anything else returns undefined and falls through to unresolved.
-    const ternary = tryEvalTernary(raw, scope, depth)
+    const ternary = tryEvalTernary(raw, scope, depth, strict)
     if (ternary !== undefined) return ternary
     // Conservative string-concat eval (ROADMAP #5) — `prefix${sole_ref}suffix`
     // where the sole var/local/each ref resolves to a literal. Multi-
     // interpolation strings and compound inner exprs stay unresolved.
-    const concat = tryEvalConcat(raw, scope, depth)
+    const concat = tryEvalConcat(raw, scope, depth, strict)
     if (concat !== undefined) return concat
     // Function-call eval (ROADMAP "compound caller inputs") — `toset`/`tolist`/
     // `concat`/`flatten` over resolvable list arguments. Returns a literal
@@ -560,12 +689,16 @@ function resolveValue(raw: unknown, scope: Scope, depth = 8): NormalizedValue {
  * so `cidr_blocks = concat(var.pub, var.priv)` produces one NormalizedValue
  * per cidr (not a single array-valued literal).
  */
-function resolveCidrList(raws: unknown[], scope: Scope): NormalizedValue[] {
+function resolveCidrList(
+  raws: unknown[],
+  scope: Scope,
+  strict = false,
+): NormalizedValue[] {
   const out: NormalizedValue[] = []
   for (const raw of raws) {
     let list = typeof raw === 'string' ? resolveListExpr(raw, scope) : undefined
     if (!list) {
-      const value = resolveValue(raw, scope)
+      const value = resolveValue(raw, scope, undefined, strict)
       // A call behind a reference (`local.admin`, `admin = concat(…)`) is one
       // value that holds the whole list: no rule would find an address in it.
       list = listIn(value)
@@ -597,7 +730,7 @@ const CALL_START = /^([a-z_][a-z0-9_]*)\s*\(/
  * inputs" gap for the four list-yielding Terraform built-ins that AI-generated
  * Terraform reaches for most: `toset`/`tolist` (identity-on-list, the `for_each
  * = toset([...])` pattern), `concat` (N lists → one), and `flatten`
- * (single-level flatten of a list-of-lists). hcl2json represents every
+ * (a list of lists → one). hcl2json represents every
  * function call as a `'${fname(...)}'` string; this evaluator extracts the
  * args, resolves each to a list (literal array / sole ref to a list default /
  * nested function call), and returns the combined list as a `literal` array
@@ -653,20 +786,13 @@ function tryEvalFunctionCall(
       return { kind: 'literal', value: out }
     }
     case 'flatten': {
-      // Single-level flatten: each element that is itself a list is spread;
-      // scalar elements are kept. (Terraform's `flatten` is recursive, but a
-      // single level covers the common `[var.a, var.b]` shape; deeper
-      // nesting degrades honestly — never a guess at structure.)
+      // As in Terraform, a list in a list is spread too, down to a depth no one
+      // writes. An item that is a reference stays one, and may be a list again.
       if (args.length !== 1) return undefined
-      const arr = resolveListArg(args[0]!, scope, depth - 1)
-      if (arr === undefined) return undefined
-      const out: Scalar[] = []
-      for (const el of arr) {
-        if (Array.isArray(el)) out.push(...(el as readonly Scalar[]))
-        else if (el !== null && typeof el === 'object') return undefined
-        else out.push(el as Scalar)
-      }
-      return { kind: 'literal', value: out }
+      const out = resolveListArg(args[0]!, scope, depth - 1)?.flat(100)
+      if (!out || out.some((el) => el !== null && typeof el === 'object'))
+        return undefined
+      return { kind: 'literal', value: out as Scalar[] }
     }
     default:
       // Unknown / map-yielding function — no static list semantics; degrade.
@@ -715,8 +841,12 @@ function resolveArgValue(
   if (ref && ref[1] !== undefined && ref[2] !== undefined) {
     return resolveRaw('$' + '{' + ref[1] + '.' + ref[2] + '}', scope, depth - 1)
   }
-  // Scalar literal (quoted string / number / boolean / null).
-  return parseHclScalar(s)
+  // Scalar literal (quoted string / number / boolean / null). A text with a
+  // `${…}` in it is kept as it is written: who reads the list resolves it. No
+  // one resolves a `%{if …}`.
+  const text = quotedText(s)
+  if (text === undefined) return parseHclScalar(s)
+  return text.includes('%{') ? undefined : text
 }
 
 /**
@@ -943,41 +1073,73 @@ export function mergeProviderRegions(
 }
 
 /**
- * One `ingress` or `egress` block. `written` is the same block before the
- * element of a `dynamic` was put in.
+ * The sources in these arguments of a rule. One that is left out, or `null`
+ * there, has none. One that is there and `undefined` is not known (`RuleBlock`).
  */
-function mapIngressObj(
-  o: unknown,
+const sourcesIn = (
+  o: Record<string, unknown>,
+  names: readonly string[],
   scope: Scope,
-  written: unknown = o,
-): IngressRule {
-  const oo = asObject(o)
-  const sources = ['cidr_blocks', 'ipv6_cidr_blocks'].flatMap((name) => {
-    // Only a `null` written here is "not set". For one that comes from a
-    // variable or an element Terraform may take a default, which can be open.
-    const own = asObject(written)[name]
-    if (own === undefined || own === null) return []
-    // hcl2json gives an array for a list literal, and a string for anything
-    // else (`var.allowed`, `concat(...)`), which `resolveCidrList` spreads.
-    const raw = oo[name]
-    return Array.isArray(raw) ? (raw as unknown[]) : [raw]
-  })
-  return {
-    fromPort: resolveValue(oo.from_port, scope),
-    toPort: resolveValue(oo.to_port, scope),
-    cidrBlocks: resolveCidrList(sources, scope),
-  }
-}
+  strict = false,
+): NormalizedValue[] =>
+  resolveCidrList(
+    names.flatMap((name) => {
+      const raw = o[name]
+      if (!Object.hasOwn(o, name) || raw === null) return []
+      // hcl2json gives an array for a list literal, and a string for anything
+      // else (`var.allowed`, `concat(...)`), which `resolveCidrList` spreads.
+      return Array.isArray(raw) ? (raw as unknown[]) : [raw]
+    }),
+    scope,
+    strict,
+  )
 
-/** Inline `<name> { ... }` blocks (name is 'ingress' or 'egress'). */
-function inlineBlocks(
+const strictly = (raw: unknown, scope: Scope): NormalizedValue =>
+  resolveValue(raw, scope, undefined, true)
+
+/** The protocol of a rule, in the argument `name`, if that is there. */
+const protocolIn = (
+  o: Record<string, unknown>,
+  name: string,
+  scope: Scope,
+): Pick<IngressRule, 'protocol'> =>
+  Object.hasOwn(o, name) ? { protocol: strictly(o[name], scope) } : {}
+
+/** One `ingress` or `egress` block, or an `aws_security_group_rule`. */
+const mapIngressObj = (
+  o: Record<string, unknown>,
+  scope: Scope,
+): IngressRule => ({
+  fromPort: resolveValue(o.from_port, scope),
+  toPort: resolveValue(o.to_port, scope),
+  cidrBlocks: sourcesIn(o, ['cidr_blocks', 'ipv6_cidr_blocks'], scope),
+  ...protocolIn(o, 'protocol', scope),
+})
+
+/** The `ingress` or `egress` blocks of a security group. */
+const groupRules = (
   block: Record<string, unknown>,
   name: string,
   scope: Scope,
-): IngressRule[] {
-  const raw = block[name]
-  return Array.isArray(raw) ? raw.map((i) => mapIngressObj(i, scope)) : []
-}
+): IngressRule[] =>
+  ruleBlocks(block, name, scope, (key) => key === 'protocol').map((b) => ({
+    ...mapIngressObj(b.content, scope),
+    ...(b.maybe && { maybe: true as const }),
+  }))
+
+/**
+ * AWS wants a source in every network ACL entry, and in every rule that is a
+ * resource. One that sets none of `names` is a part of a rule, in an override
+ * file, or a reference to one (`ingress = [local.deny]`): it is not known.
+ */
+const withSource = (
+  rule: IngressRule,
+  block: Record<string, unknown>,
+  names: readonly string[],
+): IngressRule =>
+  names.some((name) => Object.hasOwn(block, name) && block[name] !== null)
+    ? rule
+    : { ...rule, cidrBlocks: [{ kind: 'unresolved', expr: names[0]! }] }
 
 /**
  * The value an expression resolves to in `scope`, when the resolver can
@@ -1170,135 +1332,195 @@ const substituteIterator = (
   )
 
 /**
- * `dynamic "ingress" { content { ... } }` blocks. When the `for_each`
- * collection resolves (via scope) to a concrete list/map of literals, the
- * block is EXPANDED — one ingress per element, with `<iterator>.value`
- * references substituted — so it yields a definite verdict. When the
- * collection cannot be resolved (a var without default, a `toset(...)` or
- * other function call, `each.*`), the content is kept as-is with its
- * values unresolved, correctly yielding "could not evaluate".
+ * The start of a list or a map with something in it. The first item is a list, a
+ * map, a number, a name or a text: not a `for`, which may give none.
  */
-function dynamicBlocks(
+const FIRST_ITEM =
+  /^(?:\[\s*(?:[[{]|(?:[\w.-]+|"[^"]*")\s*[,\]])|\{\s*(?:[\w-]+|"[^"]*")\s*=)/
+
+/** Whether a branch is such a list or map, or a set of one, and nothing more. */
+function notEmpty(branch: string): boolean {
+  const list = /^to(?:list|set)\(([^]*)\)$/.exec(branch)?.[1]?.trim() ?? branch
+  return FIRST_ITEM.test(list) && matchBracket(list, 0) === list.length - 1
+}
+
+/** `var.x != null` or `length(var.x) > 0`, for a variable or a local. */
+const HAS_VALUE =
+  /^(?:((?:var|local)\.[\w-]+)\s*([!=]=)\s*null|length\(((?:var|local)\.[\w-]+)\)\s*(>|[!=]=)\s*0)$/
+
+/** Whether a condition holds, if that is known. */
+function holds(condition: CodeMask, scope: Scope): boolean | undefined {
+  const asked = HAS_VALUE.exec(condition.code)
+  if (!asked) return settleCondition(condition, scope, 8)
+  const [, value, valueSign, list, listSign] = asked
+  const known = resolveRaw(`\${${value ?? list}}`, scope)
+  // A `null` is not known: the variable can have a default in its place.
+  if (known === undefined || known === null) return undefined
+  if (value) return valueSign === '!='
+  if (typeof known !== 'object') return undefined
+  return Object.keys(known).length > 0 === (listSign !== '==')
+}
+
+/**
+ * Whether a `for_each` is `<condition> ? [1] : []`, or the like, and is known to
+ * give something.
+ */
+function hasElement(forEach: unknown, scope: Scope): boolean {
+  if (typeof forEach !== 'string') return false
+  // Without comments. In `mask`, there is nothing inside a quoted text either.
+  const read = codeMask(forEach.replace(/^\$\{|\}$/g, ''))
+  const parts = read ? conditionalIn(read) : undefined
+  if (!parts) return false
+  const first = holds(parts.condition, scope)
+  return first !== undefined && notEmpty((first ? parts.yes : parts.no).mask)
+}
+
+/** What a `for_each` goes over, if that is known. */
+function collectionOf(forEach: unknown, scope: Scope): unknown {
+  const list = resolveListExpr(forEach, scope)
+  // What `flatten` leaves can be a reference to a list. That can be empty, and is
+  // no element then.
+  const left = (item: unknown) => {
+    const known = resolveRaw(item, scope)
+    return known === undefined || Array.isArray(known)
+  }
+  if (/\bflatten\b/.test(String(forEach)) && list?.some(left)) return undefined
+  return list ?? resolveRaw(forEach, scope)
+}
+
+/** One `ingress` or `egress` block, written or made by a `dynamic` one. */
+interface RuleBlock {
+  /**
+   * What an element of the `dynamic` leaves out, or gives as `null`, is
+   * `undefined` here: the type of its variable can have a default for it. So is
+   * a conditional, in a module: it may be one of the caller (see `resolveValue`).
+   * Only for the arguments that are `strict`, or if a function gives the list.
+   */
+  readonly content: Record<string, unknown>
+  /** It is not known how many of these there are: there may be none. */
+  readonly maybe: boolean
+}
+
+/**
+ * The `<name> { ... }` blocks (name is 'ingress' or 'egress'), and those of
+ * `dynamic "<name>" { content { ... } }`. When the `for_each` collection
+ * resolves (via scope) to a concrete list/map of literals, the block is
+ * EXPANDED — one per element, with `<iterator>.value` references substituted —
+ * so it yields a definite verdict. When the collection cannot be resolved (a
+ * var without default, a function that is not modelled, `each.*`), the
+ * content is kept as-is, once, as a `maybe` unless `hasElement`.
+ */
+function ruleBlocks(
   block: Record<string, unknown>,
   name: string,
   scope: Scope,
-): IngressRule[] {
-  const dyn = block.dynamic
-  if (!dyn || typeof dyn !== 'object') return []
-  const ing = (dyn as Record<string, unknown>)[name]
-  if (!Array.isArray(ing)) return []
-
-  const out: IngressRule[] = []
-  for (const d of ing) {
+  strict: (argument: string) => boolean,
+): RuleBlock[] {
+  const raw = block[name]
+  const out = (Array.isArray(raw) ? raw : []).map((o): RuleBlock => ({
+    content: asObject(o),
+    maybe: false,
+  }))
+  const dyn = asObject(block.dynamic)[name]
+  for (const d of Array.isArray(dyn) ? dyn : []) {
     const dobj = asObject(d)
     const contents = Array.isArray(dobj.content) ? dobj.content : []
     const iterator = typeof dobj.iterator === 'string' ? dobj.iterator : name
-    const collection = resolveRaw(dobj.for_each, scope)
-    const elements = Array.isArray(collection)
-      ? collection
-      : collection && typeof collection === 'object'
-        ? Object.values(collection)
+    const collection = collectionOf(dobj.for_each, scope)
+    const elements =
+      collection && typeof collection === 'object'
+        ? (Object.values(collection) as unknown[])
         : undefined
+    const byFunction = typeof resolveRaw(dobj.for_each, scope) !== 'object'
 
-    if (elements) {
-      for (const el of elements)
-        for (const c of contents)
-          out.push(
-            mapIngressObj(
-              substituteIterator(asObject(c), iterator, el),
-              scope,
-              c,
-            ),
+    for (const written of contents.map(asObject)) {
+      if (!elements)
+        out.push({ content: written, maybe: !hasElement(dobj.for_each, scope) })
+      for (const el of elements ?? []) {
+        const content = substituteIterator(written, iterator, el)
+        for (const key of Object.keys(content)) {
+          if (content[key] === written[key]) continue
+          if (
+            content[key] === null ||
+            ((strict(key) || byFunction) && canBeCallers(content[key], scope))
           )
-    } else {
-      for (const c of contents) out.push(mapIngressObj(c, scope))
+            content[key] = undefined
+        }
+        out.push({ content, maybe: false })
+      }
     }
   }
   return out
 }
 
-/** A standalone `aws_vpc_security_group_ingress_rule` is itself one rule. */
-function ruleResourceIngress(
+/** A standalone `aws_vpc_security_group_*_rule` is itself one rule. */
+const ruleResource = (
   block: Record<string, unknown>,
   scope: Scope,
-): IngressRule[] {
-  const cidrs: unknown[] = []
-  if (block.cidr_ipv4 !== undefined) cidrs.push(block.cidr_ipv4)
-  if (block.cidr_ipv6 !== undefined) cidrs.push(block.cidr_ipv6)
-  return [
+): IngressRule[] => [
+  withSource(
     {
       fromPort: resolveValue(block.from_port, scope),
       toPort: resolveValue(block.to_port, scope),
-      cidrBlocks: resolveCidrList(cidrs, scope),
+      cidrBlocks: sourcesIn(block, ['cidr_ipv4', 'cidr_ipv6'], scope),
+      ...protocolIn(block, 'ip_protocol', scope),
     },
-  ]
-}
+    block,
+    [
+      'cidr_ipv4',
+      'cidr_ipv6',
+      'prefix_list_id',
+      'referenced_security_group_id',
+    ],
+  ),
+]
+
+const ACL_SOURCES = ['cidr_block', 'ipv6_cidr_block']
 
 /**
- * Map a NACL rule entry to an `IngressRule` (shared by the standalone
- * `aws_network_acl_rule` resource and the inline `ingress {}` blocks on
- * `aws_network_acl` / `aws_default_network_acl`). Direction filtering is
- * done by the caller (standalone checks `egress`; inline is already inside
- * an `ingress {}` block). Filters out a literal `deny` action — a deny rule
- * is restrictive, not an opening. An absent/unresolved action includes the
- * rule honestly (might be `allow`). Handles both `action` (inline block
- * field) and `rule_action` (standalone resource field) names, and both
- * `cidr_block` + `ipv6_cidr_block` sources.
+ * The ingress entries of a network ACL that allow, or those that deny: the
+ * `ingress` blocks of `aws_network_acl` / `aws_default_network_acl`, or an
+ * `aws_network_acl_rule`, which is one entry and has a default of ingress. An
+ * entry whose action is not known is in both, as `maybe`. All is read strictly:
+ * a `deny` that is not there would hide an open port.
  */
-function naclEntryToIngress(
-  o: Record<string, unknown>,
-  scope: Scope,
-): IngressRule | null {
-  const actionRaw = o.action ?? o.rule_action
-  if (actionRaw !== undefined) {
-    const a = resolveValue(actionRaw, scope)
-    if (a.kind === 'literal' && a.value === 'deny') return null
-  }
-  const cidrs: unknown[] = []
-  if (o.cidr_block !== undefined) cidrs.push(o.cidr_block)
-  if (o.ipv6_cidr_block !== undefined) cidrs.push(o.ipv6_cidr_block)
-  return {
-    fromPort: resolveValue(o.from_port, scope),
-    toPort: resolveValue(o.to_port, scope),
-    cidrBlocks: resolveCidrList(cidrs, scope),
-  }
-}
-
-/**
- * Map a standalone `aws_network_acl_rule` resource to ingress. Only INGRESS
- * + ALLOW rules are openings: a literal `egress = true` is outbound (skip);
- * a literal `rule_action = "deny"` is restrictive (skip). An absent or
- * unresolved `egress`/`rule_action` includes the rule honestly (the AWS
- * provider defaults `egress` to false, so absent = ingress).
- */
-function naclRuleToIngress(
+function naclIngress(
+  type: string,
   block: Record<string, unknown>,
   scope: Scope,
+  action: 'allow' | 'deny',
 ): IngressRule[] {
-  const egress = resolveValue(block.egress, scope)
-  if (egress.kind === 'literal' && egress.value === true) return []
-  const entry = naclEntryToIngress(block, scope)
-  return entry ? [entry] : []
+  const entry = (o: Record<string, unknown>, maybe: boolean): IngressRule[] => {
+    const verb = strictly(o.action ?? o.rule_action, scope)
+    if (verb.kind === 'literal') {
+      // In the blocks of an ACL the provider takes it in any case.
+      const denies = String(verb.value).toLowerCase() === 'deny'
+      if (denies !== (action === 'deny')) return []
+    }
+    const rule: IngressRule = {
+      fromPort: strictly(o.from_port, scope),
+      toPort: strictly(o.to_port, scope),
+      cidrBlocks: sourcesIn(o, ACL_SOURCES, scope, true),
+      ...protocolIn(o, 'protocol', scope),
+      ruleNumber: strictly(o.rule_no ?? o.rule_number, scope),
+      ...((maybe || verb.kind === 'unresolved') && { maybe: true as const }),
+    }
+    return [withSource(rule, o, ACL_SOURCES)]
+  }
+  if (type !== AwsResource.NetworkAclRule)
+    return ruleBlocks(block, 'ingress', scope, () => true).flatMap((b) =>
+      entry(b.content, b.maybe),
+    )
+  const egress = strictly(block.egress ?? false, scope)
+  return egress.kind === 'literal' && String(egress.value) === 'true'
+    ? []
+    : entry(block, egress.kind === 'unresolved')
 }
 
-/**
- * Map the inline `ingress {}` blocks on an `aws_network_acl` /
- * `aws_default_network_acl` to ingress. Direction is implied by the block
- * name (only `ingress {}` blocks are read here); each entry is still
- * filtered on `action = "allow"` via the shared `naclEntryToIngress`.
- */
-function naclInlineIngress(
-  block: Record<string, unknown>,
-  scope: Scope,
-): IngressRule[] {
-  const entries = Array.isArray(block.ingress) ? block.ingress : []
-  const out: IngressRule[] = []
-  for (const e of entries) {
-    const entry = naclEntryToIngress(asObject(e), scope)
-    if (entry) out.push(entry)
-  }
-  return out
-}
+const isNacl = (type: string): boolean =>
+  type === AwsResource.NetworkAclRule ||
+  type === AwsResource.NetworkAcl ||
+  type === AwsResource.DefaultNetworkAcl
 
 /** A literal (non-interpolated) string, or undefined. */
 const litStr = (v: unknown): string | undefined =>
@@ -1417,31 +1639,24 @@ function ingressFor(
 ): IngressRule[] {
   if (!block) return []
   if (type === AwsResource.VpcSecurityGroupIngressRule)
-    return ruleResourceIngress(block, scope)
+    return ruleResource(block, scope)
   if (type === AwsResource.SecurityGroupRule) {
     // The legacy standalone rule handles BOTH ingress and egress via
     // `type = "ingress" | "egress"`. Only map ingress rules (egress is
     // outbound — a separate surface, not covered by denyIngress).
     const t = resolveValue(block.type, scope)
     if (t.kind === 'literal' && t.value === 'egress') return []
-    // Field names differ from the modern rule: `cidr_blocks` /
-    // `ipv6_cidr_blocks` (lists), not `cidr_ipv4` / `cidr_ipv6` (scalars).
-    const cidrs: unknown[] = []
-    if (Array.isArray(block.cidr_blocks)) cidrs.push(...block.cidr_blocks)
-    if (Array.isArray(block.ipv6_cidr_blocks))
-      cidrs.push(...block.ipv6_cidr_blocks)
-    return [
-      {
-        fromPort: resolveValue(block.from_port, scope),
-        toPort: resolveValue(block.to_port, scope),
-        cidrBlocks: resolveCidrList(cidrs, scope),
-      },
-    ]
+    // Its arguments are those of an inline `ingress {}` block.
+    const only = withSource(mapIngressObj(block, scope), block, [
+      'cidr_blocks',
+      'ipv6_cidr_blocks',
+      'prefix_list_ids',
+      'self',
+      'source_security_group_id',
+    ])
+    return [t.kind === 'unresolved' ? { ...only, maybe: true } : only]
   }
-  if (type === AwsResource.NetworkAclRule)
-    return naclRuleToIngress(block, scope)
-  if (type === AwsResource.NetworkAcl || type === AwsResource.DefaultNetworkAcl)
-    return naclInlineIngress(block, scope)
+  if (isNacl(type)) return naclIngress(type, block, scope, 'allow')
   if (type === AzureResource.NetworkSecurityRule)
     return azureRuleToIngress(block, scope)
   if (type === AzureResource.NetworkSecurityGroup) {
@@ -1450,10 +1665,7 @@ function ingressFor(
   }
   if (type === GcpResource.ComputeFirewall)
     return gcpFirewallToIngress(block, scope)
-  return [
-    ...inlineBlocks(block, 'ingress', scope),
-    ...dynamicBlocks(block, 'ingress', scope),
-  ]
+  return groupRules(block, 'ingress', scope)
 }
 
 function egressFor(
@@ -1465,11 +1677,8 @@ function egressFor(
   // The modern decomposed egress-rule resource (same field shape as the
   // ingress rule: cidr_ipv4/cidr_ipv6/from_port/to_port).
   if (type === AwsResource.VpcSecurityGroupEgressRule)
-    return ruleResourceIngress(block, scope)
-  return [
-    ...inlineBlocks(block, 'egress', scope),
-    ...dynamicBlocks(block, 'egress', scope),
-  ]
+    return ruleResource(block, scope)
+  return groupRules(block, 'egress', scope)
 }
 
 // A whole argument that is exactly one `var.x` / `local.y` ref (optionally
@@ -1770,7 +1979,7 @@ function environmentOf(
 // Blocks handled elsewhere (ingress/egress) or as tags — not attributes.
 // NOTE: `dynamic` is NOT here — it is expanded by `expandDynamicInto` inside
 // `collect` (for any named block EXCEPT the ones in this set, which have
-// dedicated extractors: ingress/egress → `dynamicBlocks`/`inlineBlocks`,
+// dedicated extractors: ingress/egress → `ruleBlocks`,
 // tags → `tagsOf`). A `dynamic "settings" { for_each = … content { … } }`
 // on an App Service / GCP resource is expanded into `settings.*` attributes
 // so `mustHaveBlock`/`denyBlockPresence` and attribute rules see its content.
@@ -1803,7 +2012,7 @@ interface Extracted {
 /**
  * Expand `dynamic "<name>" { for_each = … content { … } }` blocks into
  * attributes, for any named block EXCEPT ingress/egress/tags (those have
- * dedicated extractors — `dynamicBlocks` produces IngressRules, `tagsOf`
+ * dedicated extractors — `ruleBlocks` feeds IngressRules, `tagsOf`
  * reads the tags map; expanding them here would duplicate). When the
  * `for_each` collection resolves (via scope) to a concrete list/map of
  * literals, the content is EXPANDED — one copy per element, with
@@ -2065,30 +2274,6 @@ function splitKeyVal(entry: string): { key: string; val: string } | null {
     }
   }
   return null
-}
-
-/**
- * Find the matching closing bracket for an opening `{`/`[`/`(` at position
- * `open`, tracking nesting and quotes. Returns the index of the matching
- * close, or -1 if unbalanced.
- */
-function matchBracket(s: string, open: number): number {
-  const openCh = s[open]
-  const closeCh = openCh === '{' ? '}' : openCh === '[' ? ']' : ')'
-  let depth = 0
-  let quote: string | null = null
-  for (let i = open; i < s.length; i++) {
-    const c = s[i]
-    if (quote) {
-      if (c === quote && s[i - 1] !== '\\') quote = null
-    } else if (c === '"' || c === "'") quote = c
-    else if (c === openCh) depth++
-    else if (c === closeCh) {
-      depth--
-      if (depth === 0) return i
-    }
-  }
-  return -1
 }
 
 /**
@@ -2725,6 +2910,10 @@ function normalizeOne(
     providerAlias,
     providerRegion,
     ingress: ingressFor(type, block, scope),
+    denied:
+      block && isNacl(type)
+        ? naclIngress(type, block, scope, 'deny')
+        : undefined,
     egress: egressFor(type, block, scope),
     tags: tagsOf(type, block, scope, pd),
     attributes: extracted.attributes,

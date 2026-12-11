@@ -631,6 +631,25 @@ describe('check (end-to-end)', () => {
     expect(r.value.couldNotEvaluate).toEqual([])
   })
 
+  it('flags a rule for all traffic as one that opens every port', async () => {
+    const r = await check(fixture('all-traffic'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    // Neither of the two named `closed`.
+    expect(
+      r.value.violations
+        .map((v) => `${v.file}:${v.line} ${v.resource} ${v.detail ?? ''}`)
+        .sort(),
+    ).toEqual([
+      'terraform/acl.tf.json:7 aws_network_acl_rule.open port 22/3389 open to 0.0.0.0/0 (all traffic)',
+      'terraform/main.tf:16 aws_security_group_rule.open port 22/3389 open to ::/0 (all traffic)',
+      'terraform/main.tf:2 aws_security_group.open port 22/3389 open to 0.0.0.0/0 (all traffic)',
+      'terraform/main.tf:26 aws_vpc_security_group_ingress_rule.open port 22/3389 open to 0.0.0.0/0 (all traffic)',
+      'terraform/main.tf:50 aws_network_acl.open port 22/3389 open to 0.0.0.0/0 (all traffic)',
+    ])
+    expect(r.value.couldNotEvaluate).toEqual([])
+  })
+
   it('reads .tf.json files as it reads the same in .tf', async () => {
     // `clean/` is JSON too, and passes.
     const r = await check(fixture('terraform-json'), '0.0.1')

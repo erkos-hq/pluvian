@@ -52,6 +52,12 @@ export interface IngressRule {
   readonly fromPort: NormalizedValue
   readonly toPort: NormalizedValue
   readonly cidrBlocks: NormalizedValue[]
+  /** AWS only: all traffic (`-1`) opens every port, whatever the ports say. */
+  readonly protocol?: NormalizedValue
+  /** A network ACL entry's number: the lowest that matches the traffic decides. */
+  readonly ruleNumber?: NormalizedValue
+  /** It is not known whether there is such a rule, or whether it is an opening. */
+  readonly maybe?: true
 }
 
 /**
@@ -187,6 +193,8 @@ export interface NormalizedResource {
    */
   readonly instanceKey?: string
   readonly ingress: IngressRule[]
+  /** What a network ACL's `deny` entries close to ingress. */
+  readonly denied?: IngressRule[]
   /** Egress rules (security groups). Optional — absent means none. */
   readonly egress?: IngressRule[]
   readonly tags: TagsInfo

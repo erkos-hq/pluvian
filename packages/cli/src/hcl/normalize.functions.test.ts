@@ -80,6 +80,18 @@ describe('normalize — toset() / tolist() resolution', () => {
     ])
   })
 
+  it('keeps an item with a ${…} in it, for its reader to resolve', () => {
+    for (const item of ['${var.env}-logs', '${var.on ? "a" : "b"}'])
+      expect(resolveListExpr(`\${toset(["${item}", "x"])}`, new Map())).toEqual(
+        [item, 'x'],
+      )
+  })
+
+  it('does not read two texts in an item as one', () => {
+    const item = '"prod" == var.env ? "0.0.0.0/0" : "10.0.0.0/8"'
+    expect(resolveListExpr(`\${toset([${item}])}`, new Map())).toBeUndefined()
+  })
+
   it('resolves toset(var.envs) when the var default is a list', () => {
     const scope = scopeOf({ envs: ['dev', 'prd'] })
     expect(resolveListExpr('${toset(var.envs)}', scope)).toEqual(['dev', 'prd'])
@@ -171,6 +183,21 @@ describe('normalize — flatten() resolution', () => {
     expect(resolveListExpr('${flatten([[1, 2], [3, 4]])}', new Map())).toEqual([
       1, 2, 3, 4,
     ])
+  })
+
+  it('spreads a list in a list in a list, as Terraform does', () => {
+    const flat = (list: string) =>
+      resolveListExpr(`\${flatten(${list})}`, new Map())
+    expect(flat('[["a"], [["b"], [[]]], "c"]')).toEqual(['a', 'b', 'c'])
+    expect(flat('[[[]], []]')).toEqual([])
+    expect(flat('[["a"], [{ b = 1 }]]')).toBeUndefined()
+  })
+
+  it('does not resolve a list that is nested too deeply to read', () => {
+    let nested: unknown = ['a']
+    for (let i = 0; i < 20_000; i++) nested = [nested]
+    const scope = scopeOf({ nested })
+    expect(resolveListExpr('${flatten(var.nested)}', scope)).toBeUndefined()
   })
 
   it('resolves flatten([var.a, var.b]) with list defaults', () => {
@@ -305,6 +332,28 @@ describe('normalize — ingress cidr_blocks spread from concat()', () => {
     expect(cidrs).toEqual([
       { kind: 'literal', value: '10.0.0.0/8' },
       { kind: 'literal', value: '172.16.0.0/12' },
+    ])
+  })
+
+  it('resolves an item of such a list that has a ${…} in it', () => {
+    const parsed = {
+      variable: { ip: [{ default: '192.0.2.1' }] },
+      resource: {
+        aws_security_group: {
+          sg: [
+            {
+              ingress: [
+                { cidr_blocks: '${concat(["${var.ip}/32"], ["10.0.0.0/8"])}' },
+              ],
+            },
+          ],
+        },
+      },
+    }
+    const res = normalize(parsed, 'main.tf', raw, buildScope([parsed]))
+    expect(res[0]?.ingress[0]?.cidrBlocks).toEqual([
+      { kind: 'literal', value: '192.0.2.1/32' },
+      { kind: 'literal', value: '10.0.0.0/8' },
     ])
   })
 

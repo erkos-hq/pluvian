@@ -54,6 +54,43 @@ describe('evaluate (denyPlaintextConnectionSecret) — #18', () => {
     expect(r.violations[0]?.resource).toBe('aws_instance.x')
   })
 
+  it('cannot say where a conditional can give a written text', () => {
+    const password = (text: string) => {
+      const parsed = {
+        variable: { id: [{}], on: [{ default: true }], pw: [{}] },
+        locals: [{ pw: '${var.on ? "S3cret-${var.id}" : "x"}' }],
+        resource: {
+          aws_instance: { x: [{ connection: [{ password: text }] }] },
+        },
+      } as never
+      const r = evaluate(
+        [noConnSecret],
+        normalize(parsed, 'main.tf', '', buildScope([parsed])),
+      )
+      return r.violations.length > 0
+        ? 'violation'
+        : r.couldNotEvaluate.length > 0
+          ? 'unknown'
+          : 'pass'
+    }
+    for (const [text, expected] of [
+      ['${var.on ? "S3cret-${var.id}" : "x"}', 'unknown'],
+      ['${local.pw}', 'unknown'],
+      ['${var.id == "a" ? "S3cret" : var.pw}', 'unknown'],
+      ['${var.id == "a" ? var.pw : ("S3cret")}', 'unknown'],
+      ['${var.id == "a" ? var.pw : var.id == "b" ? "S3cret" : ""}', 'unknown'],
+      ['${(\n  var.id == "a"\n  ? ""\n  : "S3cret"\n)}', 'unknown'],
+      ['${var.id == "a" ? "" : <<EOT\nS3cret\nEOT\n}', 'unknown'],
+      ['${var.on ? "S3cret" : "x"}', 'violation'],
+      // No text of their own.
+      ['${var.id == "a" ? var.pw : ""}', 'pass'],
+      ['${var.id == "a" ? "${var.pw}" : file("b")}', 'pass'],
+      ['${file("a")}', 'pass'],
+      ['${var.pw}', 'pass'],
+    ])
+      expect([text, password(text!)]).toEqual([text, expected])
+  })
+
   it('passes a connection block whose secret-shaped fields are references', () => {
     const parsed = {
       resource: {

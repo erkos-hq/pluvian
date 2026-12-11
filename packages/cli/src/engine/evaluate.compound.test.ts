@@ -116,6 +116,25 @@ describe('evaluate (denyValue — compound interpolation with literal text)', ()
     expect(report.couldNotEvaluate).toHaveLength(1)
   })
 
+  it('passes when a key in the interpolation is a text', () => {
+    const member = 'serviceAccount:${google_service_account.sa["x"].email}'
+    const report = evaluate([noPublicMember], [iamMember(unresolved(member))])
+    expect(report.passed).toBe(1)
+  })
+
+  it('stays couldNotEvaluate when the first } does not end the interpolation', () => {
+    for (const member of [
+      '${var.env != "${var.o}" ? "allUsers" : "user:a"}',
+      '${lookup({ prod = "allUsers" }, var.env, "user:a")}',
+      '${var.member /* } */}',
+      '${{ prod = "allUsers", dev = "user:a" }[var.env]}',
+      '${var.env == "}" ? "user:a" : "allUsers"}',
+    ]) {
+      const report = evaluate([noPublicMember], [iamMember(unresolved(member))])
+      expect([member, report.couldNotEvaluate.length]).toEqual([member, 1])
+    }
+  })
+
   it('stays couldNotEvaluate for a multi-interpolation string (conservative)', () => {
     // `${var.x}-${var.y}` — the single-interp prefix/suffix rule does not
     // apply (the literal `-` is BETWEEN two interpolations). Stay honest.

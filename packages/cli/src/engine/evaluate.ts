@@ -26,6 +26,8 @@ import {
   RESOURCE_REF,
   ResourceGraph,
 } from './graph'
+import { expressionIn, givesText } from '../hcl/expression'
+import { traceRoot } from '../hcl/trace'
 import { Effect, AwsResource, Port, Cidr } from '../vocabulary'
 
 export interface Violation {
@@ -204,6 +206,11 @@ interface EvalContext {
   readonly literalLinks: LiteralLinks
   readonly literalElsewhere: LiteralLinks
   readonly graph: ResourceGraph
+  /** What denies a port in the network ACL a resource is, or is an entry of. */
+  readonly deniedFor: (
+    r: NormalizedResource,
+    port: Port,
+  ) => readonly IngressRule[]
 }
 
 /**
@@ -354,6 +361,7 @@ export function buildAssociations(
     literalLinks,
     literalElsewhere,
     graph: buildGraph(resources),
+    deniedFor: deniedEntries(resources, declared),
   }
 }
 
@@ -442,14 +450,35 @@ function regionMatches(rule: Rule, r: NormalizedResource): boolean {
 }
 
 const isLiteralNumber = (
-  v: NormalizedValue,
+  v: NormalizedValue | undefined,
 ): v is { kind: 'literal'; value: number } =>
-  v.kind === 'literal' && typeof v.value === 'number'
+  v?.kind === 'literal' && typeof v.value === 'number'
 
-const portInRange = (port: number, ing: IngressRule): boolean | 'unknown' => {
+/** A protocol by its number: the two that have ports, and all traffic. */
+const PROTOCOLS = new Map([
+  [-1, 'all'],
+  [6, 'tcp'],
+  [17, 'udp'],
+])
+
+/** The name of a rule's protocol, in small letters, when it is known. */
+const protocolOf = (ing: IngressRule): string | undefined => {
+  if (ing.protocol?.kind !== 'literal') return undefined
+  const text = String(ing.protocol.value).toLowerCase()
+  return PROTOCOLS.get(Number(text)) ?? text
+}
+
+/** Yes, no, or not known. */
+type Answer = boolean | 'unknown'
+
+/** Whether the rule is about the port: opens it, or closes it. */
+const portInRange = (port: number, ing: IngressRule): Answer => {
+  // AWS keeps no ports for all traffic: a rule for it says 0 to 0, or anything.
+  if (protocolOf(ing) === 'all') return true
   if (!isLiteralNumber(ing.fromPort) || !isLiteralNumber(ing.toPort))
     return 'unknown'
-  return port >= ing.fromPort.value && port <= ing.toPort.value
+  if (port >= ing.fromPort.value && port <= ing.toPort.value) return true
+  return ing.protocol?.kind === 'unresolved' ? 'unknown' : false
 }
 
 /** A `/0` is all of IPv6, however its address is written: `::0/0` is `::/0`. */
@@ -458,56 +487,235 @@ const oneSpelling = (source: unknown): unknown =>
     ? Cidr.InternetV6
     : source
 
+/** Whether a `deny` entry of a network ACL comes before an `allow`. */
+function isBefore(deny: IngressRule, allow: IngressRule): Answer {
+  const [first, then] = [deny.ruleNumber, allow.ruleNumber].map((n) =>
+    // `rule_no = "100"` is a number to Terraform.
+    n?.kind === 'literal' && /^\d+$/.test(`${n.value}`) ? Number(n.value) : NaN,
+  ) as [number, number]
+  return Number.isNaN(first) || Number.isNaN(then) ? 'unknown' : first < then
+}
+
+/** Whether it is about the traffic the `allow` lets through. */
+function sameProtocol(deny: IngressRule, allow: IngressRule): Answer {
+  const [denied, allowed] = [protocolOf(deny), protocolOf(allow)]
+  if (denied === 'all') return true
+  if (denied === undefined || allowed === undefined) return 'unknown'
+  // What a rule of the spec denies (SSH, RDP, a database) is reached over TCP.
+  return denied === allowed || (denied === 'tcp' && allowed === 'all')
+}
+
+/** Whether `source`, an open one, is among its sources. */
+function sameSource(deny: IngressRule, source: unknown): Answer {
+  let answer: Answer = false
+  for (const c of deny.cidrBlocks) {
+    if (c.kind === 'unresolved') answer = 'unknown'
+    else if (oneSpelling(c.value) === oneSpelling(source)) return true
+  }
+  return answer
+}
+
+/**
+ * Whether a `deny` entry of a network ACL closes the port before `allow` opens
+ * it: of the entries that match, the one with the lowest number decides.
+ */
+function closedFirst(
+  port: Port,
+  source: unknown,
+  allow: IngressRule,
+  denied: readonly IngressRule[],
+): Answer {
+  let answer: Answer = false
+  for (const deny of denied) {
+    const before = isBefore(deny, allow)
+    if (before === false) continue
+    const rest = [
+      portInRange(port, deny),
+      sameSource(deny, source),
+      sameProtocol(deny, allow),
+    ]
+    if (rest.includes(false)) continue
+    if (before === true && !deny.maybe && !rest.includes('unknown')) return true
+    answer = 'unknown'
+  }
+  return answer
+}
+
 /**
  * Shared port/CIDR check for deny-ingress and deny-egress (three-way):
  * does any rule in `rules` open a targeted port to a targeted CIDR?
+ * `deniedOn`: the `deny` entries about a port, when the rules are those of a
+ * network ACL.
  */
 function evalPortCidr(
   c: { ports: Port[]; from: Cidr[] },
   rules: IngressRule[],
   direction: string,
+  deniedOn: (port: Port) => readonly IngressRule[] = () => [],
 ): ConditionOutcome {
-  let sawUnknown = false
+  const NOT_KNOWN = `${direction} port or cidr is an unresolved reference`
+  const MAYBE_ALL = `${direction} protocol is an unresolved reference: it may be all traffic`
+  const denied = new Map(c.ports.map((p) => [p, deniedOn(p)]))
+
+  /** Whether `ing` opens the port to the source, or why that is not known. */
+  const opens = (
+    port: Port,
+    ing: IngressRule,
+    source: NormalizedValue,
+  ): boolean | string => {
+    const inRange = portInRange(port, ing)
+    if (inRange === false) return false
+    if (source.kind === 'unresolved')
+      return inRange === true ? NOT_KNOWN : MAYBE_ALL
+    if (!c.from.includes(oneSpelling(source.value) as Cidr)) return false
+    const closed = closedFirst(port, source.value, ing, denied.get(port) ?? [])
+    if (closed === true) return false
+    if (closed === 'unknown')
+      return 'a `deny` entry of the network ACL may close the port first'
+    if (inRange === 'unknown') return MAYBE_ALL
+    return ing.maybe
+      ? `it is not known whether there is such a rule, or whether it allows ${direction}`
+      : true
+  }
+
+  // Why a rule may open a denied port: the first reason found.
+  let reason: string | undefined
   // Every rule that opens a denied port, named once each: one violation.
   const opened = new Set<string>()
 
   for (const ing of rules) {
-    const portMatches = c.ports.map((p) => portInRange(p, ing))
-    if (portMatches.includes('unknown')) {
-      sawUnknown = true
-      continue
-    }
-    if (!portMatches.includes(true)) continue // no targeted port on this rule
-
-    const literalCidrs = ing.cidrBlocks.filter((v) => v.kind === 'literal')
-    const hasUnresolvedCidr = ing.cidrBlocks.some(
-      (v) => v.kind === 'unresolved',
-    )
-
-    const matchedCidr = literalCidrs.find(
-      (v) =>
-        v.kind === 'literal' && c.from.includes(oneSpelling(v.value) as Cidr),
-    )
-    if (matchedCidr && matchedCidr.kind === 'literal') {
-      const open = c.ports.filter((_, i) => portMatches[i] === true)
-      opened.add(`port ${open.join('/')} open to ${matchedCidr.value}`)
-      continue
-    }
-    if (hasUnresolvedCidr) sawUnknown = true
+    const all = protocolOf(ing) === 'all'
+    if (!all && !(isLiteralNumber(ing.fromPort) && isLiteralNumber(ing.toPort)))
+      reason ??= NOT_KNOWN
+    else
+      for (const source of ing.cidrBlocks) {
+        const answers = c.ports.map((p) => opens(p, ing, source))
+        const open = c.ports.filter((_, i) => answers[i] === true)
+        if (open.length > 0 && source.kind === 'literal') {
+          opened.add(
+            `port ${open.join('/')} open to ${source.value}${all ? ' (all traffic)' : ''}`,
+          )
+          break
+        }
+        reason ??= answers.find((a) => typeof a === 'string')
+      }
   }
 
   if (opened.size > 0)
     return { kind: 'violation', detail: [...opened].join('; ') }
-  if (sawUnknown)
-    return {
-      kind: 'cannotEvaluate',
-      reason: `${direction} port or cidr is an unresolved reference`,
-    }
+  if (reason !== undefined) return { kind: 'cannotEvaluate', reason }
   return { kind: 'pass' }
 }
 
-const evalDenyIngress = (c: DenyIngress, r: NormalizedResource) =>
-  evalPortCidr(c, r.ingress, 'ingress')
+/**
+ * A network ACL named in an expression, and its element: one that is written, or
+ * the one of the rule itself. Or another reference: `module.vpc.acl_id`.
+ */
+const ACL_REF =
+  /(?<![\w.-])(?:(aws_(?:default_)?network_acl\.[\w-]+)(?:\[(?:(\d+)|"([^"\\$%]*)"|(each\.key|count\.index)|[^[\]]*)\])?|(?!each\.|count\.)[a-z][\w-]*(?:\[[^[\]]*\]|\.[\w-]+)+)/g
+
+/** A network ACL that a resource may be, or may be an entry of. */
+interface AclName {
+  /** The root, and the address or any other text that stands for the ACL. */
+  readonly key: string
+  /**
+   * The module instance, if it is declared there. If not, a caller gave it, and
+   * the same name in another instance may stand for the same ACL.
+   */
+  readonly home: string | undefined
+  /** The element, of a `count` or a `for_each`, if it is known. */
+  readonly element: string | undefined
+}
+
+/** Whether two with the same key may be the same ACL: what is not known may be. */
+const maySame = (a: AclName, b: AclName): boolean =>
+  (a.home ?? b.home) === (b.home ?? a.home) &&
+  (a.element ?? b.element) === (b.element ?? a.element)
+
+/** All that it may be: a condition can choose between two. */
+function aclNames(
+  r: NormalizedResource,
+  declared: ReadonlySet<string>,
+): AclName[] {
+  const name = (text: string, element?: string): AclName => {
+    const here = scopeKey(r.file, text)
+    return {
+      key: `${traceRoot(r.file)}\0${text}`,
+      home: declared.has(here) ? here : undefined,
+      // A key that is not resolved is the text of an expression.
+      element: element?.includes('${') ? undefined : element,
+    }
+  }
+  if (r.type !== AwsResource.NetworkAclRule)
+    return [name(address(r), r.instanceKey)]
+  const id = r.attributes.network_acl_id
+  const text = id?.kind === 'unresolved' ? id.expr : `${id?.value}`
+  // Without the condition that chooses between two.
+  const named = [...text.replace(/^[^?]*\?/, '').matchAll(ACL_REF)].map((m) =>
+    name(m[1] ?? m[0], m[4] ? r.instanceKey : (m[2] ?? m[3])),
+  )
+  return named.length > 0 ? named : [name(text)]
+}
+
+/**
+ * The `deny` entries of each network ACL about a port. Those in its own blocks
+ * are as certain as they are written. Those of an `aws_network_acl_rule`, or of
+ * the blocks of the ACL such a rule names, are `maybe`: a `count` can leave the
+ * rule out, and the ACL it names is only compared as text.
+ */
+function deniedEntries(
+  resources: readonly NormalizedResource[],
+  declared: ReadonlySet<string>,
+): EvalContext['deniedFor'] {
+  interface Entry {
+    readonly acl: AclName
+    readonly isRule: boolean
+    readonly entry: IngressRule
+  }
+  const byAcl = new Map<string, Map<string, Entry>>()
+  for (const r of resources) {
+    if (!r.denied?.length) continue
+    const isRule = r.type === AwsResource.NetworkAclRule
+    for (const acl of aclNames(r, declared)) {
+      const entries = byAcl.get(acl.key) ?? new Map<string, Entry>()
+      byAcl.set(acl.key, entries)
+      // Each once: a `count` gives as many that are the same.
+      for (const d of r.denied)
+        entries.set(JSON.stringify([acl, isRule, d]), {
+          acl,
+          isRule,
+          entry: { ...d, maybe: true },
+        })
+    }
+  }
+  // Kept for the next rule of the same ACL: there can be many of them.
+  const found = new Map<string, IngressRule[]>()
+  return (r, port) => {
+    // Only a network ACL or an entry of one has `denied`, if only an empty one.
+    if (!r.denied) return []
+    const isRule = r.type === AwsResource.NetworkAclRule
+    const about = (d: IngressRule) => portInRange(port, d) !== false
+    const maybe = aclNames(r, declared).flatMap((acl) => {
+      const id = JSON.stringify([acl, isRule, port])
+      const known = found.get(id)
+      if (known) return known
+      const entries = [...(byAcl.get(acl.key)?.values() ?? [])]
+        // An ACL has its own blocks: not those of an override file.
+        .filter((e) => (isRule || e.isRule) && maySame(e.acl, acl))
+        .map((e) => e.entry)
+        .filter(about)
+      found.set(id, entries)
+      return entries
+    })
+    return isRule ? maybe : [...r.denied.filter(about), ...maybe]
+  }
+}
+
+const evalDenyIngress = (
+  c: DenyIngress,
+  r: NormalizedResource,
+  ctx: EvalContext,
+) => evalPortCidr(c, r.ingress, 'ingress', (port) => ctx.deniedFor(r, port))
 
 const evalDenyEgress = (c: DenyEgress, r: NormalizedResource) =>
   evalPortCidr(c, r.egress ?? [], 'egress')
@@ -932,11 +1140,15 @@ function denyValueExcludedByLiteral(
   denylist: (string | number)[],
 ): boolean {
   if (!expr.includes('${')) return false
+  if (expressionIn(expr)) return false // no text around it
   // A dynamic denylist scalar voids the literal-prefix reasoning.
   if (denylist.some((d) => String(d).includes('${'))) return false
   const firstOpen = expr.indexOf('${')
   const firstClose = expr.indexOf('}', firstOpen)
   if (firstOpen === -1 || firstClose === -1) return false
+  // In a text (`"}"`), a map or a second `${…}`, that `}` is not the end.
+  const inside = expr.slice(firstOpen + 2, firstClose)
+  if (inside.includes('{') || inside.split('"').length % 2 === 0) return false
   // Single interpolation only — multi-interp literal-between handling is
   // intentionally out of scope (conservative).
   if (expr.indexOf('${', firstClose + 1) !== -1) return false
@@ -1950,18 +2162,30 @@ function evalDenyPlaintextConnectionSecret(
   r: NormalizedResource,
 ): ConditionOutcome {
   const hits: string[] = []
+  let maybe = false
   for (const [attr, v] of Object.entries(r.attributes)) {
     if (!attr.startsWith('connection.')) continue
-    if (v.kind !== 'literal') continue // a reference — the safe pattern
     const field = attr.slice('connection.'.length)
-    if (SECRET_NAME_PATTERN.test(field)) hits.push(field)
+    if (!SECRET_NAME_PATTERN.test(field)) continue
+    if (v.kind === 'literal') {
+      hits.push(field)
+      continue
+    }
+    // A reference is the safe pattern. A conditional can give a written text.
+    const read = expressionIn(v.expr)
+    if (read && givesText(read)) maybe = true
   }
   if (hits.length > 0)
     return {
       kind: 'violation',
       detail: `plaintext secret in connection block: ${hits.join(', ')} — use a reference (Secrets Manager / SSM / a runtime file read)`,
     }
-  return { kind: 'pass' }
+  return maybe
+    ? {
+        kind: 'cannotEvaluate',
+        reason: 'connection block secret may be plaintext',
+      }
+    : { kind: 'pass' }
 }
 
 /**
@@ -2151,7 +2375,7 @@ function evalCondition(
     }
   switch (c.kind) {
     case 'denyIngress':
-      return evalDenyIngress(c, r)
+      return evalDenyIngress(c, r, ctx)
     case 'denyEgress':
       return evalDenyEgress(c, r)
     case 'mustHaveTags':

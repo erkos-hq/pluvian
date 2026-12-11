@@ -171,7 +171,7 @@ describe('normalize — dynamic blocks (non-ingress/egress/tags) expanded into a
   })
 
   it('does NOT expand dynamic "ingress" into attributes (dedicated extractor handles it)', () => {
-    // A dynamic ingress block must feed IngressRules (via dynamicBlocks),
+    // A dynamic ingress block must feed IngressRules (via ruleBlocks),
     // NOT leak `ingress.*` attributes. Verifies no double-handling.
     const parsed = {
       variable: { cidrs: [{ default: ['10.0.0.0/8'] }] },
