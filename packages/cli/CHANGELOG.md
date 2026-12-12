@@ -9,7 +9,20 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
-## 2.5.1 (unreleased)
+## 2.5.1
+
+A correctness release of fixes only: verdicts move in both directions, so read **Before you
+upgrade** in each section. No DSL vocabulary is added. Some projects that ran before now stop
+with exit code 2: a `terraform` path with no Terraform files, a provider name that no provider can
+have, an argument named like a block type, a `.tf.json` file that is not valid, and a `.tfvars`
+file that cannot be read. For programs that call `check()`, `EngineError` has one new kind,
+`NoTerraformFiles`; the report types and the `--format json` `schemaVersion` (1) are unchanged.
+
+On the 26 public repositories pluvian is measured on (`coreSecurity` and the cloud's CIS preset),
+no violation appeared or went away. 605 checks that could not be evaluated now pass, nearly all of
+them policies whose `aws_iam_policy_document` has a `count`; 19 passes are now "could not
+evaluate"; and 709 checks no longer run, all of them passes: the settings checks of local modules,
+which are no longer judged as roots, and those that now count once per directory.
 
 ### Fixed — the CI examples pin each GitHub Action, limit the job's token and run Node 26
 

@@ -331,8 +331,8 @@ engine ships inside the extension.
 - **Measured on real Terraform.** Before each release, `coreSecurity` and the
   cloud's CIS preset run on **26 public repositories** pinned to a commit
   (terraform-aws-modules, terraform-google-modules, Azure/, cloudposse/, aws-ia/;
-  344 roots, 2,875 `.tf` files). On 2.5.0 they report **455 violations**, and every
-  one was classified:
+  344 roots, 2,875 `.tf` files). On 2.5.1 they report **455 violations**, the same
+  ones as on 2.5.0, and every one was classified:
   - **256 real**;
   - **194 on resources the root never creates** (`count` or `for_each` is zero
     there, e.g. an example that turns a module off): right about the code, but
@@ -342,7 +342,7 @@ engine ships inside the extension.
     encrypted with an AWS-owned key, where the rule asks for KMS);
   - **2 false positives** (variables named like a secret that hold a secret's ID).
 
-  A further **2,866** checks could not be evaluated and are reported as such.
+  A further **2,280** checks could not be evaluated and are reported as such.
   This counts noise, not coverage: a violation the rules miss does not show up
   here (a 2.6.0 prototype found 26 on these repos). The harness and the counts
   per repository and rule are in
