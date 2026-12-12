@@ -122,6 +122,8 @@ Accepts your own enum (a closed org taxonomy). `merge()` tag maps resolve; an un
 
 Associations follow resource refs and `var`/`local` chains; **module-scoped** so a submodule's child can't alias onto a same-named root parent.
 
+A role's own `inline_policy` block makes the same inline policy as an `aws_iam_role_policy` that names it, so it counts as one for `(AwsResource.IamRolePolicy, AwsAttribute.Role)`. An `inline_policy {}`, which says the role has none, does not, nor does a block without a `name` or a `policy`, or with `""` or `null` for one: the provider makes no inline policy of it. When every such block may make none, the association is "could not evaluate": a `dynamic` block whose `for_each` is not known makes it, or its name or policy may be `null` or `""` (a variable or a local that is `null`, an element, a branch of a conditional, or a function that may give one, such as `try`, `lookup` or `one`).
+
 ### Graph (topology-aware)
 
 The v2 graph layer (doc 10) adds **multi-hop dependency-graph** conditions — the only static Terraform rules that traverse chains of references. These catch controls no per-resource tool can express.
@@ -153,7 +155,7 @@ A `dynamic` block whose `for_each` is unresolvable degrades to could-not-evaluat
 | `.denyPublicPrincipal()`  | An Allow statement has `Principal "*"`, or a `NotPrincipal` without `*`.    |
 | `.requireSslOnlyPolicy()` | The policy does not deny non-SSL transport (`aws:SecureTransport = false`). |
 
-These read the `policy` of a resource: literal JSON, `jsonencode(...)`, or a `data "aws_iam_policy_document"`, also one that a module puts out. They can also be about the document itself (`DataResource.AwsIamPolicyDocument`). Of an `aws_iam_role`, they read its trust policy (`assume_role_policy`) and each of its `inline_policy` blocks, as one policy.
+These read the `policy` of a resource: literal JSON, `jsonencode(...)`, or a `data "aws_iam_policy_document"`, also one that a module puts out. They can also be about the document itself (`DataResource.AwsIamPolicyDocument`). Of an `aws_iam_role`, they read its trust policy (`assume_role_policy`) and each of its `inline_policy` blocks, as one policy: not a block of which the provider makes no policy, without a `name` or a `policy`.
 
 A document is read as Terraform does it. A statement without an `effect` allows. Variables, `dynamic` blocks and the documents that it is made of count. If the part that decides the rule is not known, the result is could-not-evaluate.
 

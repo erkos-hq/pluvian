@@ -11,6 +11,40 @@ whether re-reading their spec is warranted.
 
 ## 2.5.2 (unreleased)
 
+### Fixed — a role's `inline_policy` blocks passed "IAM roles must not have inline policies"
+
+`coreSecurity`'s `iam-role-no-inline-policy` (a warning) flags a role that an
+`aws_iam_role_policy` names. A role can also have inline policies of its own, as
+`inline_policy` blocks, which make the same thing in AWS; it passed with them. It is a violation
+now:
+
+```hcl
+resource "aws_iam_role" "app" {
+  name               = "app"
+  assume_role_policy = data.aws_iam_policy_document.trust.json
+
+  inline_policy {
+    name   = "read-reports"
+    policy = data.aws_iam_policy_document.read.json
+  }
+}
+```
+
+The message names the block: `declares an inline_policy block, the same as an
+aws_iam_role_policy — use a managed policy instead`. The provider makes no inline policy of a
+block without a `name` or a `policy`, or with `""` or `null` for one, so such a block passes, as
+`inline_policy {}`, which says the role has none, does. When every block may make none, the rule
+is "could not evaluate": a `dynamic "inline_policy"` whose `for_each` is not known makes it, or
+its name or policy may be `null` or `""`. That is a variable or a local that is `null` (a default
+can take its place), an element, a branch of a conditional, or a function that may give one, such
+as `try`, `lookup` or `one`; not a `null` inside `jsonencode(…)`, which makes a text of it.
+
+This holds for any rule with `denyIfAssociated(AwsResource.IamRolePolicy, AwsAttribute.Role)` or
+`mustHaveAssociated(…)` with the same two, on `AwsResource.IamRole`.
+
+**Before you upgrade:** a role with `inline_policy` blocks now gets this warning. None of the 26
+public repositories pluvian is measured on writes one, so no finding changed there.
+
 ### Fixed — a bare `Principal` text in a document made of others passed `denyPublicPrincipal`
 
 When the AWS provider makes an `aws_iam_policy_document` of other documents
@@ -71,7 +105,9 @@ resource "aws_iam_role" "deploy" {
 Of a role, the three rules now read its trust policy and each of its `inline_policy` blocks,
 written or made by a `dynamic` block, as one policy. One that cannot be read, such as `var.trust`
 or `file("trust.json")`, is "could not evaluate", also beside one that can; what a statement of
-another one grants is still found. An `inline_policy` without a policy is none.
+another one grants is still found. An `inline_policy` of which the provider makes no policy,
+without a `name` or a `policy` or with `""` or `null` for one, is none. One whose name or policy
+may be `null` or `""` (see the entry above) may not be there, as one of a `dynamic` block may not.
 
 **Before you upgrade:** only a rule on `AwsResource.IamRole` changes; no preset has one with these
 conditions. Such a rule can newly fail, or be "could not evaluate" where the trust policy comes

@@ -1869,6 +1869,8 @@ How to read them on `main`:
     project, so pluvian takes the default, or what an auto-loaded file says. A
     file like `prod.tfvars` is only read by Terraform when a command names it.
     A way to name such a file in `pluvian.json`, for each root, would close it.
+    So a role's `inline_policy` whose name or policy defaults to `""` is none
+    (2.5.2), even where such a file sets it; a `null` default is not known.
   - **A value is converted to `string`, `number` or `bool` only** — OPEN, LOW.
     In `list(number)`, `map(string)` or an `object`, the parts stay as they are
     written, and an attribute with an `optional(…, default)` that is left out is
@@ -2106,12 +2108,26 @@ How to read them on `main`:
     could-not-evaluate: a `dynamic "inline_policy"` with a known `for_each`,
     whose values are not put into a `jsonencode` there; and a trust policy that
     the caller of a module gives (`var.trust`), as for a resource's `policy`.
-  - **`iam-role-no-inline-policy` does not see `inline_policy` blocks** — OPEN, a
-    **silent false pass** in `coreSecurity` (`Warn`; found with the item above).
-    The rule is `denyIfAssociated(IamRolePolicy, Role)`: it finds an
-    `aws_iam_role_policy` that names the role, and passes a role whose inline
-    policies are its own `inline_policy` blocks. Fix: count those too, but not
-    `inline_policy {}`, which says the role has none.
+  - ✅ **`iam-role-no-inline-policy` does not see `inline_policy` blocks** — DONE
+    (2.5.2; `ownChildrenOf`, `normalize.ts`, and `ownChild`, `evaluate.ts`). A
+    silent false pass in `coreSecurity` (`Warn`): the rule is
+    `denyIfAssociated(IamRolePolicy, Role)`, which found an `aws_iam_role_policy`
+    that names the role and passed a role whose inline policies are its own
+    `inline_policy` blocks. A role's block with a name and a policy is now such
+    a child (`NormalizedResource.ownChildren`), for `mustHaveAssociated` too.
+    One in a `dynamic` block whose `for_each` is not known, or whose name or
+    policy may be `null` or `""` (a variable or local that is `null`, an
+    element, a conditional, `try`, `lookup`, `one`), is could-not-evaluate;
+    `inline_policy {}`, and one without a name or a policy, of which the
+    provider makes no policy, are none.
+  - **`coreSecurity`'s `denyIamWildcard` does not read a role's `inline_policy`**
+    — OPEN, a **silent false pass** in `coreSecurity` (found with the item
+    above). "IAM policies must not grant Action `*`" is on `aws_iam_policy`,
+    `aws_iam_role_policy` and `aws_iam_user_policy`; an `inline_policy` of an
+    `aws_iam_role` that grants `*` passes it. Since 2.5.2 the rule can read it
+    on `aws_iam_role` (the trust policy and each `inline_policy`). Fix: add
+    `aws_iam_role` to the rule, after a dogfood run for what its trust policies
+    add.
   - **`access_policies` of an `aws_opensearch_domain` is not read** — OPEN, a
     **silent false pass** (pre-existing; found with the item above). The policy
     rules read an argument named `policy`, or those of a role; a domain's access

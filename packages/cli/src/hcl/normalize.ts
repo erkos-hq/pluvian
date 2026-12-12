@@ -1,4 +1,5 @@
 import {
+  AwsAttribute,
   AwsResource,
   AzureResource,
   GcpResource,
@@ -26,6 +27,7 @@ import {
   NormalizedTerraformBlock,
   NormalizedTerraformSettings,
   NormalizedBackend,
+  OwnChild,
   providerSource,
 } from './model'
 import {
@@ -3138,6 +3140,148 @@ function policyFromText(
 const UNKNOWN_POLICY: PolicyInfo = { kind: 'unresolved' }
 
 /**
+ * Whether a conditional may give `null` or `""` (`empty`): a branch it may take
+ * may, the one its condition gives if that is known. A branch that is the value
+ * it tests against `null` is that value where the test lets it through: `null`
+ * in `var.x != null ? … : var.x`, and in `var.x != null ? var.x : …` not `null`,
+ * but it may still be `""`.
+ */
+function conditionalMayBeEmpty(
+  { condition, yes, no }: { condition: CodeMask; yes: CodeMask; no: CodeMask },
+  scope: Scope,
+  empty: (code: string) => boolean,
+): boolean {
+  const known = holds(condition, scope)
+  if (known !== undefined) return empty((known ? yes : no).code)
+  const [, tested, sign] = HAS_VALUE.exec(condition.code) ?? []
+  return [yes, no].some((branch) => {
+    if (!tested || branch.code !== tested) return empty(branch.code)
+    if ((branch === no) === (sign === '!=')) return true
+    return resolveRaw(`\${${tested}}`, scope) !== null && empty(branch.code)
+  })
+}
+
+/** The functions that give one of what they are given, as it is. */
+const GIVES_WHAT_IT_IS_GIVEN = new Set([
+  'try',
+  'tostring',
+  'sensitive',
+  'nonsensitive',
+])
+
+/**
+ * Whether a value may be `null` or `""`, as far as can be seen: either itself,
+ * a reference to one, a branch of a conditional, a `lookup` or `one` that may
+ * give one, or a `try` or the like that is given one. Another function, such as
+ * `jsonencode`, is taken to give neither, whatever is in it: `format("%s", "")`
+ * gives `""`, which is not seen. A `null` from somewhere may be a default in its
+ * place (`nullable = false`, `optional()`): it is not known either.
+ */
+function mayBeEmpty(raw: unknown, scope: Scope, depth = 8): boolean {
+  if (raw === null || raw === undefined || raw === '') return true
+  if (typeof raw !== 'string' || depth === 0) return false
+  const ref = SOLE_REF.exec(raw)
+  if (ref) {
+    const key = soleRefKey(ref)
+    return scope.has(key) && mayBeEmpty(scope.get(key), scope, depth - 1)
+  }
+  let e = expressionIn(raw)
+  while (e && inParentheses(e.mask)) e = partOf(e, 1, e.mask.length - 1)
+  if (!e) return false
+  if (e.code === 'null' || e.code === '""') return true
+  const again = (code: string) => mayBeEmpty(`\${${code}}`, scope, depth - 1)
+  const parts = conditionalIn(e)
+  if (parts) return conditionalMayBeEmpty(parts, scope, again)
+  const fn = CALL_START.exec(e.code)?.[1]
+  const args = fn ? callArgs(e.code, fn) : null
+  if (!fn || !args) return false
+  if (fn === 'one') return true
+  // What `lookup` finds is not seen, as `var.x.name` is not.
+  if (fn === 'lookup') return args.slice(2).some(again)
+  return GIVES_WHAT_IT_IS_GIVEN.has(fn) && args.some(again)
+}
+
+/**
+ * Whether an argument of an `inline_policy` block has a value: the provider
+ * makes no inline policy of a block whose `name` or `policy` is not there,
+ * `null` or `""` (`inline_policy {}` says the role has none). `undefined` is not
+ * known (`mayBeEmpty`). So is a `null` that an element of a `dynamic` block
+ * gives, as written: `ruleBlocks` makes it `undefined`, as one left out.
+ */
+function hasValue(
+  content: Record<string, unknown>,
+  name: string,
+  scope: Scope,
+): boolean | undefined {
+  if (!Object.hasOwn(content, name) || content[name] === null) return false
+  let value: unknown = content[name]
+  for (let depth = 0; depth < 8 && typeof value === 'string'; depth++) {
+    const ref = SOLE_REF.exec(value)
+    const key = ref && soleRefKey(ref)
+    if (!key || !scope.has(key)) break
+    value = scope.get(key)
+  }
+  if (value === '') return false
+  return mayBeEmpty(value, scope) ? undefined : true
+}
+
+/** Why an `inline_policy` block may make no inline policy. */
+const FOR_EACH_NOT_KNOWN =
+  'the for_each of the dynamic block that makes it is not known'
+const MAY_BE_NULL =
+  'its name or policy may be null or "", which the provider skips'
+
+/** An `inline_policy` block, and why it may make no inline policy, if it may. */
+interface InlinePolicy {
+  readonly content: Record<string, unknown>
+  readonly unsure?: string
+}
+
+/** The `inline_policy` blocks of a role that make an inline policy, or may. */
+const inlinePolicies = (
+  block: Record<string, unknown>,
+  scope: Scope,
+): InlinePolicy[] =>
+  ruleBlocks(block, 'inline_policy', scope, () => true).flatMap(
+    ({ content, maybe }) => {
+      const has = ['name', 'policy'].map((name) =>
+        hasValue(content, name, scope),
+      )
+      if (has.includes(false)) return []
+      const unsure = maybe
+        ? FOR_EACH_NOT_KNOWN
+        : has.includes(undefined)
+          ? MAY_BE_NULL
+          : undefined
+      return [{ content, ...(unsure && { unsure }) }]
+    },
+  )
+
+/**
+ * What the blocks of a resource make that a resource of another type would
+ * (`OwnChild`): of a role, the inline policies of its `inline_policy` blocks.
+ */
+function ownChildrenOf(
+  type: string,
+  block: Record<string, unknown> | undefined,
+  scope: Scope,
+): OwnChild[] | undefined {
+  if (type !== AwsResource.IamRole || !block) return undefined
+  const policies = inlinePolicies(block, scope)
+  if (policies.length === 0) return undefined
+  // Each reason once, if every block may make none.
+  const unsure = new Set(policies.map(({ unsure }) => unsure))
+  return [
+    {
+      childType: AwsResource.IamRolePolicy,
+      via: AwsAttribute.Role,
+      block: 'inline_policy',
+      ...(!unsure.has(undefined) && { maybe: [...unsure].join('; ') }),
+    },
+  ]
+}
+
+/**
  * The policies of a role as one: its trust policy (`assume_role_policy`) and
  * each of its `inline_policy` blocks, written or made by a `dynamic` one. A rule
  * asks of each statement, so one list of them all is enough. One that is not
@@ -3150,13 +3294,10 @@ function rolePolicy(
 ): PolicyInfo | undefined {
   const policies = [
     { policy: read(block.assume_role_policy), maybe: false },
-    ...ruleBlocks(block, 'inline_policy', scope, () => true).flatMap(
-      ({ content, maybe }) =>
-        // `inline_policy {}` says the role has none.
-        Object.hasOwn(content, 'policy') && content.policy !== null
-          ? [{ policy: read(content.policy) ?? UNKNOWN_POLICY, maybe }]
-          : [],
-    ),
+    ...inlinePolicies(block, scope).map(({ content, unsure }) => ({
+      policy: read(content.policy) ?? UNKNOWN_POLICY,
+      maybe: unsure !== undefined,
+    })),
   ].flatMap(({ policy, maybe }) => (policy ? [{ policy, maybe }] : []))
   const [only, ...more] = policies
   // One that is sure to be there is kept as it is: one that is not known still
@@ -3453,6 +3594,7 @@ function normalizeOne(
       dataPolicies,
       moduleOutputPolicies,
     ),
+    ownChildren: ownChildrenOf(type, block, scope),
     containers: containersOf(block),
     envVars: envVarsOf(type, block, scope),
     provisioners: provisionersOf(block),

@@ -1669,14 +1669,38 @@ describe('the policies of an `aws_iam_role`', () => {
     expect(await of('public', files(`{ AWS = ${OWNER} }`))).toBe('unknown')
   })
 
-  // An `inline_policy` with nothing in it says the role has none.
-  it.each([['  inline_policy {}\n'], [inline('null')]])(
-    'reads an `inline_policy` without a policy as none: %s',
+  // An `inline_policy` with nothing in it says the role has none. The provider
+  // skips one without a name or a policy.
+  it.each([
+    ['  inline_policy {}\n'],
+    [inline('null')],
+    [inline('""')],
+    [`  inline_policy {\n    policy = ${grant('"*"')}\n  }\n`],
+    [`  inline_policy {\n    name = ""\n    policy = ${grant('"*"')}\n  }\n`],
+  ])(
+    'reads an `inline_policy` the provider skips as none: %s',
     async (block) => {
       const files = role(`  assume_role_policy = ${CLOSED}\n${block}`)
       expect(await of('wildcard', files)).toBe('passed')
     },
   )
+
+  // `jsonencode` makes a text of it, whatever is in it.
+  it('reads an `inline_policy` with a `null` in its policy', async () => {
+    const files = role(
+      `  assume_role_policy = ${CLOSED}\n${inline('jsonencode({ Statement = [{ Effect = "Allow", Action = "*", Resource = "*", Condition = null }] })')}`,
+    )
+    expect(await of('wildcard', files)).toBe('violation')
+  })
+
+  // A `null` that comes from somewhere can be a default.
+  it('does not know whether an `inline_policy` whose name may be null is there', async () => {
+    const files = role(
+      `  assume_role_policy = ${CLOSED}\n  inline_policy {\n    name = local.empty\n    policy = ${grant('"*"')}\n  }\n`,
+      'locals {\n  empty = null\n}\n',
+    )
+    expect(await of('wildcard', files)).toBe('unknown')
+  })
 
   // Its caller's text is not read as a policy, as for a resource's `policy`.
   it('does not know a trust policy that the caller of its module gives', async () => {
