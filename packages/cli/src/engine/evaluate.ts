@@ -15,6 +15,7 @@ import {
   NormalizedModuleCall,
   IngressRule,
   NormalizedValue,
+  OwnChild,
   PolicyInfo,
   PolicyStatement,
   PolicyText,
@@ -1521,6 +1522,26 @@ const ambiguousLiteralLink = (
   reason: `literal-name association via ${via} is matched only by ${childType} in another module instance or root — cannot tell whether it names this resource`,
 })
 
+/**
+ * What the resource's own blocks make as a `childType` naming it in `via` would
+ * (`OwnChild`), if they make one.
+ */
+const ownChild = (
+  r: NormalizedResource,
+  c: { childType: string; via: string },
+): OwnChild | undefined =>
+  r.ownChildren?.find((o) => o.childType === c.childType && o.via === c.via)
+
+/** Such a block may not be there, for the reason it has. */
+const maybeOwnChild = ({
+  block,
+  childType,
+  maybe,
+}: OwnChild): ConditionOutcome => ({
+  kind: 'cannotEvaluate',
+  reason: `cannot tell whether an ${block} block, the same as an ${childType}, is there: ${maybe}`,
+})
+
 /** A `childType` names this resource in an expression pluvian cannot decide. */
 const maybeLink = (childType: string, via: string): ConditionOutcome => ({
   kind: 'cannotEvaluate',
@@ -1540,7 +1561,9 @@ const maybeLink = (childType: string, via: string): ConditionOutcome => ({
  * resolved (a var with no default and no module-caller input) degrades to
  * could-not-evaluate rather than a false violation — real modules route
  * refs through locals, so this is the difference between a usable rule
- * and one that must be omitted.
+ * and one that must be omitted. A block of the resource that makes the same
+ * child (`OwnChild`: a role's `inline_policy`) counts too; one that may not be
+ * there is could-not-evaluate, with the reason.
  */
 function evalMustHaveAssociated(
   c: MustHaveAssociated,
@@ -1556,6 +1579,9 @@ function evalMustHaveAssociated(
   // `LiteralLinks`; a match only in another instance is ambiguous.
   if (ctx.literalLinks.get(scopeKey(r.file, r.name))?.has(key))
     return { kind: 'pass' }
+  const own = ownChild(r, c)
+  if (own?.maybe) return maybeOwnChild(own)
+  if (own) return { kind: 'pass' }
   if (ctx.literalElsewhere.get(r.name)?.has(key))
     return ambiguousLiteralLink(c.childType, c.via)
   if (ctx.maybeLinks.get(scopeKey(r.file, address(r)))?.has(key))
@@ -1575,8 +1601,10 @@ function evalMustHaveAssociated(
 /** Cross-resource: flag iff a `childType` resource references this one via
  *  `via` (inverse of mustHaveAssociated). E.g. an IAM user with an inline
  *  `aws_iam_user_policy` — managed policies are the preferred pattern.
- *  Degrades to could-not-evaluate when the association is unresolvable
- *  (a var/local ref in the `via` attribute). */
+ *  A block of the resource that makes the same child (`OwnChild`: a role's
+ *  `inline_policy`) counts too. Degrades to could-not-evaluate when the
+ *  association is unresolvable (a var/local ref in the `via` attribute), or
+ *  when such a block may not be there. */
 function evalDenyIfAssociated(
   c: DenyIfAssociated,
   r: NormalizedResource,
@@ -1596,6 +1624,13 @@ function evalDenyIfAssociated(
       detail: `has an associated ${c.childType} (referencing this via ${c.via} by literal name) — use a managed policy instead`,
     }
   }
+  const own = ownChild(r, c)
+  if (own?.maybe) return maybeOwnChild(own)
+  if (own)
+    return {
+      kind: 'violation',
+      detail: `declares an ${own.block} block, the same as an ${c.childType} — use a managed policy instead`,
+    }
   if (ctx.literalElsewhere.get(r.name)?.has(key))
     return ambiguousLiteralLink(c.childType, c.via)
   if (ctx.maybeLinks.get(scopeKey(r.file, address(r)))?.has(key))

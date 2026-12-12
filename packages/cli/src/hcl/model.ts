@@ -140,6 +140,22 @@ export type PolicyInfo =
   | { readonly kind: 'parsed'; readonly statements: PolicyStatement[] }
   | { readonly kind: 'unresolved' }
 
+/**
+ * A child that a block of a resource makes, as a resource of `childType` that
+ * names the resource in its `via` would: an `inline_policy` of an
+ * `aws_iam_role` is the inline policy that an `aws_iam_role_policy` makes.
+ */
+export interface OwnChild {
+  readonly childType: string
+  readonly via: string
+  readonly block: string
+  /**
+   * Why every such block may make none, if every one may not: a `dynamic` one
+   * whose `for_each` is not known, an argument that may be `null` or `""`.
+   */
+  readonly maybe?: string
+}
+
 /** A list-valued attribute (array of scalars), for `listContains`/`listMustInclude`. */
 export type ListInfo =
   | { readonly kind: 'resolved'; readonly items: NormalizedValue[] }
@@ -243,6 +259,11 @@ export interface NormalizedResource {
   readonly environment?: NormalizedValue
   /** Parsed IAM `policy` document, if the resource has one. */
   readonly policy?: PolicyInfo
+  /**
+   * What its own blocks make that a resource of another type would make
+   * (`OwnChild`), for `mustHaveAssociated` / `denyIfAssociated`.
+   */
+  readonly ownChildren?: readonly OwnChild[]
   /** Parsed ECS `container_definitions`, if the resource has them. */
   readonly containers?: ContainerInfo
   /** Parsed serverless env-var map (Lambda/Azure Functions/Cloud Run Functions),
