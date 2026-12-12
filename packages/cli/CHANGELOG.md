@@ -47,6 +47,41 @@ These are "could not evaluate" now; they passed before:
 others. On the 26 public repositories pluvian is measured on, no finding changed: none writes a
 `Principal` text other than `*` by itself.
 
+### Fixed — the trust policy and `inline_policy` of an `aws_iam_role` were not read
+
+`denyPublicPrincipal`, `denyIamWildcard` and `requireSslOnlyPolicy` read a resource's `policy`.
+An `aws_iam_role` has none: its trust policy, which says who may take the role, is
+`assume_role_policy`, and its inline policies are `inline_policy` blocks. So a rule on
+`AwsResource.IamRole` passed every role, also this one, which any AWS account may take:
+
+```hcl
+resource "aws_iam_role" "deploy" {
+  name = "deploy"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { AWS = "*" }
+    }]
+  })
+}
+```
+
+Of a role, the three rules now read its trust policy and each of its `inline_policy` blocks,
+written or made by a `dynamic` block, as one policy. One that cannot be read, such as `var.trust`
+or `file("trust.json")`, is "could not evaluate", also beside one that can; what a statement of
+another one grants is still found. An `inline_policy` without a policy is none.
+
+**Before you upgrade:** only a rule on `AwsResource.IamRole` changes; no preset has one with these
+conditions. Such a rule can newly fail, or be "could not evaluate" where the trust policy comes
+from a variable, as in modules whose caller gives the trusted principals. As for a bucket policy,
+`denyPublicPrincipal` does not read a statement's conditions: `{ AWS = "*" }` with
+`aws:PrincipalOrgID` is still a violation. `requireSslOnlyPolicy` on a role fails unless one of
+its policies denies non-SSL transport. On the 26 public repositories pluvian is measured on, no
+finding of a preset changed. A rule with `denyPublicPrincipal` on every role there finds no public
+trust policy, and could not evaluate 136, whose principals the caller of a module gives.
+
 ## 2.5.1
 
 A correctness release of fixes only: verdicts move in both directions, so read **Before you

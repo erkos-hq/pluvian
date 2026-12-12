@@ -153,7 +153,7 @@ A `dynamic` block whose `for_each` is unresolvable degrades to could-not-evaluat
 | `.denyPublicPrincipal()`  | An Allow statement has `Principal "*"`, or a `NotPrincipal` without `*`.    |
 | `.requireSslOnlyPolicy()` | The policy does not deny non-SSL transport (`aws:SecureTransport = false`). |
 
-These read the `policy` of a resource: literal JSON, `jsonencode(...)`, or a `data "aws_iam_policy_document"`, also one that a module puts out. They can also be about the document itself (`DataResource.AwsIamPolicyDocument`).
+These read the `policy` of a resource: literal JSON, `jsonencode(...)`, or a `data "aws_iam_policy_document"`, also one that a module puts out. They can also be about the document itself (`DataResource.AwsIamPolicyDocument`). Of an `aws_iam_role`, they read its trust policy (`assume_role_policy`) and each of its `inline_policy` blocks, as one policy.
 
 A document is read as Terraform does it. A statement without an `effect` allows. Variables, `dynamic` blocks and the documents that it is made of count. If the part that decides the rule is not known, the result is could-not-evaluate.
 
