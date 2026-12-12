@@ -251,8 +251,7 @@ the version number. Check everything first:
 5. Both environments exist and are limited. For `npm` and for
    `extension-stores`, run
    `gh api repos/erkos-hq/pluvian/environments/<name>/deployment-branch-policies --jq '.branch_policies[]|"\(.type) \(.name)"'`.
-   `npm` must print `tag v*` and nothing else; `extension-stores` the same,
-   plus `branch main` until the stored tokens are deleted. A 404 means it is
+   Each must print `tag v*` and nothing else. A 404 means it is
    missing, and GitHub would create it on the release without any limit: stop.
    Then the user checks the three trusted publishers against the table under
    "Release CI pipeline shape": npm's with `npm trust list @erkos/pluvian`,
@@ -397,13 +396,12 @@ npm trust github @erkos/pluvian --repo erkos-hq/pluvian --file release.yml --env
 allows only `npm stage publish` by default).
 
 Both environments (Settings → Environments) are limited to the tag pattern
-`v*`; `extension-stores` also allows the branch `main`, for the two
-dispatchable workflows that still use the stored `VSCE_PAT` and `OVSX_PAT`.
-Those two are repository secrets, which a workflow on any branch can read, so
-do not keep them longer than needed. After the first release that publishes to
-both stores by OIDC, the user revokes both tokens at the stores (a deleted
-secret's token still works) and deletes both secrets and that `main` entry; a PR
-deletes `publisher-verify.yml` and `ovsx-publish-existing.yml`.
+`v*` and nothing else. No publish token is stored. The two store tokens that
+were, `VSCE_PAT` and `OVSX_PAT`, were revoked at the stores and deleted after
+2.5.1, the first release that published to both stores by OIDC, together with
+the `main` entry of `extension-stores` and the two workflows that used them
+(`publisher-verify.yml`, `ovsx-publish-existing.yml`). Do not store one again:
+a repository secret can be read by a workflow on any branch.
 
 Notes (each is a real failure mode — do not relearn):
 - **Trusted Publisher must be configured on npmjs.com** (Package → Settings →
