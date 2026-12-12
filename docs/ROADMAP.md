@@ -6,17 +6,18 @@
 
 ## Status at a glance
 
-*(refreshed 2026-12-09 — 2.5.0)*
+*(refreshed 2026-12-11 — 2.5.1)*
 
 **145 rules across 8 presets** (`coreSecurity`, `cisAws`, `cisAzure`,
 `cisGcp`, `pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~1,100
 resource/data types** (1,106 measured 2026-12-04; the "~3,200" printed here
 until then was wrong — the README and resource index now generate it)
-recognized across AWS, Azure, and GCP · **1,472 unit + 209 integration
-tests** · **dogfood, measured 2026-12-08 on 2.5.0** (`coreSecurity` + the
+recognized across AWS, Azure, and GCP · **2,499 unit + 631 integration
+tests** · **dogfood, measured 2026-12-11 on 2.5.1** (`coreSecurity` + the
 cloud's CIS preset): 455 violations on 26 public Terraform repos pinned to a
-commit (344 roots), every one classified — 256 real, 194 on resources the
-root never creates, 3 debatable, 2 false positives; 2,866 could-not-evaluate
+commit (344 roots), the same ones as on 2.5.0 (classified 2026-12-08) — 256
+real, 194 on resources the root never creates, 3 debatable, 2 false
+positives; 2,280 could-not-evaluate (2,866 on 2.5.0)
 (the "0 false positives across 35+ repos" printed here until then was not
 reproducible: DECISIONS 2026-12-03 and 2026-12-08) · 3 output formats
 (terminal, JSON, SARIF 2.1.0) · a working **graph layer** for multi-hop
@@ -1072,7 +1073,8 @@ own-the-WASM future mitigation.
   `archive/step-7c-round-27`, `docs/RETHINK-BRIEF.md`). **Moved to 2.6.0**
   (the user's decision, 2026-12-07). A stopgap (a live directive is
   could-not-evaluate) was a 2.5.0 candidate; it failed the step 8c gate
-  round and is **2.5.1** (see "The `%{` stopgap and the narrow 7d").
+  round and was planned for 2.5.1, which shipped without it (see "The `%{`
+  stopgap and the narrow 7d").
 - **A ref to one `for_each` instance associates every instance** — OPEN,
   **silent false pass** (pre-existing). `RESOURCE_REF` (`graph.ts`) and the
   association index drop the instance index: with `aws_s3_bucket.data`
@@ -1171,7 +1173,8 @@ own-the-WASM future mitigation.
   and Semgrep in the security-scan agent and CI covers that ground (its
   non-literal regexp rule is excluded on purpose: the `semgrep` job in
   `ci.yml`). The code-quality agent now names typescript-eslint only.
-- **The `%{` stopgap and the narrow 7d** — OPEN, **2.5.1** (both failed the
+- **The `%{` stopgap and the narrow 7d** — OPEN, planned for 2.5.1, which
+  shipped without them (both failed the
   2.5.0 gate round, step 8c; DECISIONS 2026-12-07, "the 2.5.0 gate round").
   Built on the unmerged branch `feat/2.5.0-candidates`: `c8d400a` (stopgap)
   and `b3b9050` (7d), both on top of the flip (`12e2b95`). The round's
@@ -2511,8 +2514,8 @@ How to read them on `main`:
   could-not-evaluate, no longer a pass** (each checked 2026-12-09 with the
   built 2.5.0 CLI): the literal is shown as a gap, not caught. Its narrow
   case — a literal under a secret-like key in `jsonencode({…})` — was a 2.5.0
-  candidate; it failed the step 8c gate round and is **2.5.1** (see "The
-  `%{` stopgap and the narrow 7d"). The shipped preset rule
+  candidate; it failed the step 8c gate round and was planned for 2.5.1,
+  which shipped without it (see "The `%{` stopgap and the narrow 7d"). The shipped preset rule
   `no-hardcoded-secret-string` does not flag `secret_string =
   jsonencode({ username = "admin", password = "S3cret" })` (2.4 passed it) —
   the standard way to write a Secrets Manager secret. Nor do the `denyLiteral`

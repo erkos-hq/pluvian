@@ -861,3 +861,12 @@ REST update verbs — the rulesets API is PUT-based.
   should reach one store can sign in everywhere the same workflow file is trusted (here, npm).
   **KEEP:** give each service that matters its own GitHub environment, register that environment
   at the service, and let a test say which job may use it.
+
+## 2026-12-11 — release — "fewer checks run" needs the commit that did it
+
+- **AVOID:** explaining a drop in checks run from the dogfood results alone. They keep every
+  violation and could-not-evaluate, but passes only as a total per repository, so a check that
+  passed and stopped running leaves no trace of its rule.
+  **KEEP:** run the dogfood at each merge since the last release in a scratch worktree (one
+  `npm ci` serves while the lockfile does not change) and compare neighbours: each move then has
+  its fix, and its CHANGELOG entry gives the reason.

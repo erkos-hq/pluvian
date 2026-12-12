@@ -1,16 +1,16 @@
 {
-  "engine": "70f30f6",
+  "engine": "967ff00",
   "repos": [
     {
       "repo": "terraform-aws-modules/terraform-aws-vpc",
       "sha": "de96717ffa9ef9315ea14687055c0d53f85db5c6",
       "roots": 14,
       "terraformFiles": 77,
-      "ms": 2285,
-      "passed": 19955,
+      "ms": 1936,
+      "passed": 19977,
       "secretAttributes": 0,
       "violations": 3,
-      "couldNotEvaluate": 304,
+      "couldNotEvaluate": 242,
       "byRule": {
         "An IAM Access Analyzer must be declared in the project": {
           "w": 1
@@ -19,10 +19,10 @@
           "c": 3
         },
         "IAM policies must not grant Action \"*\"": {
-          "c": 38
+          "c": 7
         },
         "IAM policies must not grant access to Principal \"*\"": {
-          "c": 38
+          "c": 7
         },
         "Network ACLs must not allow public SSH/RDP ingress": {
           "c": 217
@@ -44,11 +44,11 @@
       "sha": "65413ddedcd584e8e7601bc72792a827ec773c23",
       "roots": 13,
       "terraformFiles": 105,
-      "ms": 1241,
-      "passed": 8719,
+      "ms": 1252,
+      "passed": 8648,
       "secretAttributes": 0,
       "violations": 58,
-      "couldNotEvaluate": 184,
+      "couldNotEvaluate": 182,
       "byRule": {
         "An IAM Access Analyzer must be declared in the project": {
           "w": 1
@@ -57,10 +57,10 @@
           "c": 28
         },
         "IAM policies must not grant Action \"*\"": {
-          "c": 29
+          "c": 28
         },
         "IAM policies must not grant access to Principal \"*\"": {
-          "c": 29
+          "c": 28
         },
         "IAM roles must not have inline policies — use managed policies": {
           "w": 28
@@ -88,8 +88,8 @@
       "sha": "175da043429cbbe41c512f976105719f6d0e538c",
       "roots": 13,
       "terraformFiles": 104,
-      "ms": 815,
-      "passed": 10116,
+      "ms": 796,
+      "passed": 9952,
       "secretAttributes": 0,
       "violations": 33,
       "couldNotEvaluate": 59,
@@ -122,8 +122,8 @@
       "sha": "652c0648a304e04bb53b5411874f519ace3585b6",
       "roots": 10,
       "terraformFiles": 52,
-      "ms": 307,
-      "passed": 2966,
+      "ms": 281,
+      "passed": 2952,
       "secretAttributes": 0,
       "violations": 17,
       "couldNotEvaluate": 61,
@@ -165,8 +165,8 @@
       "sha": "58d8e895915f5573767081142d063b7caf7a2b47",
       "roots": 2,
       "terraformFiles": 441,
-      "ms": 33,
-      "passed": 312,
+      "ms": 35,
+      "passed": 304,
       "secretAttributes": 0,
       "violations": 8,
       "couldNotEvaluate": 14,
@@ -193,20 +193,20 @@
       "sha": "b14e67d712ffe778cee3e6861b39e6a9c0502fe7",
       "roots": 16,
       "terraformFiles": 99,
-      "ms": 701,
-      "passed": 5292,
+      "ms": 760,
+      "passed": 5297,
       "secretAttributes": 0,
       "violations": 42,
-      "couldNotEvaluate": 198,
+      "couldNotEvaluate": 144,
       "byRule": {
         "An IAM Access Analyzer must be declared in the project": {
           "w": 1
         },
         "IAM policies must not grant Action \"*\"": {
-          "c": 98
+          "c": 71
         },
         "IAM policies must not grant access to Principal \"*\"": {
-          "c": 98
+          "c": 71
         },
         "IAM roles must not have inline policies — use managed policies": {
           "w": 34
@@ -224,11 +224,11 @@
       "sha": "25c846a384bc66d16cc801d2f851431deb38de5d",
       "roots": 7,
       "terraformFiles": 87,
-      "ms": 764,
-      "passed": 5865,
+      "ms": 789,
+      "passed": 5845,
       "secretAttributes": 0,
       "violations": 40,
-      "couldNotEvaluate": 207,
+      "couldNotEvaluate": 179,
       "byRule": {
         "An IAM Access Analyzer must be declared in the project": {
           "w": 1
@@ -243,10 +243,10 @@
           "c": 7
         },
         "IAM policies must not grant Action \"*\"": {
-          "c": 52
+          "c": 38
         },
         "IAM policies must not grant access to Principal \"*\"": {
-          "c": 52
+          "c": 38
         },
         "IAM roles must not have inline policies — use managed policies": {
           "w": 23
@@ -268,11 +268,11 @@
       "sha": "a3aef1392880f02f6b52bbd553c4d12f565541db",
       "roots": 18,
       "terraformFiles": 103,
-      "ms": 1750,
-      "passed": 18155,
+      "ms": 1514,
+      "passed": 18539,
       "secretAttributes": 1,
       "violations": 84,
-      "couldNotEvaluate": 1072,
+      "couldNotEvaluate": 614,
       "byRule": {
         "An IAM Access Analyzer must be declared in the project": {
           "w": 1
@@ -293,10 +293,10 @@
           "v": 1
         },
         "IAM policies must not grant Action \"*\"": {
-          "c": 530
+          "c": 334
         },
         "IAM policies must not grant access to Principal \"*\"": {
-          "c": 530
+          "c": 268
         },
         "IAM roles must not have inline policies — use managed policies": {
           "w": 66
@@ -317,8 +317,8 @@
       "sha": "6c6e48c10d450d01cf6715346e926df0b858efc2",
       "roots": 4,
       "terraformFiles": 28,
-      "ms": 122,
-      "passed": 599,
+      "ms": 130,
+      "passed": 594,
       "secretAttributes": 0,
       "violations": 10,
       "couldNotEvaluate": 30,
@@ -351,8 +351,8 @@
       "sha": "f3d3da1c801816563080065c5f37f212c8dee444",
       "roots": 2,
       "terraformFiles": 12,
-      "ms": 27,
-      "passed": 262,
+      "ms": 28,
+      "passed": 258,
       "secretAttributes": 10,
       "violations": 11,
       "couldNotEvaluate": 8,
@@ -379,8 +379,8 @@
       "sha": "41a277b73b9d375a2856886ab8469fd3f8b6d0ef",
       "roots": 9,
       "terraformFiles": 56,
-      "ms": 188,
-      "passed": 2102,
+      "ms": 194,
+      "passed": 2086,
       "secretAttributes": 26,
       "violations": 33,
       "couldNotEvaluate": 38,
@@ -419,8 +419,8 @@
       "sha": "0ea40fa3592093c588fffec1cada3ada9b99bce9",
       "roots": 3,
       "terraformFiles": 14,
-      "ms": 43,
-      "passed": 453,
+      "ms": 45,
+      "passed": 451,
       "secretAttributes": 3,
       "violations": 9,
       "couldNotEvaluate": 42,
@@ -459,8 +459,8 @@
       "sha": "3cd8ecd3efc9f84420af61c526a1e3c74ab968d3",
       "roots": 3,
       "terraformFiles": 17,
-      "ms": 51,
-      "passed": 533,
+      "ms": 56,
+      "passed": 531,
       "secretAttributes": 3,
       "violations": 4,
       "couldNotEvaluate": 23,
@@ -487,8 +487,8 @@
       "sha": "964072d4b16d33f7effade85d558c7e4cbd5ea4f",
       "roots": 2,
       "terraformFiles": 13,
-      "ms": 29,
-      "passed": 320,
+      "ms": 30,
+      "passed": 319,
       "secretAttributes": 0,
       "violations": 3,
       "couldNotEvaluate": 7,
@@ -509,8 +509,8 @@
       "sha": "58ffc7c71a36871dc955ded13816fd29ac798791",
       "roots": 10,
       "terraformFiles": 56,
-      "ms": 705,
-      "passed": 3381,
+      "ms": 624,
+      "passed": 3372,
       "secretAttributes": 0,
       "violations": 19,
       "couldNotEvaluate": 11,
@@ -538,8 +538,8 @@
       "sha": "4f6c09d9d7538d09ebc621fe22a7a57b262f2b5b",
       "roots": 12,
       "terraformFiles": 51,
-      "ms": 409,
-      "passed": 1499,
+      "ms": 399,
+      "passed": 1474,
       "secretAttributes": 12,
       "violations": 1,
       "couldNotEvaluate": 39,
@@ -566,8 +566,8 @@
       "sha": "5efe881fd526da76a2d262bde1c475a1b5826ca8",
       "roots": 3,
       "terraformFiles": 23,
-      "ms": 58,
-      "passed": 250,
+      "ms": 62,
+      "passed": 247,
       "secretAttributes": 0,
       "violations": 0,
       "couldNotEvaluate": 4,
@@ -582,8 +582,8 @@
       "sha": "67c7a1064ce5b1192b358238f2149fb538fc5e06",
       "roots": 7,
       "terraformFiles": 35,
-      "ms": 183,
-      "passed": 648,
+      "ms": 221,
+      "passed": 638,
       "secretAttributes": 0,
       "violations": 0,
       "couldNotEvaluate": 27,
@@ -604,8 +604,8 @@
       "sha": "fe57914a9301ceba61bf28e284933f470c174018",
       "roots": 3,
       "terraformFiles": 20,
-      "ms": 118,
-      "passed": 858,
+      "ms": 116,
+      "passed": 853,
       "secretAttributes": 0,
       "violations": 38,
       "couldNotEvaluate": 1,
@@ -638,7 +638,7 @@
       "sha": "5b11fc68e2c1708928cd2abc05c12ba65a6c4026",
       "roots": 46,
       "terraformFiles": 536,
-      "ms": 147,
+      "ms": 157,
       "passed": 1536,
       "secretAttributes": 0,
       "violations": 4,
@@ -669,8 +669,8 @@
       "sha": "5e5788a6e2a85e9a7d82866e39c1e2527d909f74",
       "roots": 21,
       "terraformFiles": 111,
-      "ms": 101,
-      "passed": 839,
+      "ms": 97,
+      "passed": 838,
       "secretAttributes": 4,
       "violations": 18,
       "couldNotEvaluate": 34,
@@ -709,11 +709,11 @@
       "sha": "91352bed3014ddbfb323d979b6413a90e7253acf",
       "roots": 35,
       "terraformFiles": 255,
-      "ms": 217,
-      "passed": 1805,
+      "ms": 240,
+      "passed": 1738,
       "secretAttributes": 0,
       "violations": 9,
-      "couldNotEvaluate": 61,
+      "couldNotEvaluate": 75,
       "byRule": {
         "A project IAM audit config must be declared (Cloud Audit Logs)": {
           "w": 1
@@ -727,6 +727,9 @@
         "Compute instances must not have public IPs": {
           "v": 2
         },
+        "Firewall rules must not open SSH to the internet": {
+          "c": 14
+        },
         "pluvian.module-following": {
           "c": 61
         }
@@ -737,7 +740,7 @@
       "sha": "c7effc0be0f4de78ae45d8d9d426f8478cc397ca",
       "roots": 3,
       "terraformFiles": 20,
-      "ms": 13,
+      "ms": 14,
       "passed": 82,
       "secretAttributes": 0,
       "violations": 2,
@@ -765,8 +768,8 @@
       "sha": "9b9eacfa2b4f849b5ef183cf5124b1e72aa72363",
       "roots": 46,
       "terraformFiles": 185,
-      "ms": 86,
-      "passed": 976,
+      "ms": 90,
+      "passed": 957,
       "secretAttributes": 0,
       "violations": 2,
       "couldNotEvaluate": 38,
@@ -796,7 +799,7 @@
       "sha": "a166b8d06f38170903b99a701f0ea788916dfa4c",
       "roots": 17,
       "terraformFiles": 93,
-      "ms": 45,
+      "ms": 55,
       "passed": 227,
       "secretAttributes": 2,
       "violations": 2,
@@ -827,11 +830,11 @@
       "sha": "4930e0a36cdfbaebb897d247055da159d93b0a07",
       "roots": 25,
       "terraformFiles": 282,
-      "ms": 311,
-      "passed": 3460,
+      "ms": 339,
+      "passed": 3372,
       "secretAttributes": 0,
       "violations": 5,
-      "couldNotEvaluate": 254,
+      "couldNotEvaluate": 258,
       "byRule": {
         "A project IAM audit config must be declared (Cloud Audit Logs)": {
           "w": 1
@@ -843,10 +846,10 @@
           "v": 1
         },
         "IAM members must not grant access to allAuthenticatedUsers": {
-          "c": 18
+          "c": 20
         },
         "IAM members must not grant access to allUsers (public)": {
-          "c": 18
+          "c": 20
         },
         "IAM must not grant the Editor primitive role": {
           "c": 45
