@@ -2544,11 +2544,19 @@ const textsOf = (v: unknown): PolicyText[] => toStrList(v).map(writtenText)
  * The values of a `Principal` field, flattened into a list (a bare `"*"` →
  * `["*"]`; `{ "AWS": "*" }` → `["*"]`; `{ "AWS": ["arn:...", "*"] }` →
  * `["arn:...", "*"]`).
+ *
+ * By itself, AWS takes only `*`: what it makes of any other text is not known.
+ * When the provider makes a document of others (`reread`), it reads any text
+ * there as `*`, whatever it says, and writes `*`.
  */
-const principalsIn = (p: unknown): PolicyText[] =>
-  p && typeof p === 'object' && !Array.isArray(p)
-    ? Object.values(p).flatMap(textsOf)
-    : textsOf(p)
+const principalsIn =
+  (reread: boolean) =>
+  (p: unknown): PolicyText[] =>
+    typeof p === 'string'
+      ? [reread || p === '*' ? '*' : NOT_KNOWN]
+      : p && typeof p === 'object' && !Array.isArray(p)
+        ? Object.values(p).flatMap(textsOf)
+        : textsOf(p)
 
 /** Whether a text of a policy is, or may be, `*`. */
 const mayBeAll = (text: PolicyText): boolean =>
@@ -2618,8 +2626,11 @@ function jsonConditions([condition, ...more]: unknown[]): Pick<
     : { conditions }
 }
 
-/** One statement of a JSON policy. */
-function jsonStatement(so: unknown): PolicyStatement {
+/**
+ * One statement of a JSON policy. `reread`: the provider reads it again, as it
+ * does when it makes a document of others.
+ */
+function jsonStatement(so: unknown, reread: boolean): PolicyStatement {
   // Of two names for one field that differ only in capital letters, the
   // provider keeps the last.
   // What AWS does with them is not known.
@@ -2642,7 +2653,7 @@ function jsonStatement(so: unknown): PolicyStatement {
     resources: field('resource', textsOf),
     // An item of it is there, whatever it says.
     notActions: field('notaction', toStrList),
-    principals: field('principal', principalsIn),
+    principals: field('principal', principalsIn(reread)),
     notPrincipals: field('notprincipal', notPrincipalsIn),
     ...jsonConditions(under(so, 'condition')),
   }
@@ -3005,7 +3016,9 @@ export function buildDataPolicies(
       textsIn(block, argument, own)
         .filter((text) => text !== '')
         .map((t) => (typeof t === 'string' ? t : t.expr))
-        .map((text) => policyFromText(text, documentOf, moduleOutputPolicies))
+        .map((text) =>
+          policyFromText(text, documentOf, moduleOutputPolicies, true),
+        )
         .map((p) => (p.kind === 'parsed' ? p.statements : [ANY_STATEMENT])),
     )
     reading--
@@ -3067,11 +3080,15 @@ export function buildModuleOutputPolicies(
  * reference to a `data "aws_iam_policy_document"` of the same module, or to an
  * output of a module that it calls. Anything else (`var.x`, `local.x`,
  * `jsonencode(var.x)`, malformed input) is `unresolved` (=> "could not evaluate").
+ * `reread`: the provider reads the JSON again, as it does when it makes a
+ * document of others. It does not reach a document or a module's output that
+ * the text names: each is read once, by itself, and kept.
  */
 function policyFromText(
   raw: string,
   documentOf: (name: string) => PolicyInfo | undefined,
   moduleOutputPolicies?: Map<string, PolicyInfo>,
+  reread = false,
 ): PolicyInfo {
   const document = DATA_POLICY_REF.exec(raw)
   if (document) return documentOf(document[1]!) ?? { kind: 'unresolved' }
@@ -3111,7 +3128,10 @@ function policyFromText(
   const statements: unknown[] = [list ?? []].flat()
   return [doc, ...statements].some(hasUnknownName)
     ? { kind: 'unresolved' }
-    : { kind: 'parsed', statements: statements.map(jsonStatement) }
+    : {
+        kind: 'parsed',
+        statements: statements.map((s) => jsonStatement(s, reread)),
+      }
 }
 
 /** The policy of a block: what its `policy` is, or, for a document, the block. */

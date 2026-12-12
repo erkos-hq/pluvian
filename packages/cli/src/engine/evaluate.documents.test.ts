@@ -308,7 +308,7 @@ module "m" {
 
 describe('the documents that one is made of', () => {
   const json = (actions: string, sid = '') =>
-    `jsonencode({ Statement = [{ ${sid && `Sid = "${sid}", `}Effect = "Allow", Action = ${actions}, Principal = ${actions} }] })`
+    `jsonencode({ Statement = [{ ${sid && `Sid = "${sid}", `}Effect = "Allow", Action = ${actions}, Principal = { AWS = ${actions} } }] })`
   const READ_SID = statement(`sid = "a"\n${READ}`)
 
   it.each([
@@ -493,7 +493,7 @@ describe('the documents that one is made of', () => {
       'jsonencode({ Statement = { Effect = "Allow", Action = "a" == "b" ? "a" : "*", Principal = "a" == "b" ? "a" : "*" } })',
     ],
     [
-      'jsonencode({ Statement = { Effect = "Allow", Action = "%{ if true }*%{ endif }", Principal = "%{ if true }*%{ endif }" } })',
+      'jsonencode({ Statement = { Effect = "Allow", Action = "%{ if true }*%{ endif }", Principal = { AWS = "%{ if true }*%{ endif }" } } })',
     ],
     ['jsonencode({ Statement = { Effect = "Allow", (var.none) = "*" } })'],
     ['jsonencode({ Statement = { Effect = "Allow", "${var.none}" = "*" } })'],
@@ -542,7 +542,7 @@ describe('the documents that one is made of', () => {
       'jsonencode({ Statement = [] == [] ? [] : [{ Effect = "Allow", Action = "*", Principal = "*" }] })',
     ],
     [
-      '"{\\"Statement\\":{\\"Effect\\":\\"Allow\\",\\"Action\\":\\"%{ if true }*%{ endif }\\",\\"Principal\\":\\"%{ if true }*%{ endif }\\"}}"',
+      '"{\\"Statement\\":{\\"Effect\\":\\"Allow\\",\\"Action\\":\\"%{ if true }*%{ endif }\\",\\"Principal\\":{\\"AWS\\":\\"%{ if true }*%{ endif }\\"}}}"',
     ],
   ])(
     'are not known where the text is more than it says: %s',
@@ -1445,5 +1445,100 @@ EOF
   it('does not make an action public', async () => {
     const files = root(document(statement(READ + notPrincipals(`[${OWNER}]`))))
     expect(await says('wildcard', files)).toBe('passed')
+  })
+})
+
+describe('a `Principal` text by itself', () => {
+  // By itself, AWS takes only `*`. When the provider makes a document of
+  // others, it reads any text there as `*`, whatever it says, and writes `*`.
+  const OWNER = '"arn:aws:iam::123456789012:root"'
+  const json = (principal: string) =>
+    `jsonencode({ Statement = { Effect = "Allow", Action = "s3:GetObject", Principal = ${principal} } })`
+  const resource = (policy: string) => ({
+    'env/main.tf': `${variable('none')}resource "aws_s3_bucket_policy" "p" {\n  policy = ${policy}\n}\n`,
+  })
+  const madeOf = async (policy: string) => {
+    const answers = []
+    for (const argument of [
+      'source_policy_documents',
+      'override_policy_documents',
+    ])
+      answers.push(
+        await says(
+          'public',
+          root(variable('none'), document(`${argument} = [${policy}]`)),
+        ),
+      )
+    for (const argument of ['source_json', 'override_json'])
+      answers.push(
+        await says(
+          'public',
+          root(variable('none'), document(`${argument} = ${policy}`)),
+        ),
+      )
+    return answers
+  }
+
+  it.each([
+    ['"*"', 'violation', 'violation'],
+    [OWNER, 'unknown', 'violation'],
+    ['""', 'unknown', 'violation'],
+    ['" * "', 'unknown', 'violation'],
+    ['"%{ if true }*%{ endif }"', 'unknown', 'violation'],
+    ['"%{ if true }arn%{ endif }"', 'unknown', 'violation'],
+    // Not by itself.
+    [`{ AWS = ${OWNER} }`, 'passed', 'passed'],
+    ['{ AWS = "*" }', 'violation', 'violation'],
+    [`[${OWNER}]`, 'passed', 'passed'],
+    // What it is is not known, and with it the whole policy.
+    ['var.none', 'unknown', 'unknown'],
+    ['"${var.none}"', 'unknown', 'unknown'],
+  ])(
+    'is read as AWS reads it, and as the provider reads it again: Principal = %s',
+    async (value, alone, ofOthers) => {
+      const policy = json(value)
+      expect([value, await says('public', resource(policy))]).toEqual([
+        value,
+        alone,
+      ])
+      expect([value, await madeOf(policy)]).toEqual([
+        value,
+        [ofOthers, ofOthers, ofOthers, ofOthers],
+      ])
+    },
+  )
+
+  it('is read so in a JSON text', async () => {
+    const text = `<<EOT\n{"Statement":{"Effect":"Allow","Action":"s3:GetObject","Principal":${OWNER}}}\nEOT\n`
+    expect(await says('public', resource(text))).toBe('unknown')
+    expect(await madeOf(text)).toEqual([
+      'violation',
+      'violation',
+      'violation',
+      'violation',
+    ])
+  })
+
+  it('stays `*` in a document made of one made of others', async () => {
+    const files = root(
+      document(`source_policy_documents = [${json(OWNER)}]`, 'e'),
+      document(
+        'source_policy_documents = [data.aws_iam_policy_document.e.json]',
+      ),
+    )
+    expect(await says('public', files)).toBe('violation')
+  })
+
+  // A module's output is read as a policy by itself, before it is known that
+  // the provider reads it again.
+  it('is not known in the output of a module, in a document made of others', async () => {
+    const files = {
+      'env/main.tf':
+        'module "m" {\n  source = "../m"\n}\n' +
+        document('source_policy_documents = [module.m.json]') +
+        USE,
+      'm/main.tf': `output "json" {\n  value = ${json(OWNER)}\n}\n`,
+    }
+    expect(await says('public', files)).toBe('unknown')
   })
 })

@@ -9,6 +9,44 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.5.2 (unreleased)
+
+### Fixed — a bare `Principal` text in a document made of others passed `denyPublicPrincipal`
+
+When the AWS provider makes an `aws_iam_policy_document` of other documents
+(`source_policy_documents`, `override_policy_documents`, `source_json` or `override_json`), it
+reads a `Principal` that is a text by itself as `*`, whatever the text says, and writes
+`"Principal": "*"`. pluvian read it as the text, so this document passed, although its policy lets
+everyone read the bucket. It is a violation now:
+
+```hcl
+data "aws_iam_policy_document" "bucket" {
+  source_policy_documents = [jsonencode({
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "s3:GetObject"
+      Resource  = "arn:aws:s3:::reports/*"
+      Principal = "arn:aws:iam::123456789012:root"
+    }]
+  })]
+}
+```
+
+The message is the one for `*`, which is what the provider writes: `Allow statement grants access
+to Principal "*" (public)`. To name an account there, write `Principal = { AWS = "arn:…" }`, which
+the provider keeps.
+
+These are "could not evaluate" now; they passed before:
+
+- a text by itself other than `*`, written straight into a resource's `policy`. AWS's policy
+  grammar has only `*` by itself, and what AWS makes of another text is not known;
+- such a text in a module's output that a document is made of. pluvian reads the output as a
+  policy by itself, before it knows that the provider reads it again.
+
+**Before you upgrade:** a check can newly fail on `denyPublicPrincipal` for a document made of
+others. On the 26 public repositories pluvian is measured on, no finding changed: none writes a
+`Principal` text other than `*` by itself.
+
 ## 2.5.1
 
 A correctness release of fixes only: verdicts move in both directions, so read **Before you

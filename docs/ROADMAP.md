@@ -2078,15 +2078,21 @@ How to read them on `main`:
     and an empty list. Left, OPEN, INFO: `" * "` under a type counts as a
     principal, as in `Principal` (by itself, it is not known); AWS takes no
     such principal, as far as is known.
-  - **A `Principal` text by itself in a document made of others** — OPEN, a
-    **silent false pass** (pre-existing; security gate, round 2 of the
+  - ✅ **A `Principal` text by itself in a document made of others** — DONE
+    (2.5.2; `principalsIn` and `policyFromText`'s `reread`, `normalize.ts`). A
+    silent false pass (pre-existing; security gate, round 2 of the
     `NotPrincipal` fix). The provider reads any text by itself as `*`
     (`UnmarshalJSON` of the principal set, `policy_model.go`), so a source or
-    override document with `Principal = "arn:…"` is public. pluvian reads it as
-    that ARN, and `denyPublicPrincipal` passes; `requireSslOnlyPolicy` reads a
-    `Deny` with it as not for everyone. Written straight into a resource's
-    policy, AWS takes no such text. Fix: read it as `*` in a document made of
-    others, or as not known anywhere.
+    override document with `Principal = "arn:…"` is public; pluvian read it as
+    that ARN, and `denyPublicPrincipal` passed. It is `*` now in the four
+    arguments of a document made of others. Written straight into a resource's
+    policy, where AWS's grammar has only `*` by itself, any other text is
+    could-not-evaluate, and so is one in a module's output, which pluvian reads
+    before it knows that a document is made of it. (`requireSslOnlyPolicy`
+    reads no principal: see the item on a `Deny` that denies only a part.)
+    Left, OPEN, INFO: a `NotPrincipal` text by itself stays could-not-evaluate
+    in a document made of others, where the provider makes it `*`, which leaves
+    no one.
   - **No rule reads `assume_role_policy`** — OPEN, a **silent false pass**. A rule
     on `aws_iam_role` with `denyPublicPrincipal` passes whatever its trust policy
     says, although a comment in `vocabulary/aws.ts` says it can be governed. Only
