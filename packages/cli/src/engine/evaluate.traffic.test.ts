@@ -888,7 +888,7 @@ describe('an entry for all traffic in a network ACL', () => {
       ],
       [
         on('"0.0.0.0"', '"10.0.0.0"'),
-        { no: 10, source: 'cidr_block = "${given}/0"' },
+        { no: 10, source: `cidr_block = "\${given}/0"` },
       ],
     ] as [string, Entry, string[]?][]) {
       const within = (hcl: string, by: string) =>
