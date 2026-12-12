@@ -870,3 +870,15 @@ REST update verbs — the rulesets API is PUT-based.
   **KEEP:** run the dogfood at each merge since the last release in a scratch worktree (one
   `npm ci` serves while the lockfile does not change) and compare neighbours: each move then has
   its fix, and its CHANGELOG entry gives the reason.
+
+## 2026-12-11 — engine — what a note says a rule reads is a lead, not a fact
+
+- **AVOID:** writing a test from what a ROADMAP item says a rule reads. The item on a `Principal`
+  text by itself said `requireSslOnlyPolicy` reads a `Deny` with it as not for everyone; that rule
+  reads no principal, and the test written from the note failed for that reason.
+  **KEEP:** find every reader of the field in the evaluator first (`isForEveryone` has one user,
+  `denyPublicPrincipal`), then write the test and the note.
+- **AVOID:** a test helper that writes one value into two fields (`Action = x, Principal = x`).
+  With `"s3:GetObject"`, its "closed" policy had a `Principal` text by itself, which the provider
+  makes `*`, so tests leaned on a reading that Terraform does not make.
+  **KEEP:** write each field as real code writes it (`Principal = { AWS = x }`).
