@@ -11,6 +11,37 @@ whether re-reading their spec is warranted.
 
 ## 2.5.2 (unreleased)
 
+### Fixed — the policy rules did not read an OpenSearch domain's `access_policies`
+
+`denyPublicPrincipal`, `denyIamWildcard` and `requireSslOnlyPolicy` read a resource's `policy`.
+Six resource types have their IAM policy under another name, so a rule on one of them passed
+whatever that policy said, a domain open to everyone too:
+
+```hcl
+resource "aws_opensearch_domain" "logs" {
+  domain_name     = "logs"
+  access_policies = data.aws_iam_policy_document.everyone.json
+}
+```
+
+They read it there now, as they read a `policy`:
+
+- `access_policies` of `aws_opensearch_domain` and `aws_opensearch_domain_policy`;
+- `access_policy` of `aws_cloudwatch_log_destination_policy`;
+- `policy_document` of `aws_cloudwatch_log_resource_policy`, and of
+  `aws_codeartifact_domain_permissions_policy` and
+  `aws_codeartifact_repository_permissions_policy`.
+
+No preset has these rules on these types. A rule of your own that does may now find a violation,
+or say "could not evaluate" where the policy is not known. `denyPublicPrincipal` does not read a
+statement's `Condition`, here as for any policy, nor what else limits who can reach a domain: a
+domain open to `Principal "*"` from some addresses only (`aws:SourceIp`) is a violation, and so
+is the open policy of a domain in a VPC or with fine-grained access control.
+`requireSslOnlyPolicy` fails a policy without a `Deny` of HTTP; a domain enforces HTTPS with
+`domain_endpoint_options` instead (`cisAws`'s `opensearch-enforce-https`). The `policy_document`
+of an `aws_cloudwatch_log_account_policy` or an `aws_cloudwatch_log_data_protection_policy` is no
+IAM policy, and the `content` of an `aws_organizations_policy` is no grant: neither is read.
+
 ### Fixed — a role's `inline_policy` blocks passed "IAM roles must not have inline policies"
 
 `coreSecurity`'s `iam-role-no-inline-policy` (a warning) flags a role that an

@@ -3314,8 +3314,25 @@ function rolePolicy(
 }
 
 /**
- * The policy of a block: what its `policy` is, those of a role, or, for a
- * document, the block.
+ * The argument with the IAM policy of a resource, where it is not `policy`, as
+ * the provider's documentation of each has it. Not an argument of another
+ * grammar, such as the `policy_document` of an
+ * `aws_cloudwatch_log_account_policy`, or one that is no grant, such as the
+ * `content` of an `aws_organizations_policy`. (A `policy` of another grammar,
+ * as an `aws_opensearchserverless_access_policy` has, is still read as one.)
+ */
+const POLICY_ARGUMENT: ReadonlyMap<string, string> = new Map([
+  [AwsResource.OpensearchDomain, 'access_policies'],
+  [AwsResource.OpensearchDomainPolicy, 'access_policies'],
+  [AwsResource.CloudwatchLogDestinationPolicy, 'access_policy'],
+  [AwsResource.CloudwatchLogResourcePolicy, 'policy_document'],
+  [AwsResource.CodeartifactDomainPermissionsPolicy, 'policy_document'],
+  [AwsResource.CodeartifactRepositoryPermissionsPolicy, 'policy_document'],
+])
+
+/**
+ * The policy of a block: what its `policy` is (or its argument of another name,
+ * `POLICY_ARGUMENT`), those of a role, or, for a document, the block.
  */
 function policyOf(
   type: string,
@@ -3332,7 +3349,8 @@ function policyOf(
       : undefined
   if (type === 'aws_iam_role')
     return block ? rolePolicy(block, scope, read) : undefined
-  if (type !== 'data.aws_iam_policy_document') return read(block?.policy)
+  if (type !== 'data.aws_iam_policy_document')
+    return read(block?.[POLICY_ARGUMENT.get(type) ?? 'policy'])
   const document = documentOf(name)
   // One without a statement is not about anything.
   return document?.kind === 'parsed' && document.statements.length === 0

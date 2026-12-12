@@ -2128,11 +2128,35 @@ How to read them on `main`:
     on `aws_iam_role` (the trust policy and each `inline_policy`). Fix: add
     `aws_iam_role` to the rule, after a dogfood run for what its trust policies
     add.
-  - **`access_policies` of an `aws_opensearch_domain` is not read** — OPEN, a
-    **silent false pass** (pre-existing; found with the item above). The policy
-    rules read an argument named `policy`, or those of a role; a domain's access
-    policy, which can let everyone in, is `access_policies`. Fix: read it as a
-    `policy`, and look for other policy arguments of another name.
+  - ✅ **`access_policies` of an `aws_opensearch_domain` is not read** — DONE
+    (2.5.2; `POLICY_ARGUMENT`, `normalize.ts`). A silent false pass
+    (pre-existing): the policy rules read an argument named `policy`, or those
+    of a role, and passed a domain whose `access_policies` lets everyone in.
+    They read the IAM policy of the six types in the vocabulary that have it
+    under another name, as the provider's documentation of each has it:
+    `access_policies` of `aws_opensearch_domain` and
+    `aws_opensearch_domain_policy`, `access_policy` of
+    `aws_cloudwatch_log_destination_policy`, and `policy_document` of
+    `aws_cloudwatch_log_resource_policy` and the two
+    `aws_codeartifact_*_permissions_policy`. Not the `policy_document` of an
+    `aws_cloudwatch_log_account_policy` or an
+    `aws_cloudwatch_log_data_protection_policy`, which is no IAM policy, nor
+    the `content` of an `aws_organizations_policy`, which is no grant (see
+    DECISIONS). A type with such an argument that joins the vocabulary, such as
+    `aws_elasticsearch_domain` or `aws_glacier_vault`, goes in
+    `POLICY_ARGUMENT` too.
+  - **A `policy` of another grammar is read as an IAM policy** — OPEN, LOW
+    (pre-existing; gates of the item above). One that is a list (an OpenSearch
+    Serverless access or network policy) is could-not-evaluate. One without a
+    `Statement` (an OpenSearch Serverless encryption or lifecycle policy, an
+    `aws_ecr_lifecycle_policy`) has no statement: it passes
+    `denyPublicPrincipal` and `denyIamWildcard`, which is right, as it grants
+    nothing to a principal, and fails `requireSslOnlyPolicy`, a false violation
+    where a rule of the user's own puts it (no preset does). No condition reads
+    a network policy's `AllowFromPublic`, and the policy rules find no policy,
+    and pass, on a type that grants access without one (`aws_lambda_permission`
+    with `principal = "*"`). Fix: could-not-evaluate for the three rules on a
+    type whose `policy` is of another grammar.
   - **`requireSslOnlyPolicy` takes a `Deny` that denies only a part** — OPEN, a
     **silent false pass** (pre-existing). A `Deny` of HTTP passes the rule when it
     names only one action (`s3:GetObject`), only one principal, has a
