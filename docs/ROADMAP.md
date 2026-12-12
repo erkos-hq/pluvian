@@ -1416,8 +1416,10 @@ own-the-WASM future mitigation.
   says so). An override that changes a network rule is could-not-evaluate in all
   three clouds, for what it leaves out (Azure and GCP since 2.5.1). Still a
   **silent false pass**: an override that only gives a Google firewall other
-  `source_ranges`, as it has no `allow` block. Fix: merge override blocks into
-  their originals before normalizing.
+  `source_ranges`, as it has no `allow` block. Since 2.5.2 an `aws_iam_role` too:
+  an override that closes its trust policy or an `inline_policy` leaves a false
+  violation on the original (an open one is still found, on one of the two).
+  Fix: merge override blocks into their originals before normalizing.
 - **SARIF and JSON output keep control characters** — OPEN, pre-existing
   (step 8e2's security gate). `JSON.stringify` escapes only C0 characters;
   C1, DEL, bidirectional controls, U+2028 and tag characters in a resource
@@ -2093,11 +2095,28 @@ How to read them on `main`:
     Left, OPEN, INFO: a `NotPrincipal` text by itself stays could-not-evaluate
     in a document made of others, where the provider makes it `*`, which leaves
     no one.
-  - **No rule reads `assume_role_policy`** — OPEN, a **silent false pass**. A rule
-    on `aws_iam_role` with `denyPublicPrincipal` passes whatever its trust policy
-    says, although a comment in `vocabulary/aws.ts` says it can be governed. Only
-    `policy` is read (`policyOf`). Fix: read it too; a role with both has two.
-    The same is so for the `inline_policy` blocks of an `aws_iam_role`.
+  - ✅ **No rule reads `assume_role_policy`** — DONE (2.5.2; `rolePolicy`,
+    `normalize.ts`). A silent false pass: a rule on `aws_iam_role` with
+    `denyPublicPrincipal` passed whatever its trust policy said, although a
+    comment in `vocabulary/aws.ts` says it can be governed, and the same was so
+    for its `inline_policy` blocks. The three policy rules now read the trust
+    policy and each `inline_policy` (written or `dynamic`) as one list of
+    statements; one that is not known is a statement that may be anything, and
+    one of a block that may not be there may not be. Left, OPEN, LOW,
+    could-not-evaluate: a `dynamic "inline_policy"` with a known `for_each`,
+    whose values are not put into a `jsonencode` there; and a trust policy that
+    the caller of a module gives (`var.trust`), as for a resource's `policy`.
+  - **`iam-role-no-inline-policy` does not see `inline_policy` blocks** — OPEN, a
+    **silent false pass** in `coreSecurity` (`Warn`; found with the item above).
+    The rule is `denyIfAssociated(IamRolePolicy, Role)`: it finds an
+    `aws_iam_role_policy` that names the role, and passes a role whose inline
+    policies are its own `inline_policy` blocks. Fix: count those too, but not
+    `inline_policy {}`, which says the role has none.
+  - **`access_policies` of an `aws_opensearch_domain` is not read** — OPEN, a
+    **silent false pass** (pre-existing; found with the item above). The policy
+    rules read an argument named `policy`, or those of a role; a domain's access
+    policy, which can let everyone in, is `access_policies`. Fix: read it as a
+    `policy`, and look for other policy arguments of another name.
   - **`requireSslOnlyPolicy` takes a `Deny` that denies only a part** — OPEN, a
     **silent false pass** (pre-existing). A `Deny` of HTTP passes the rule when it
     names only one action (`s3:GetObject`), only one principal, has a

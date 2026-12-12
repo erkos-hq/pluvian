@@ -20,12 +20,12 @@ const RULES = {
   ssl: () => rule().requireSslOnlyPolicy(),
 }
 
-/** What a rule says of the bucket policies in the root `env`. */
-async function says(
+/** The report of a rule on the bucket policies in the root `env`. */
+async function reportOf(
   about: keyof typeof RULES,
   files: Record<string, string>,
   type: AwsResource | DataResource = AwsResource.S3BucketPolicy,
-): Promise<Answer> {
+) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-documents-'))
   made.push(dir)
   for (const [file, text] of Object.entries(files)) {
@@ -35,7 +35,16 @@ async function says(
   const r = await parseTf(path.join(dir, 'env'), dir)
   if (!r.ok) throw new Error(JSON.stringify(r.error))
   const valid = RULES[about]().resource(type).message('m').validate(0)
-  const report = evaluate([(valid as { value: Rule }).value], r.value.resources)
+  return evaluate([(valid as { value: Rule }).value], r.value.resources)
+}
+
+/** What a rule says of the bucket policies in the root `env`. */
+async function says(
+  about: keyof typeof RULES,
+  files: Record<string, string>,
+  type: AwsResource | DataResource = AwsResource.S3BucketPolicy,
+): Promise<Answer> {
+  const report = await reportOf(about, files, type)
   if (report.violations.length > 0) return 'violation'
   return report.couldNotEvaluate.length > 0 ? 'unknown' : 'passed'
 }
@@ -1540,5 +1549,183 @@ describe('a `Principal` text by itself', () => {
       'm/main.tf': `output "json" {\n  value = ${json(OWNER)}\n}\n`,
     }
     expect(await says('public', files)).toBe('unknown')
+  })
+})
+
+describe('the policies of an `aws_iam_role`', () => {
+  // Its trust policy, `assume_role_policy`, says who may take the role; each of
+  // its `inline_policy` blocks says what the role may do.
+  const OWNER = '"arn:aws:iam::123456789012:root"'
+  const trust = (principal: string) =>
+    `jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = ${principal} }] })`
+  const grant = (action: string) =>
+    `jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ${action}, Resource = "*" }] })`
+  const CLOSED = trust(`{ AWS = ${OWNER} }`)
+  const inline = (policy: string) =>
+    `  inline_policy {\n    name = "a"\n    policy = ${policy}\n  }\n`
+  const role = (body: string, more = '') => ({
+    'env/main.tf': `${variable('none')}${more}resource "aws_iam_role" "r" {\n  name = "r"\n${body}}\n`,
+  })
+  const of = (
+    about: 'wildcard' | 'public' | 'ssl',
+    files: Record<string, string>,
+  ) => says(about, files, AwsResource.IamRole)
+
+  it.each([
+    ['{ AWS = "*" }', 'violation'],
+    [`{ AWS = [${OWNER}, "*"] }`, 'violation'],
+    [`{ AWS = ${OWNER} }`, 'passed'],
+    ['{ Service = "lambda.amazonaws.com" }', 'passed'],
+    [
+      '{ Federated = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }',
+      'passed',
+    ],
+    ['{ AWS = var.none }', 'unknown'],
+  ])('reads the trust policy: Principal = %s', async (principal, expected) => {
+    const files = role(`  assume_role_policy = ${trust(principal)}\n`)
+    expect([principal, await of('public', files)]).toEqual([
+      principal,
+      expected,
+    ])
+  })
+
+  // As for a bucket policy, a condition does not make `*` less than everyone.
+  it('does not read a condition of the trust policy', async () => {
+    const files = role(
+      '  assume_role_policy = jsonencode({ Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { AWS = "*" }, Condition = { StringEquals = { "aws:PrincipalOrgID" = "o-abc" } } }] })\n',
+    )
+    expect(await of('public', files)).toBe('violation')
+  })
+
+  it('reads a trust policy made by a document', async () => {
+    const made = (identifiers: string) =>
+      role(
+        '  assume_role_policy = data.aws_iam_policy_document.d.json\n',
+        document(
+          statement(`actions = ["sts:AssumeRole"]\n${principals(identifiers)}`),
+        ),
+      )
+    expect(await of('public', made('["*"]'))).toBe('violation')
+    expect(await of('public', made(`[${OWNER}]`))).toBe('passed')
+  })
+
+  it('reads a trust policy in a JSON text', async () => {
+    const files = role(
+      `  assume_role_policy = <<EOF\n{"Statement":[{"Effect":"Allow","Action":"sts:AssumeRole","Principal":{"AWS":"*"}}]}\nEOF\n`,
+    )
+    expect(await of('public', files)).toBe('violation')
+  })
+
+  it.each([
+    ['var.none'],
+    ['file("trust.json")'],
+    [`var.none ? ${trust('{ AWS = "*" }')} : ${CLOSED}`],
+  ])('does not know a trust policy it cannot read: %s', async (value) => {
+    const files = role(`  assume_role_policy = ${value}\n`)
+    expect(await of('public', files)).toBe('unknown')
+    expect(await of('wildcard', files)).toBe('unknown')
+  })
+
+  // One policy that is sure to be there is kept as it is.
+  it('says which is not known', async () => {
+    const reasons = async (body: string) =>
+      (
+        await reportOf('public', role(body), AwsResource.IamRole)
+      ).couldNotEvaluate.map((f) => f.reason)
+    expect(await reasons('  assume_role_policy = var.none\n')).toEqual([
+      expect.stringMatching(/^policy is not statically resolvable/),
+    ])
+    expect(
+      await reasons(
+        `  assume_role_policy = var.none\n${inline(grant('"s3:GetObject"'))}`,
+      ),
+    ).toEqual([
+      expect.stringMatching(/^a statement of the policy is not statically/),
+    ])
+  })
+
+  it('reads each `inline_policy`', async () => {
+    const withPolicies = (...policies: string[]) =>
+      role(`  assume_role_policy = ${CLOSED}\n${policies.map(inline).join('')}`)
+    expect(await of('wildcard', withPolicies(grant('"*"')))).toBe('violation')
+    expect(await of('wildcard', withPolicies(grant('"s3:GetObject"')))).toBe(
+      'passed',
+    )
+    expect(
+      await of('wildcard', withPolicies(grant('"s3:GetObject"'), grant('"*"'))),
+    ).toBe('violation')
+    expect(await of('wildcard', withPolicies('var.none'))).toBe('unknown')
+    expect(await of('wildcard', withPolicies('var.none', grant('"*"')))).toBe(
+      'violation',
+    )
+    // None of them is about a principal.
+    expect(await of('public', withPolicies(grant('"*"')))).toBe('passed')
+  })
+
+  it('reads the trust policy beside an `inline_policy` it cannot read', async () => {
+    const files = (principal: string) =>
+      role(`  assume_role_policy = ${trust(principal)}\n${inline('var.none')}`)
+    expect(await of('public', files('{ AWS = "*" }'))).toBe('violation')
+    expect(await of('public', files(`{ AWS = ${OWNER} }`))).toBe('unknown')
+  })
+
+  // An `inline_policy` with nothing in it says the role has none.
+  it.each([['  inline_policy {}\n'], [inline('null')]])(
+    'reads an `inline_policy` without a policy as none: %s',
+    async (block) => {
+      const files = role(`  assume_role_policy = ${CLOSED}\n${block}`)
+      expect(await of('wildcard', files)).toBe('passed')
+    },
+  )
+
+  // Its caller's text is not read as a policy, as for a resource's `policy`.
+  it('does not know a trust policy that the caller of its module gives', async () => {
+    const files = (given: string) => ({
+      'env/main.tf': `module "m" {\n  source = "../m"\n  trust = ${given}\n}\n`,
+      'm/main.tf':
+        'variable "trust" {}\nresource "aws_iam_role" "r" {\n  assume_role_policy = var.trust\n}\n',
+    })
+    expect(await of('public', files(trust('{ AWS = "*" }')))).toBe('unknown')
+    expect(await of('public', files(CLOSED))).toBe('unknown')
+  })
+
+  it('reads an `inline_policy` made by a `dynamic` block', async () => {
+    const made = (forEach: string) =>
+      role(
+        `  assume_role_policy = ${CLOSED}\n  dynamic "inline_policy" {\n    for_each = ${forEach}\n    content {\n      name = "a"\n      policy = inline_policy.value\n    }\n  }\n`,
+      )
+    expect(await of('wildcard', made('var.none'))).toBe('unknown')
+    expect(await of('wildcard', made('[]'))).toBe('passed')
+    // One that may not be there may not grant what it says.
+    const maybe = (policy: string) =>
+      role(
+        `  assume_role_policy = ${CLOSED}\n  dynamic "inline_policy" {\n    for_each = var.none\n    content {\n      name = "a"\n      policy = ${policy}\n    }\n  }\n`,
+      )
+    expect(await of('wildcard', maybe(grant('"*"')))).toBe('unknown')
+    expect(await of('wildcard', maybe(grant('"s3:GetObject"')))).toBe('passed')
+    // An element without a `policy` is not read as none.
+    const files = role(
+      `  assume_role_policy = ${CLOSED}\n  dynamic "inline_policy" {\n    for_each = [{ name = "a" }]\n    content {\n      name = inline_policy.value.name\n      policy = inline_policy.value.policy\n    }\n  }\n`,
+    )
+    expect(await of('wildcard', files)).toBe('unknown')
+  })
+
+  it('reads all of them for a rule that asks for a `Deny` of HTTP', async () => {
+    const files = role(`  assume_role_policy = ${CLOSED}\n`)
+    expect(await of('ssl', files)).toBe('violation')
+    const denyHttp =
+      'jsonencode({ Statement = [{ Effect = "Deny", Action = "*", Resource = "*", Condition = { Bool = { "aws:SecureTransport" = "false" } } }] })'
+    const denied = role(`  assume_role_policy = ${CLOSED}\n${inline(denyHttp)}`)
+    expect(await of('ssl', denied)).toBe('passed')
+  })
+
+  // The policy of an `aws_iam_role_policy` is its own `policy`, as before.
+  it('does not read an `aws_iam_role_policy` as a role', async () => {
+    const files = {
+      'env/main.tf': `resource "aws_iam_role_policy" "p" {\n  role = "r"\n  policy = ${grant('"*"')}\n}\n`,
+    }
+    expect(await says('wildcard', files, AwsResource.IamRolePolicy)).toBe(
+      'violation',
+    )
   })
 })

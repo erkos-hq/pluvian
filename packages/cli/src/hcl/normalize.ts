@@ -3134,19 +3134,64 @@ function policyFromText(
       }
 }
 
-/** The policy of a block: what its `policy` is, or, for a document, the block. */
+/** A policy that is there, and not known. */
+const UNKNOWN_POLICY: PolicyInfo = { kind: 'unresolved' }
+
+/**
+ * The policies of a role as one: its trust policy (`assume_role_policy`) and
+ * each of its `inline_policy` blocks, written or made by a `dynamic` one. A rule
+ * asks of each statement, so one list of them all is enough. One that is not
+ * known may be any statement; one of a block that may not be there may not be.
+ */
+function rolePolicy(
+  block: Record<string, unknown>,
+  scope: Scope,
+  read: (text: unknown) => PolicyInfo | undefined,
+): PolicyInfo | undefined {
+  const policies = [
+    { policy: read(block.assume_role_policy), maybe: false },
+    ...ruleBlocks(block, 'inline_policy', scope, () => true).flatMap(
+      ({ content, maybe }) =>
+        // `inline_policy {}` says the role has none.
+        Object.hasOwn(content, 'policy') && content.policy !== null
+          ? [{ policy: read(content.policy) ?? UNKNOWN_POLICY, maybe }]
+          : [],
+    ),
+  ].flatMap(({ policy, maybe }) => (policy ? [{ policy, maybe }] : []))
+  const [only, ...more] = policies
+  // One that is sure to be there is kept as it is: one that is not known still
+  // says that the policy is not.
+  if (!only || (more.length === 0 && !only.maybe)) return only?.policy
+  return {
+    kind: 'parsed',
+    statements: policies.flatMap(({ policy, maybe }) =>
+      policy.kind === 'parsed'
+        ? policy.statements.map((s) => (maybe ? { ...s, maybe: true } : s))
+        : [ANY_STATEMENT],
+    ),
+  }
+}
+
+/**
+ * The policy of a block: what its `policy` is, those of a role, or, for a
+ * document, the block.
+ */
 function policyOf(
   type: string,
   name: string,
   block: Record<string, unknown> | undefined,
+  scope: Scope,
   dataPolicies?: Map<string, PolicyInfo>,
   moduleOutputPolicies?: Map<string, PolicyInfo>,
 ): PolicyInfo | undefined {
   const documentOf = (document: string) => dataPolicies?.get(document)
-  if (type !== 'data.aws_iam_policy_document')
-    return typeof block?.policy === 'string'
-      ? policyFromText(block.policy, documentOf, moduleOutputPolicies)
+  const read = (text: unknown) =>
+    typeof text === 'string'
+      ? policyFromText(text, documentOf, moduleOutputPolicies)
       : undefined
+  if (type === 'aws_iam_role')
+    return block ? rolePolicy(block, scope, read) : undefined
+  if (type !== 'data.aws_iam_policy_document') return read(block?.policy)
   const document = documentOf(name)
   // One without a statement is not about anything.
   return document?.kind === 'parsed' && document.statements.length === 0
@@ -3400,7 +3445,14 @@ function normalizeOne(
     conditionalBlocks: extracted.conditionalBlocks.length
       ? extracted.conditionalBlocks
       : undefined,
-    policy: policyOf(type, name, block, dataPolicies, moduleOutputPolicies),
+    policy: policyOf(
+      type,
+      name,
+      block,
+      scope,
+      dataPolicies,
+      moduleOutputPolicies,
+    ),
     containers: containersOf(block),
     envVars: envVarsOf(type, block, scope),
     provisioners: provisionersOf(block),

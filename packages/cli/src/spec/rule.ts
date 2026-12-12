@@ -69,7 +69,7 @@ export type Condition =
   // statement with `Condition: { Bool: { "aws:SecureTransport": "false" } }`
   // (CIS AWS — S3 bucket policies should reject HTTP). Zero-arg; targets any
   // resource with a parsed `policy` attribute (S3 bucket policies, IAM
-  // policies, KMS key policies, …).
+  // policies, KMS key policies, …), or a role's policies (`policyOf`).
   | { readonly kind: 'requireSslOnlyPolicy' }
   | {
       readonly kind: 'listContains'
@@ -451,6 +451,9 @@ export class RuleBuilder {
    * statement with `Condition: { Bool: { "aws:SecureTransport": "false" } }`.
    * CIS AWS: S3 bucket policies should reject HTTP. Passes when no policy is
    * present (combine with `mustHaveAssociated` to require a policy exists).
+   * Of an `aws_iam_role`, its trust policy and `inline_policy` blocks count as
+   * one policy, and a role always has a trust policy: it fails unless one of
+   * them denies HTTP.
    */
   requireSslOnlyPolicy(): this {
     this._conditions.push({ kind: 'requireSslOnlyPolicy' })
