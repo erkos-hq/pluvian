@@ -1166,6 +1166,75 @@ own-the-WASM future mitigation.
   or parse in a worker that is replaced on failure — and give the
   extension's check a time limit that reports a failure instead of waiting
   forever.
+- ✅ **The editor kept the rules it first read from `.pluvian/spec.ts`** —
+  DONE (2.5.3; `moduleCache: false` in `spec/load.ts`). Found by a user's
+  test of `.approvers(…)`: a third approver added to the spec did not show
+  in the extension's diagnostic. The spec loader used jiti's default module
+  cache, so in one process a second import of the spec returned the first.
+  The extension re-runs the check when the spec is saved (spec 11: "spec
+  edits must reflect immediately"), but kept the rules it read at startup
+  until VS Code reloaded it. The CLI was not affected: a new process for
+  each check. Each check now evaluates the spec again, and the TypeScript
+  files it imports (and a `.js` file written as an ES module, unless the
+  nearest `package.json` says `"type": "module"`); any other import (JSON,
+  `.cjs`, `.mjs`, a CommonJS `.js`, a `.js` under `"type": "module"`) goes
+  to Node's own loader, which keeps the first version (next item but one).
+  jiti evaluates the engine's `index` and presets again too, while the
+  classes and enums they re-export come from Node's cache; nothing relies on
+  their identity, as each rule is checked by its own `validate()` and enum
+  values are strings or numbers. Cost on `demo/`, in one process: a median
+  of 9.7 ms per check against 1.4 ms, and the retained heap stays flat over
+  1,000 checks. From the source tree, where `@erkos/pluvian` names
+  `src/index.ts`, each check compiles the engine's source again: `npm run
+  test:corpus` went from 20 s to 79 s, and the dogfood's timings rise too.
+  The CLI calls `check()` once per run.
+- **The extension finds projects only when it starts** — OPEN, LOW
+  (extension; found with the item above). `discoverProjects` runs once, in
+  `activate` (`extension.ts`). A `pluvian.json` created later re-runs the
+  projects the extension already has, but the new project is checked only
+  after VS Code reloads the window; one deleted stays on the list until
+  then. After `pluvian init` in a folder holding two projects, the editor
+  went on checking the two inner ones with their own specs, and after the
+  reload only the outer one, with its spec, since projects do not nest
+  (`discover.ts`). Nothing tells the user that either happened, nor that a
+  project inside another one is not checked with its own spec. A workspace
+  with no `pluvian.json` when the extension starts stays dormant:
+  `activate` returns before it sets up any watcher, so the `pluvian init`
+  its own message suggests changes nothing until the window reloads. A
+  folder added to the workspace is not searched either: nothing listens to
+  `onDidChangeWorkspaceFolders`. Fix: discover again when a `pluvian.json`
+  is created or deleted and when the workspace's folders change, watch for
+  `pluvian.json` in a dormant workspace too, and say in the output channel
+  when a project inside another one is not checked on its own.
+- **The spec runs inside the extension's process** — OPEN, LOW (extension;
+  found with the two items above). The extension loads `.pluvian/spec.ts` in
+  the VS Code extension host, and since 2.5.3 on every check. (1) A JSON,
+  `.cjs`, `.mjs` or CommonJS `.js` file the spec imports, or a `.js` file
+  whose nearest `package.json` says `"type": "module"`, goes to Node's own
+  loader, which keeps the first version it read until the window reloads.
+  (2) Code at a spec's top level that leaves something behind does so on
+  every check: a probe spec with one `setInterval` and one `process.on` went
+  from 4 active resources and 2 listeners to 204 and 202 over 200 checks.
+  (3) jiti caches the compiled spec, and the engine's `index` and presets,
+  in `os.tmpdir()/jiti`, and runs a cached file whose last line carries the
+  hash of its source. It uses that folder whoever made it, checking only
+  that it can write there. Where `os.tmpdir()` is shared, as `/tmp` is on
+  Linux, another local user who makes the folder first, writable by all, can
+  put a cached file there in advance or replace one, keep its last line, and
+  have the engine run it. The engine's files are the easier target: their
+  source and install path are known. `/tmp` is often emptied at boot, which
+  gives that chance again; on macOS and Windows it is per user by default.
+  (3) holds for the CLI since the loader moved to jiti; the extension now
+  meets it on every check. Fix: for (1) and (2), load the spec in a child
+  process or worker that ends with the check, at the cost of starting one.
+  For (3), in `spec/load.ts`, so the CLI has it too: jiti's cache in a
+  folder only the user can write (mode 0700, owner checked), or turned off.
+  jiti's `nativeModules: ['@erkos/pluvian']` would also keep an installed
+  engine out of that cache and bring a check on `demo/` back from about 8 ms
+  to 1 ms. It matches only a path under `node_modules/@erkos/pluvian/`, as
+  in the extension and under `npx`, not the repository's own `dist`. Node
+  then loads the engine as an ES-module import of a CommonJS file, so it
+  needs a test, in that layout, that every export reaches the spec.
 - ✅ **`eslint-plugin-security` in the lint gate** — DONE in 2.5.0 (step
   8g): the agent's description is fixed. The plugin was dropped on purpose
   with the ESLint 10 upgrade (it does not support ESLint 10, and ESLint 10

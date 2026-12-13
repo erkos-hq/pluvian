@@ -57,8 +57,68 @@ describe('importSpecModule', () => {
         '  rule().resource(AwsResource.SecurityGroup).denyIngress(Port.SSH).message("m"),\n' +
         ']\n',
     )
-    const r = await importSpecModule(specPath)
-    expect(r.ok).toBe(true)
-    if (r.ok) expect(r.value).toHaveLength(1)
+    try {
+      const r = await importSpecModule(specPath)
+      expect(r.ok).toBe(true)
+      if (r.ok) expect(r.value).toHaveLength(1)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // An editor keeps one process and imports the spec again after each save
+  // (spec 11: "spec edits must reflect immediately"). Each import reads the
+  // files as they are now: the spec, and a TypeScript file it imports, here
+  // from outside `.pluvian/` as a project's shared code may be.
+  it('reads the spec, and what it imports, again on each import', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-spec-'))
+    fs.mkdirSync(path.join(dir, '.pluvian'))
+    fs.mkdirSync(path.join(dir, 'shared'))
+    const specPath = path.join(dir, '.pluvian', 'spec.ts')
+    const whoPath = path.join(dir, 'shared', 'who.ts')
+    const writeSpec = (message: string): void =>
+      fs.writeFileSync(
+        specPath,
+        "import { rule, AwsResource, LifecycleAttribute, Effect } from '@erkos/pluvian'\n" +
+          "import { who } from '../shared/who'\n" +
+          'export const spec = [\n' +
+          '  rule()\n' +
+          '    .resource(AwsResource.DbInstance)\n' +
+          '    .mustBeTrue(LifecycleAttribute.PreventDestroy)\n' +
+          '    .onViolation(Effect.RequireApproval)\n' +
+          '    .approvers(...who)\n' +
+          `    .message('${message}'),\n` +
+          ']\n',
+      )
+    const writeWho = (approvers: string): void =>
+      fs.writeFileSync(
+        whoPath,
+        "import { Approver } from '@erkos/pluvian'\n" +
+          `export const who = [${approvers}]\n`,
+      )
+    const read = async (): Promise<unknown> => {
+      const r = await importSpecModule(specPath)
+      if (!r.ok) return r.error
+      const v = r.value[0]?.validate(0)
+      return v?.ok
+        ? { message: v.value.message, approvers: v.value.approvers }
+        : v?.error
+    }
+    try {
+      writeWho('Approver.SRE')
+      writeSpec('first')
+      expect(await read()).toEqual({ message: 'first', approvers: ['sre'] })
+
+      writeSpec('second')
+      expect(await read()).toEqual({ message: 'second', approvers: ['sre'] })
+
+      writeWho('Approver.SRE, Approver.PlatformTeam')
+      expect(await read()).toEqual({
+        message: 'second',
+        approvers: ['sre', 'platform-team'],
+      })
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

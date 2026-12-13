@@ -9,6 +9,24 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.5.3 (unreleased)
+
+### Fixed — the VS Code extension kept the rules it first read from `.pluvian/spec.ts`
+
+The extension checks a project again when its spec is saved, but it went on using the rules it
+had read when it started, until VS Code reloaded it. A rule added, removed or changed in
+`.pluvian/spec.ts`, or in a TypeScript file the spec imports, did not show in the editor: a third
+approver added to `.approvers(…)`, for one, was missing from the diagnostic. A program that calls
+`check()` had the same problem: a second call in the same process used the spec as the first call
+read it. Each check now reads the spec again, and the TypeScript files it imports. A JSON,
+`.cjs`, `.mjs` or `.js` file the spec imports may still be read only once: after you edit one,
+reload the window (**Developer: Reload Window**).
+
+**Before you upgrade:** the CLI was not affected, as each run is a new process, so no verdict
+changes in CI. In the editor a check takes a few milliseconds longer (about 8 ms on `demo/`), and
+what a spec does at its top level besides building rules (start a timer, add a listener, write a
+log line) now happens on every check instead of once.
+
 ## 2.5.2
 
 A correctness release of fixes only, all in how the rules read the policies of AWS resources.
