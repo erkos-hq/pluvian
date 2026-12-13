@@ -451,9 +451,36 @@ signing/notarization then.
 
 ## Post-release verification
 
-After a release is published, verify the zero-install promise still
-holds before considering the release complete — run the **published**
-package (via `npx`, not the local build) against repo fixtures:
+**First, wait until npm and both stores serve the new version.** A
+publish job that passed has uploaded it: its publish step ends with
+`+ @erkos/pluvian@<new-version>` (npm) or
+`Published erkos.pluvian-vscode v<new-version>` (each store). Each
+service then processes the upload before serving it (npm's log says
+the package "may take a few minutes to become available"); for 2.5.2
+all four answers below changed within about 7 minutes of the publish
+jobs. Until then the first command gives E404, the others show the
+previous version, and `npx` cannot install the new one: that is the
+wait, not a failed publish. The step is done when all four print
+`<new-version>`:
+
+```bash
+npm view @erkos/pluvian@<new-version> version --prefer-online
+npm view @erkos/pluvian dist-tags.latest --prefer-online
+curl -fsS https://open-vsx.org/api/erkos/pluvian-vscode | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version'
+(cd packages/vscode && node_modules/.bin/vsce show erkos.pluvian-vscode | awk '/Version:/{print $2; exit}')
+```
+
+`--prefer-online` makes npm ask the registry: without it npm may answer
+from the package's metadata in its local cache, fetched before the
+publish (item 4 of "Pushing the release" reads it minutes earlier). The
+Marketplace line runs the vsce the extension's lockfile pins, as
+`release.yml` does: run `npm ci --ignore-scripts` in `packages/vscode`
+first if its `node_modules` is missing. A version still missing 20
+minutes after its publish job finished: read that job's log first.
+
+Then verify the zero-install promise still holds before considering
+the release complete — run the **published** package (via `npx`, not
+the local build) against repo fixtures:
 
 ```bash
 # A violating fixture — expect the documented violation count.
@@ -476,13 +503,8 @@ violation/passed counts match the integration test's expectations —
 this proves the published package and the local build produce the same
 verdicts.
 
-**The extension** (its ID is `erkos.pluvian-vscode`). Check that both
-stores list the new version: the Marketplace, with the vsce the
-extension's lockfile pins (`cd packages/vscode && npx --no vsce show
-erkos.pluvian-vscode`; `--no` makes it fail instead of fetching the old,
-unscoped `vsce` package when `node_modules` is missing), and Open VSX
-(`curl -fsS https://open-vsx.org/api/erkos/pluvian-vscode | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version'`).
-Then install that exact version from the Marketplace
+**The extension** (its ID is `erkos.pluvian-vscode`). Install the
+version the first step found on the Marketplace
 (`code --install-extension erkos.pluvian-vscode@<new-version> --force`),
 open `demo/`, and confirm the diagnostics appear. The VSIX smoke test in
 the workflow runs the bundled engine, not the installed extension.
