@@ -37,6 +37,41 @@ describe('runCheck (real engine, real project, in-process)', () => {
     expect(outcome.ok).toBe(false)
     if (!outcome.ok) expect(outcome.error.kind).toBe('ConfigNotFound')
   })
+
+  // The extension host is one process for the whole session, and a save of
+  // the spec re-runs the check: it must use the spec as it is now (spec 11:
+  // "spec edits must reflect immediately"), not as the first run read it.
+  it('uses the spec as it is now after the spec is edited', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-vsc-'))
+    try {
+      fs.cpSync(demo, root, { recursive: true })
+      const specPath = path.join(root, '.pluvian', 'spec.ts')
+      const first = await runCheck(root)
+      expect(first.ok).toBe(true)
+      if (first.ok)
+        expect(first.report.violations[0]?.message).toBe(
+          'EFS mount targets must not be in a public subnet',
+        )
+
+      fs.writeFileSync(
+        specPath,
+        fs
+          .readFileSync(specPath, 'utf8')
+          .replace(
+            'EFS mount targets must not be in a public subnet',
+            'EFS mount targets stay out of public subnets',
+          ),
+      )
+      const second = await runCheck(root)
+      expect(second.ok).toBe(true)
+      if (second.ok)
+        expect(second.report.violations[0]?.message).toBe(
+          'EFS mount targets stay out of public subnets',
+        )
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('pinMismatch', () => {

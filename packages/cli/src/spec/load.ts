@@ -24,8 +24,22 @@ export async function importSpecModule(
     // src/index.ts under the test transpiler — extension-less so jiti picks
     // the right one). This is what makes the zero-install `npx` flow work.
     const enginePath = path.join(__dirname, '..', 'index')
+    // `moduleCache: false`: each call evaluates the spec again, and the
+    // TypeScript files it imports (and a `.js` file written as an ES module,
+    // unless the nearest `package.json` says `"type": "module"`), so it reads
+    // them as they are now. With jiti's default, a process that imported the
+    // spec twice got the first version back: the editor, which re-runs the
+    // check in one process after each save of the spec (spec 11), kept the
+    // rules it first read until it was restarted. Any other file the spec
+    // imports (JSON, `.cjs`, `.mjs`, a CommonJS `.js`, a `.js` under `"type":
+    // "module"`) goes to Node's own loader, which still keeps the first version
+    // (ROADMAP). jiti evaluates the engine's `index` and presets again too;
+    // nothing relies on the identity of the classes and enums the rules are
+    // built from, as each rule is checked by its own `validate()` and enum
+    // values are strings or numbers.
     const jiti = createJiti(__filename, {
       alias: { '@erkos/pluvian': enginePath },
+      moduleCache: false,
     })
     const mod = (await jiti.import(specPath)) as { spec?: unknown }
     const spec = mod.spec
