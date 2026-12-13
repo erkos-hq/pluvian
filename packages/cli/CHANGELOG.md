@@ -9,7 +9,13 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
-## 2.5.3 (unreleased)
+## 2.5.3
+
+A fix release for the VS Code extension, and for a program that calls `check()` more than once
+in a process: each check now reads `.pluvian/spec.ts` again. The CLI's verdicts do not change, as
+each run is a new process. No DSL vocabulary is added; the engine API, the report types and the
+`--format json` `schemaVersion` (1) are unchanged. On the 26 public repositories pluvian is
+measured on (`coreSecurity` and the cloud's CIS preset), no finding changed.
 
 ### Fixed — the VS Code extension kept the rules it first read from `.pluvian/spec.ts`
 
