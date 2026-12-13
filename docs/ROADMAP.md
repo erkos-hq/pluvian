@@ -6,14 +6,14 @@
 
 ## Status at a glance
 
-*(refreshed 2026-12-11 — 2.5.1)*
+*(refreshed 2026-12-12 — 2.5.2)*
 
 **145 rules across 8 presets** (`coreSecurity`, `cisAws`, `cisAzure`,
 `cisGcp`, `pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~1,100
 resource/data types** (1,106 measured 2026-12-04; the "~3,200" printed here
 until then was wrong — the README and resource index now generate it)
-recognized across AWS, Azure, and GCP · **2,499 unit + 631 integration
-tests** · **dogfood, measured 2026-12-11 on 2.5.1** (`coreSecurity` + the
+recognized across AWS, Azure, and GCP · **2,676 unit + 603 integration
+tests** · **dogfood, measured 2026-12-12 on 2.5.2** (`coreSecurity` + the
 cloud's CIS preset): 455 violations on 26 public Terraform repos pinned to a
 commit (344 roots), the same ones as on 2.5.0 (classified 2026-12-08) — 256
 real, 194 on resources the root never creates, 3 debatable, 2 false

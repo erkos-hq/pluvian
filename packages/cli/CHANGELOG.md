@@ -9,7 +9,14 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
-## 2.5.2 (unreleased)
+## 2.5.2
+
+A correctness release of fixes only, all in how the rules read the policies of AWS resources.
+Verdicts move toward a violation or "could not evaluate", except in a rule that requires
+an inline policy of a role, which now finds its `inline_policy` blocks (see that section): read
+**Before you upgrade** in each section. No DSL vocabulary is added; the engine API, the report
+types and the `--format json` `schemaVersion` (1) are unchanged. On the 26 public repositories
+pluvian is measured on (`coreSecurity` and the cloud's CIS preset), no finding changed.
 
 ### Fixed — the policy rules did not read an OpenSearch domain's `access_policies`
 
@@ -32,11 +39,12 @@ They read it there now, as they read a `policy`:
   `aws_codeartifact_domain_permissions_policy` and
   `aws_codeartifact_repository_permissions_policy`.
 
-No preset has these rules on these types. A rule of your own that does may now find a violation,
-or say "could not evaluate" where the policy is not known. `denyPublicPrincipal` does not read a
-statement's `Condition`, here as for any policy, nor what else limits who can reach a domain: a
-domain open to `Principal "*"` from some addresses only (`aws:SourceIp`) is a violation, and so
-is the open policy of a domain in a VPC or with fine-grained access control.
+**Before you upgrade:** no preset has these rules on these types. A rule of your own that does may
+now find a violation, or say "could not evaluate" where the policy is not known; none of the 26
+public repositories pluvian is measured on declares one of these types. `denyPublicPrincipal`
+does not read a statement's `Condition`, here as for any policy, nor what else limits who can
+reach a domain: a domain open to `Principal "*"` from some addresses only (`aws:SourceIp`) is a
+violation, and so is the open policy of a domain in a VPC or with fine-grained access control.
 `requireSslOnlyPolicy` fails a policy without a `Deny` of HTTP; a domain enforces HTTPS with
 `domain_endpoint_options` instead (`cisAws`'s `opensearch-enforce-https`). The `policy_document`
 of an `aws_cloudwatch_log_account_policy` or an `aws_cloudwatch_log_data_protection_policy` is no
@@ -73,8 +81,11 @@ as `try`, `lookup` or `one`; not a `null` inside `jsonencode(…)`, which makes 
 This holds for any rule with `denyIfAssociated(AwsResource.IamRolePolicy, AwsAttribute.Role)` or
 `mustHaveAssociated(…)` with the same two, on `AwsResource.IamRole`.
 
-**Before you upgrade:** a role with `inline_policy` blocks now gets this warning. None of the 26
-public repositories pluvian is measured on writes one, so no finding changed there.
+**Before you upgrade:** a role with `inline_policy` blocks now gets this warning. A rule with
+`mustHaveAssociated(AwsResource.IamRolePolicy, AwsAttribute.Role)`, which requires a role to have
+an inline policy, moves the other way: such a role passes where it was a violation or "could not
+evaluate", and is "could not evaluate" where every block may make none. None of the 26 public
+repositories pluvian is measured on writes an `inline_policy` block, so no finding changed there.
 
 ### Fixed — a bare `Principal` text in a document made of others passed `denyPublicPrincipal`
 
