@@ -11,11 +11,13 @@ import {
   diffVerdicts,
   toVerdicts,
   type CaseResult,
+  type Count,
 } from './verdicts'
 
 export const CORPUS_DIR = path.join(__dirname, '..', 'tests', 'corpus')
 export const FIXTURES = path.join(CORPUS_DIR, 'fixtures')
 export const BASELINE = path.join(FIXTURES, 'baseline.json')
+export const LABELS = path.join(FIXTURES, 'labels.json')
 
 export interface CorpusCase {
   readonly id: string
@@ -154,6 +156,34 @@ export function serializeBaseline(
   return `{\n${lines.join(',\n')}\n}\n`
 }
 
+/** OpenTofu's verdict per case and rule: `V`, `P`, `C` or `V|C` (scripts/oracle). */
+export type Labels = Record<string, Record<string, string>>
+
+export const readLabels = (file: string = LABELS): Labels =>
+  fs.existsSync(file) ? readJson<Labels>(file) : {}
+
+// The gate's own order, not the oracle's (scripts/oracle/classify.ts): the
+// gate reads labels as data and does not load the oracle.
+const RANK: Record<string, number> = { P: 0, C: 1, V: 2 }
+
+/** The engine's verdict on one key: a violation of any effect, then could-not-evaluate. */
+const verdictOf = (n: Count = {}): string =>
+  n.v || n.a || n.w ? 'V' : n.c ? 'C' : 'P'
+
+/**
+ * Whether a rule's label lets a move toward unsafe stand: its verdict changed,
+ * and the new one is no less than the label allows. A rule's label is the
+ * strictest of its instances', so what it allows each of them allows too. A
+ * move within one verdict (an effect, a count) is not the label's to judge.
+ */
+function labelAllows(label: string, before?: Count, after?: Count): boolean {
+  const least = Math.min(
+    ...label.split('|').map((l) => RANK[l] ?? Number.POSITIVE_INFINITY),
+  )
+  const is = verdictOf(after)
+  return verdictOf(before) !== is && (RANK[is] ?? 0) >= least
+}
+
 export interface CaseChange {
   readonly id: string
   /**
@@ -187,9 +217,15 @@ function newCase(id: string, result: CaseResult): CaseChange {
     : { id, unsafe: false, detail: 'new case, no baseline' }
 }
 
+/**
+ * Each case whose verdicts moved. A move toward unsafe on a rule with a label
+ * is judged against the label, any other against the baseline (DECISIONS
+ * 2026-12-07, "the gate criterion").
+ */
 export function compareWithBaseline(
   baseline: Baseline,
   results: ReadonlyMap<string, CaseResult>,
+  labels: Labels = {},
 ): CaseChange[] {
   const changes: CaseChange[] = []
   for (const [id, after] of results) {
@@ -198,7 +234,18 @@ export function compareWithBaseline(
       changes.push(newCase(id, after))
       continue
     }
-    const moves = diffVerdicts(before, after)
+    const moves = diffVerdicts(before, after).map((m) => {
+      const label = m.key.startsWith('(')
+        ? undefined
+        : labels[id]?.[m.key.split('|')[0] ?? '']
+      if (!label) return { ...m, label: '' }
+      const allowed = labelAllows(
+        label,
+        before.findings[m.key],
+        after.findings[m.key],
+      )
+      return { ...m, unsafe: m.unsafe && !allowed, label: ` (label ${label})` }
+    })
     if (moves.length === 0) continue
     changes.push({
       id,
@@ -206,7 +253,7 @@ export function compareWithBaseline(
       detail: moves
         .map(
           (m) =>
-            `${m.unsafe ? 'UNSAFE ' : ''}${m.key}: ${m.before} -> ${m.after}`,
+            `${m.unsafe ? 'UNSAFE ' : ''}${m.key}: ${m.before} -> ${m.after}${m.label}`,
         )
         .join('; '),
     })

@@ -59,6 +59,7 @@
     "test:integration": "vitest run tests",
     "test:corpus": "vitest run --config vitest.corpus.config.ts",
     "corpus:update": "jiti scripts/corpus.ts --update",
+    "corpus:label": "jiti scripts/corpus-label.ts",
     "dogfood": "jiti scripts/dogfood.ts",
     "coverage": "vitest run --coverage",
     "lint": "eslint .",

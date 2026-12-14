@@ -11,6 +11,7 @@ import {
   formatChanges,
   runCorpus,
   readBaseline,
+  readLabels,
   serializeBaseline,
 } from '../../scripts/corpus-lib'
 import type { CaseResult } from '../../scripts/verdicts'
@@ -179,6 +180,74 @@ describe('compareWithBaseline', () => {
     expect(compareWithBaseline({ gone: ran() }, new Map())).toEqual([
       { id: 'gone', unsafe: true, detail: 'case removed from the corpus' },
     ])
+  })
+
+  // DECISIONS 2026-12-07, "the gate criterion": a labelled rule moves toward
+  // unsafe against its label; an unlabelled one against the baseline.
+  describe('with OpenTofu labels', () => {
+    const moved = (before: C, after: C | undefined, label?: string) =>
+      compareWithBaseline(
+        { a: ran(before) },
+        run({ a: ran(after, after ? 0 : 1) }),
+        label ? { a: { 'rule-1': label } } : {},
+      )[0]
+
+    it.each([
+      ['V|C', { v: 1 }, { c: 1 }],
+      ['C', { v: 1 }, { c: 1 }],
+      ['P', { v: 1 }, undefined],
+      ['P', { c: 1 }, undefined],
+    ])('lets a rule labelled %s move from %j to %j', (label, before, after) => {
+      const change = moved(before, after, label)
+      expect(change?.unsafe).toBe(false)
+      expect(change?.detail).toContain(`(label ${label})`)
+    })
+
+    it.each([
+      ['V', { v: 1 }, { c: 1 }],
+      ['V', { v: 1 }, undefined],
+      ['V|C', { v: 1 }, undefined],
+      ['C', { c: 1 }, undefined],
+      // A label says V, C or P: a weaker effect is judged by the baseline.
+      ['V|C', { v: 1 }, { w: 1 }],
+    ])('flags a rule labelled %s that moves from %j to %j', (label, b, a) => {
+      const change = moved(b, a, label)
+      expect(change?.unsafe).toBe(true)
+      expect(change?.detail).toMatch(/^UNSAFE .*\(label /)
+    })
+
+    it('compares a rule the case has no label for with the baseline', () => {
+      const change = compareWithBaseline(
+        { a: ran({ v: 1 }) },
+        run({ a: ran({ c: 1 }) }),
+        { a: { 'rule-2': 'V|C' }, b: { 'rule-1': 'V|C' } },
+      )[0]
+      expect(change?.unsafe).toBe(true)
+      expect(change?.detail).not.toContain('label')
+    })
+
+    it('still flags checks that stop running', () => {
+      const change = compareWithBaseline(
+        { a: ran({ v: 1 }, 2) },
+        run({ a: ran({ c: 1 }) }),
+        { a: { 'rule-1': 'V|C' } },
+      )[0]
+      expect(change?.unsafe).toBe(true)
+    })
+  })
+})
+
+describe('readLabels', () => {
+  it('reads the committed labels: per case, per rule, a label', () => {
+    const labels = readLabels()
+    expect(Object.keys(labels).length).toBeGreaterThan(1000)
+    for (const rules of Object.values(labels))
+      for (const label of Object.values(rules))
+        expect(['V', 'P', 'C', 'V|C']).toContain(label)
+  })
+
+  it('reads no labels when there is no file', () => {
+    expect(readLabels(path.join(work, 'none.json'))).toEqual({})
   })
 })
 

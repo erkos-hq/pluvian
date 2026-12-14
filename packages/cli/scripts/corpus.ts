@@ -7,7 +7,8 @@
  *   npx jiti scripts/corpus.ts          only compare (exit 1 on any change)
  *
  * Recording refuses a move toward unsafe unless `--allow-unsafe` is given
- * (DECISIONS 2026-12-07, "the gate criterion").
+ * (DECISIONS 2026-12-07, "the gate criterion"): against OpenTofu's label for a
+ * rule that has one (`npm run corpus:label`), against the baseline otherwise.
  */
 import * as fs from 'fs'
 import {
@@ -17,6 +18,7 @@ import {
   formatChanges,
   loadCorpus,
   readBaseline,
+  readLabels,
   runCorpus,
   serializeBaseline,
 } from './corpus-lib'
@@ -35,7 +37,7 @@ async function main(): Promise<number> {
   const seconds = ((Date.now() - started) / 1000).toFixed(1)
   const baseline = readBaseline()
   const first = Object.keys(baseline).length === 0
-  const changes = compareWithBaseline(baseline, results)
+  const changes = compareWithBaseline(baseline, results, readLabels())
   console.log(`${corpus.cases.length} cases in ${seconds}s`)
   if (first) console.log('no baseline yet; cases that test nothing:')
   console.log(formatChanges(first ? changes.filter((c) => c.unsafe) : changes))
