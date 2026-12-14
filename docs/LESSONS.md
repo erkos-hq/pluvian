@@ -1008,3 +1008,14 @@ REST update verbs — the rulesets API is PUT-based.
   OpenTofu did as well as what the text says: after each `tofu get`, every folder in
   `.terraform/modules/modules.json` must be in the case's (`moduleOutside`), and a list that cannot
   be read counts as outside.
+
+## 2026-12-14 — corpus — CodeQL in CI judges a download the local gate passed: check before writing, install by one rename
+
+- **AVOID:** writing a download to disk and hashing the file after, and writing an install's files
+  to the paths an earlier `existsSync` checked. Semgrep, gitleaks and the three local gates passed
+  the oracle's `tools.ts`; CodeQL, which runs only in CI, raised `js/http-to-file-access` (medium)
+  and `js/file-system-race` (high) on PR #146.
+  **KEEP:** hash the bytes in memory and write them only when they match the pin (`wx`, `0600`);
+  build the install whole in a private temporary folder, its marker file last, and move it into
+  place with one `rename`. CodeQL knows no checksum: a download of pinned bytes may still raise
+  `js/http-to-file-access`, to be dismissed with the reason, not hidden.

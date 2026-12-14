@@ -23,10 +23,12 @@ that download the tools at once can each replace what the other unpacked.
 ## The tools
 
 `tools.ts` downloads OpenTofu 1.13.11 and HashiCorp's `tfcoremock` 0.6.0
-from their releases, checks each against the SHA-256 in `PINS` before
-unpacking it, and keeps them in `~/.cache/pluvian-oracle` (or
-`$PLUVIAN_ORACLE_CACHE`). The programs unpacked there are not checked again,
-so the oracle refuses a cache folder that others can write to.
+from their releases, checks each against the SHA-256 in `PINS` before it
+writes it to disk, and keeps them in `~/.cache/pluvian-oracle` (or
+`$PLUVIAN_ORACLE_CACHE`). The install is made whole in a private folder and
+moved into place in one rename, its CLI configuration last. The programs
+unpacked there are not checked again, so the oracle refuses a cache folder
+that others can write to.
 
 To move to another version:
 

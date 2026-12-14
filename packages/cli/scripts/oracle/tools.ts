@@ -71,8 +71,8 @@ export function platformOf(
   return name as Platform
 }
 
-export const sha256Of = (file: string): string =>
-  createHash('sha256').update(fs.readFileSync(file)).digest('hex')
+export const sha256Of = (bytes: Uint8Array): string =>
+  createHash('sha256').update(bytes).digest('hex')
 
 /**
  * The CLI configuration: every provider is the mock, from the cache, and no
@@ -92,19 +92,23 @@ export interface Tools {
   readonly versions: string
 }
 
-/** Download one archive into a new folder and check it before anything else. */
-async function fetchChecked(
+/**
+ * Download one archive into a private folder. Its bytes are checked against
+ * the pin before they are written: nothing unchecked is ever on disk.
+ */
+export async function fetchChecked(
   url: string,
   sha256: string,
   into: string,
 ): Promise<string> {
   const res = await fetch(url, { redirect: 'follow' })
   if (!res.ok) throw new Error(`download failed (${res.status}): ${url}`)
-  const file = path.join(into, path.basename(new URL(url).pathname))
-  fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()))
-  const got = sha256Of(file)
+  const bytes = Buffer.from(await res.arrayBuffer())
+  const got = sha256Of(bytes)
   if (got !== sha256)
     throw new Error(`SHA-256 mismatch for ${url}: ${got}, pinned ${sha256}`)
+  const file = path.join(into, path.basename(new URL(url).pathname))
+  fs.writeFileSync(file, bytes, { flag: 'wx', mode: 0o600 })
   return file
 }
 
@@ -175,34 +179,34 @@ export async function ensureTools(cache: string = cacheDir()): Promise<Tools> {
         PINS.tfcoremock.sha256[p],
         work,
       )
+      // The install is made whole in the private download folder, its CLI
+      // configuration last, then moved into place in one rename: nothing is
+      // written to a path that was checked before, and the configuration
+      // being there means the rest is.
+      const mockDir = path.join(work, 'mock')
       const out = path.join(work, 'out')
-      fs.mkdirSync(path.join(out, 'mock'), { recursive: true })
+      fs.mkdirSync(mockDir, { mode: 0o700 })
+      makePrivate(out)
       execFileSync('/usr/bin/tar', ['-xzf', tgz, '-C', out, 'tofu'])
-      execFileSync('/usr/bin/unzip', [
-        '-q',
-        '-o',
-        zip,
-        '-d',
-        path.join(out, 'mock'),
-      ])
+      execFileSync('/usr/bin/unzip', ['-q', '-o', zip, '-d', mockDir])
       const mock = fs
-        .readdirSync(path.join(out, 'mock'))
+        .readdirSync(mockDir)
         .find((f) => f.startsWith('terraform-provider-tfcoremock'))
       if (!mock) throw new Error('no provider binary in the tfcoremock archive')
       for (const name of PROVIDERS) {
         const dir = path.join(out, 'providers', name)
-        fs.mkdirSync(dir, { recursive: true })
-        fs.copyFileSync(
-          path.join(out, 'mock', mock),
-          path.join(dir, `terraform-provider-${name}`),
-        )
-        fs.chmodSync(path.join(dir, `terraform-provider-${name}`), 0o755)
+        fs.mkdirSync(dir, { recursive: true, mode: 0o755 })
+        const bin = path.join(dir, `terraform-provider-${name}`)
+        fs.copyFileSync(path.join(mockDir, mock), bin)
+        fs.chmodSync(bin, 0o755)
       }
+      fs.writeFileSync(path.join(out, 'tofurc'), cliConfig(providers), {
+        flag: 'wx',
+        mode: 0o600,
+      })
+      // An install without its configuration was cut short: replace it.
       fs.rmSync(home, { recursive: true, force: true })
-      makePrivate(home)
-      fs.renameSync(path.join(out, 'tofu'), tofu)
-      fs.renameSync(path.join(out, 'providers'), providers)
-      fs.writeFileSync(config, cliConfig(providers))
+      fs.renameSync(out, home)
       checkPrivate(home)
     } finally {
       downloading = undefined

@@ -10,6 +10,7 @@ import {
   cacheDir,
   checkPrivate,
   ensureTools,
+  fetchChecked,
   makePrivate,
   removeDownload,
 } from '../../scripts/oracle/tools'
@@ -51,15 +52,43 @@ describe('PINS', () => {
   })
 })
 
+const ABC = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+
 describe('sha256Of', () => {
-  it('hashes a file', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-oracle-test-'))
+  it('hashes bytes', () => {
+    expect(sha256Of(Buffer.from('abc'))).toBe(ABC)
+  })
+})
+
+// The bytes are checked before they are written: nothing unchecked is ever
+// on disk, where tar or unzip would read it.
+describe('fetchChecked', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+  const serve = (body: string) =>
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(body)))
+  const folder = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-cache-test-'))
     made.push(dir)
-    const f = path.join(dir, 'x')
-    fs.writeFileSync(f, 'abc')
-    expect(sha256Of(f)).toBe(
-      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
-    )
+    return dir
+  }
+
+  it('writes an archive that matches its pin', async () => {
+    serve('abc')
+    const dir = folder()
+    const file = await fetchChecked('https://example.com/a/t.zip', ABC, dir)
+    expect(file).toBe(path.join(dir, 't.zip'))
+    expect(fs.readFileSync(file, 'utf8')).toBe('abc')
+  })
+
+  it('writes nothing of one that does not', async () => {
+    serve('abd')
+    const dir = folder()
+    await expect(
+      fetchChecked('https://example.com/a/t.zip', ABC, dir),
+    ).rejects.toThrow(/SHA-256 mismatch/)
+    expect(fs.readdirSync(dir)).toEqual([])
   })
 })
 
