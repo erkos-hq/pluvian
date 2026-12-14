@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect } from 'vitest'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
@@ -15,7 +15,17 @@ const VALID = JSON.stringify({
   terraform: 'terraform',
 })
 
-const dir = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-cfg-'))
+// Each test's folders are deleted after it, even when it fails, so these
+// tests leave none behind.
+const made: string[] = []
+const dir = (): string => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-cfg-'))
+  made.push(d)
+  return d
+}
+afterEach(() => {
+  for (const d of made.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+})
 
 describe('enforceVersion', () => {
   it('passes when versions match', () => {

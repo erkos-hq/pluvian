@@ -1,11 +1,20 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect } from 'vitest'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { discoverProjects } from './discover'
 
-const dir = (): string =>
-  fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-disc-'))
+// Each test's folders are deleted after it, even when it fails, so these
+// tests leave none behind.
+const made: string[] = []
+const dir = (): string => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-disc-'))
+  made.push(d)
+  return d
+}
+afterEach(() => {
+  for (const d of made.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+})
 
 const project = (root: string, name = 'proj'): string => {
   const p = path.join(root, name)
