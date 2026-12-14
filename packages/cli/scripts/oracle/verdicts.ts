@@ -4,11 +4,12 @@
  * instead of HCL text. A condition or a resource type it does not read is `?`.
  */
 import type { Condition } from '../../src/spec/rule'
-import { AwsResource } from '../../src/vocabulary/aws'
+import { AwsAttribute, AwsResource } from '../../src/vocabulary/aws'
 import {
   RANK,
   UNKNOWN,
   provenance,
+  sentinelsIn,
   worldVerdict,
   type Provenance,
   type Value,
@@ -173,4 +174,179 @@ export function literalVerdict(
     }
   }
   return worldVerdict(found)
+}
+
+/**
+ * A parent's own attributes in OpenTofu's plan, which no rule reads: not in
+ * the vocabulary. In AWS the `id` of each parent below is its name, or its
+ * ARN for a load balancer.
+ */
+const NAME = 'name'
+const ARN = 'arn'
+const ID = 'id'
+
+/**
+ * The attributes of a parent a child's `via` value names, by
+ * `parentType|childType|via`: what AWS reads that argument as, on that type
+ * (a load balancer's ID is its ARN). An association not here is not labelled.
+ */
+const IDENTIFIES = new Map<string, readonly string[]>(
+  (
+    [
+      [
+        AwsResource.S3Bucket,
+        AwsResource.S3BucketServerSideEncryptionConfiguration,
+        AwsAttribute.Bucket,
+        [AwsAttribute.Bucket, ID],
+      ],
+      [
+        AwsResource.S3Bucket,
+        AwsResource.S3BucketLogging,
+        AwsAttribute.Bucket,
+        [AwsAttribute.Bucket, ID],
+      ],
+      [
+        AwsResource.S3Bucket,
+        AwsResource.S3BucketVersioning,
+        AwsAttribute.Bucket,
+        [AwsAttribute.Bucket, ID],
+      ],
+      [
+        AwsResource.S3Bucket,
+        AwsResource.S3BucketPublicAccessBlock,
+        AwsAttribute.Bucket,
+        [AwsAttribute.Bucket, ID],
+      ],
+      [
+        AwsResource.IamUser,
+        AwsResource.IamUserPolicy,
+        AwsAttribute.User,
+        [NAME, ID],
+      ],
+      [
+        AwsResource.IamRole,
+        AwsResource.IamRolePolicy,
+        AwsAttribute.Role,
+        [NAME, ID],
+      ],
+      [
+        AwsResource.EcrRepository,
+        AwsResource.EcrLifecyclePolicy,
+        AwsAttribute.Repository,
+        [NAME, ID],
+      ],
+      [
+        AwsResource.Lb,
+        AwsResource.Wafv2WebAclAssociation,
+        AwsAttribute.ResourceArn,
+        [ARN, ID],
+      ],
+    ] as const
+  ).map(([parent, child, via, attrs]) => [`${parent}|${child}|${via}`, attrs]),
+)
+
+export const identifiedBy = (
+  parentType: string,
+  childType: string,
+  via: string,
+): readonly string[] | undefined =>
+  IDENTIFIES.get(`${parentType}|${childType}|${via}`)
+
+/** One parent instance in one world, and the attributes its block sets. */
+export interface Parent {
+  readonly value: Value
+  readonly sets: ReadonlySet<string>
+  /** What a child's value names on it (`identifiedBy`). */
+  readonly attrs: readonly string[]
+}
+
+/**
+ * Whether a child names a parent: `linked`; `maybe`, what a user gives
+ * decides it; `not`; `?`, the oracle cannot tell.
+ */
+export type Link = 'linked' | 'maybe' | 'not' | '?'
+
+/** A link over a child it cannot read, and that over an input. */
+const LINK_RANK: Record<Link, number> = { not: 0, maybe: 1, '?': 2, linked: 3 }
+
+/**
+ * For each parent of one world, whether some child names it in `via`: its
+ * planned value is one of the parent's `attrs`, and no other parent's.
+ * `fromInput`: whether a text holds what a user gives (a free variable's
+ * sentinel). An identifier the provider makes for a parent (a bucket with no
+ * name given) is never a text in the files; one the block sets from an
+ * unknown may be, and leaves the parent `?`. A child's text the provider
+ * makes may be a name too (a login profile's ID is its user's name): if it
+ * names no parent, every parent is `?`.
+ */
+export function associationLinks(
+  parents: ReadonlyMap<string, Parent>,
+  children: readonly Value[],
+  via: string,
+  fromInput: (text: string) => boolean,
+): Map<string, Link> {
+  const links = new Map<string, Link>(
+    [...parents.keys()].map((k) => [k, 'not']),
+  )
+  const raise = (key: string, link: Link) => {
+    if (LINK_RANK[link] > LINK_RANK[links.get(key) ?? 'not'])
+      links.set(key, link)
+  }
+  for (const child of children) {
+    const v = field(child, via)
+    if (v === null) continue
+    if (typeof v !== 'string') {
+      for (const key of parents.keys()) raise(key, '?')
+      continue
+    }
+    const named: string[] = []
+    for (const [key, parent] of parents) {
+      const link = linkOf(v, parent, fromInput)
+      if (link === 'linked') named.push(key)
+      else raise(key, link)
+    }
+    if (named.length === 0 && madeByProvider(v, fromInput))
+      for (const key of parents.keys()) raise(key, '?')
+    for (const key of named) raise(key, named.length === 1 ? 'linked' : '?')
+  }
+  return links
+}
+
+/** Whether a text holds a sentinel no user gives: a value the provider makes. */
+const madeByProvider = (
+  text: string,
+  fromInput: (text: string) => boolean,
+): boolean => sentinelsIn(text).some((s) => !fromInput(s.text))
+
+/** Whether one child's text names one parent. */
+function linkOf(
+  v: string,
+  parent: Parent,
+  fromInput: (text: string) => boolean,
+): Link {
+  let unsure = false
+  let input = fromInput(v)
+  for (const attr of parent.attrs) {
+    const a = field(parent.value, attr)
+    if (a === v) return 'linked'
+    if (a === UNKNOWN) unsure ||= parent.sets.has(attr)
+    else if (typeof a === 'string') {
+      input ||= fromInput(a)
+      // Some AWS names are one name whatever their case (IAM's): a text
+      // that differs only in case may name the parent.
+      unsure ||= a.toLowerCase() === v.toLowerCase()
+    } else if (a !== null) unsure = true
+  }
+  return unsure ? '?' : input ? 'maybe' : 'not'
+}
+
+/** A parent's verdict in one world, as each condition reads its link. */
+export function associationVerdict(
+  kind: Extract<Condition['kind'], 'mustHaveAssociated' | 'denyIfAssociated'>,
+  link: Link,
+): WorldVerdict {
+  if (link === '?') return '?'
+  if (link === 'maybe') return 'C'
+  const linked = link === 'linked'
+  return kind === 'denyIfAssociated' ? (linked ? 'V' : 'P') : linked ? 'P' : 'V'
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { sentinel } from '../../scripts/oracle/classify'
 import {
   UNKNOWN_ANY,
   UNKNOWN_NUMBER,
@@ -56,7 +57,7 @@ describe('literalDomains — the sentinel runs', () => {
       ),
     ).toEqual([
       { name: 'c', values: ['true', 'false'] },
-      { name: 'pw', values: ['"⟦2000001⟧"'] },
+      { name: 'pw', values: [`"${sentinel(2, 1)}"`] },
       { name: 'n', values: [UNKNOWN_ANY] },
     ])
   })
@@ -73,7 +74,7 @@ describe('literalDomains — the sentinel runs', () => {
         numbers,
       ),
     ).toEqual([
-      { name: 'pw', values: ['"⟦1000001⟧"'] },
+      { name: 'pw', values: [`"${sentinel(1, 1)}"`] },
       { name: 'x', values: ['true', 'false'] },
       { name: 'y', values: [UNKNOWN_ANY] },
     ])
@@ -192,15 +193,59 @@ describe('overrideHcl', () => {
       ),
     ).toBe(
       `resource "random_password" "p" {
-  result = "⟦2000003⟧"
-  id = "⟦2000004⟧"
+  result = "${sentinel(2, 3)}"
+  id = "${sentinel(2, 4)}"
 }
 
 resource "aws_kms_key" "k" {
-  arn = "⟦2000005⟧"
+  arn = "${sentinel(2, 5)}"
 }
 `,
     )
+  })
+})
+
+describe('overrideHcl — one value per instance', () => {
+  it('adds the count index or the each key to a repeated resource', () => {
+    expect(
+      overrideHcl(
+        [
+          { type: 'aws_s3_bucket', name: 'c', attr: 'id', n: 4, each: 'count' },
+          {
+            type: 'aws_s3_bucket',
+            name: 'e',
+            attr: 'id',
+            n: 5,
+            each: 'for_each',
+          },
+          { type: 'aws_iam_user', name: 'u', attr: 'arn', n: 6 },
+        ],
+        1,
+        true,
+      ),
+    ).toBe(
+      `resource "aws_s3_bucket" "c" {
+  id = "${sentinel(1, 4)}/\${count.index}"
+}
+
+resource "aws_s3_bucket" "e" {
+  id = "${sentinel(1, 5)}/\${each.key}"
+}
+
+resource "aws_iam_user" "u" {
+  arn = "${sentinel(1, 6)}"
+}
+`,
+    )
+  })
+
+  it('gives every instance the same value otherwise, as the sentinel runs need', () => {
+    expect(
+      overrideHcl(
+        [{ type: 'aws_s3_bucket', name: 'c', attr: 'id', n: 4, each: 'count' }],
+        1,
+      ),
+    ).toBe(`resource "aws_s3_bucket" "c" {\n  id = "${sentinel(1, 4)}"\n}\n`)
   })
 })
 

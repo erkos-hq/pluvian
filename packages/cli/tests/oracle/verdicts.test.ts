@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { UNKNOWN, sentinel } from '../../scripts/oracle/classify'
-import { literalVerdict, valueVerdict } from '../../scripts/oracle/verdicts'
+import { UNKNOWN, sentinel, type Value } from '../../scripts/oracle/classify'
+import {
+  associationLinks,
+  associationVerdict,
+  identifiedBy,
+  literalVerdict,
+  valueVerdict,
+  type Parent,
+} from '../../scripts/oracle/verdicts'
 import type { Condition } from '../../src/spec/rule'
 import {
   AwsAttribute,
@@ -245,5 +252,189 @@ describe('literalVerdict — denyLiteral, from the two sentinel runs', () => {
     expect(
       literalVerdict(['password'], { password: UNKNOWN }, { password: 'a' }),
     ).toBe('?')
+  })
+})
+
+// What a child's `via` value names, in one world: the cloud's reading, not
+// the engine's. A name the parent's block writes, an ID the provider makes.
+describe('identifiedBy', () => {
+  it('knows the attributes each association names on its parent', () => {
+    expect(
+      identifiedBy(
+        AwsResource.IamUser,
+        AwsResource.IamUserPolicy,
+        AwsAttribute.User,
+      ),
+    ).toEqual(['name', 'id'])
+    expect(
+      identifiedBy(
+        AwsResource.S3Bucket,
+        AwsResource.S3BucketServerSideEncryptionConfiguration,
+        AwsAttribute.Bucket,
+      ),
+    ).toEqual([AwsAttribute.Bucket, 'id'])
+    // A load balancer's ID is its ARN.
+    expect(
+      identifiedBy(
+        AwsResource.Lb,
+        AwsResource.Wafv2WebAclAssociation,
+        AwsAttribute.ResourceArn,
+      ),
+    ).toEqual(['arn', 'id'])
+  })
+
+  it('knows no other', () => {
+    expect(
+      identifiedBy(
+        AwsResource.IamUser,
+        AwsResource.IamUserPolicy,
+        AwsAttribute.Role,
+      ),
+    ).toBe(undefined)
+    // An instance's ID is not its ARN.
+    expect(
+      identifiedBy(
+        AwsResource.Instance,
+        AwsResource.Wafv2WebAclAssociation,
+        AwsAttribute.ResourceArn,
+      ),
+    ).toBe(undefined)
+  })
+})
+
+describe('associationLinks — one world', () => {
+  const s = sentinel
+  const INPUT = s(1, 1)
+  const fromInput = (text: string) => text.includes(INPUT)
+  const attrs = ['name', 'id']
+  const user = (name: Value, sets: string[] = ['name']): Parent => ({
+    value: { name, id: UNKNOWN },
+    sets: new Set(sets),
+    attrs,
+  })
+  const links = (
+    parents: Record<string, Parent>,
+    children: Value[],
+  ): Record<string, string> =>
+    Object.fromEntries(
+      associationLinks(
+        new Map(Object.entries(parents)),
+        children,
+        AwsAttribute.User,
+        fromInput,
+      ),
+    )
+
+  it('links the one parent a child names, and no other', () => {
+    expect(links({ a: user('a'), b: user('b') }, [{ user: 'a' }])).toEqual({
+      a: 'linked',
+      b: 'not',
+    })
+  })
+
+  it('links by an ID the provider makes, through its sentinel', () => {
+    const id = `${s(1, 4)}/0`
+    expect(
+      links(
+        {
+          'b[0]': { value: { id }, sets: new Set(), attrs },
+          'b[1]': { value: { id: `${s(1, 4)}/1` }, sets: new Set(), attrs },
+        },
+        [{ user: id }],
+      ),
+    ).toEqual({ 'b[0]': 'linked', 'b[1]': 'not' })
+  })
+
+  it('links nothing without a child, or with one that names none', () => {
+    expect(links({ a: user('a') }, [])).toEqual({ a: 'not' })
+    expect(links({ a: user('a') }, [{ user: null }, { user: 'z' }])).toEqual({
+      a: 'not',
+    })
+  })
+
+  // A value the provider makes may be a name: a login profile's ID is
+  // its user's name.
+  it('cannot tell which parent a value the provider makes names', () => {
+    for (const made of [s(1, 7), `${s(1, 7)}/0`, `x-${s(1, 7)}`])
+      expect(links({ a: user('a'), b: user('b') }, [{ user: made }])).toEqual({
+        a: '?',
+        b: '?',
+      })
+  })
+
+  // AWS does not tell IAM names apart by case.
+  it('cannot tell a name that differs from a parent’s only in case', () => {
+    expect(
+      links({ a: user('Alice'), b: user('bob') }, [{ user: 'alice' }]),
+    ).toEqual({ a: '?', b: 'not' })
+  })
+
+  it('cannot tell which of two parents of one name', () => {
+    expect(links({ a: user('x'), b: user('x') }, [{ user: 'x' }])).toEqual({
+      a: '?',
+      b: '?',
+    })
+  })
+
+  // What the user gives can name any parent: the engine cannot know.
+  it('may link any parent to a name given from outside', () => {
+    expect(links({ a: user('a'), b: user('b') }, [{ user: INPUT }])).toEqual({
+      a: 'maybe',
+      b: 'maybe',
+    })
+    expect(links({ a: user(INPUT), b: user('b') }, [{ user: 'b' }])).toEqual({
+      a: 'maybe',
+      b: 'linked',
+    })
+  })
+
+  it('links the parent that has the same input as its name', () => {
+    expect(links({ a: user(INPUT), b: user('b') }, [{ user: INPUT }])).toEqual({
+      a: 'linked',
+      b: 'maybe',
+    })
+  })
+
+  // A name the provider makes (a bucket with none given) is never a text
+  // written in the files; one the block sets from an unknown may be.
+  it('cannot tell for a name its block sets but OpenTofu does not know', () => {
+    expect(
+      links({ a: user(UNKNOWN), b: user(UNKNOWN, []) }, [{ user: 'b' }]),
+    ).toEqual({ a: '?', b: 'not' })
+  })
+
+  it('cannot tell a child it cannot read', () => {
+    expect(links({ a: user('a') }, [{ user: UNKNOWN }])).toEqual({ a: '?' })
+    expect(links({ a: user('a') }, [{ user: ['a'] }])).toEqual({ a: '?' })
+  })
+
+  it('takes a link over a child it cannot read, and that over an input', () => {
+    expect(links({ a: user('a') }, [{ user: UNKNOWN }, { user: 'a' }])).toEqual(
+      { a: 'linked' },
+    )
+    expect(
+      links({ a: user('a') }, [{ user: INPUT }, { user: UNKNOWN }]),
+    ).toEqual({ a: '?' })
+  })
+})
+
+describe('associationVerdict', () => {
+  it('reads a link as each condition means it', () => {
+    const deny = (l: Parameters<typeof associationVerdict>[1]) =>
+      associationVerdict('denyIfAssociated', l)
+    const must = (l: Parameters<typeof associationVerdict>[1]) =>
+      associationVerdict('mustHaveAssociated', l)
+    expect([deny('linked'), deny('maybe'), deny('not'), deny('?')]).toEqual([
+      'V',
+      'C',
+      'P',
+      '?',
+    ])
+    expect([must('linked'), must('maybe'), must('not'), must('?')]).toEqual([
+      'P',
+      'C',
+      'V',
+      '?',
+    ])
   })
 })

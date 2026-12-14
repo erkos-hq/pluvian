@@ -33,6 +33,7 @@ import {
 import { canBe, expressionIn, mayBeWritten } from '../hcl/expression'
 import { toBool, toNumber } from '../hcl/scalar'
 import { traceRoot } from '../hcl/trace'
+import { CHILD_SCOPES, PROJECT_KINDS } from './scope'
 import { Effect, AwsResource, Port, Cidr } from '../vocabulary'
 
 export interface Violation {
@@ -376,9 +377,9 @@ const assertNever = (x: never): never => {
 
 /**
  * Whether a resource is in scope for a given condition of a rule. The
- * base match is target-vs-type; denyIngress additionally reaches the
- * decomposed ingress-rule resource (per-condition, so mustHaveTags on a
- * security group does not).
+ * base match is target-vs-type; a few conditions also reach the decomposed
+ * child resources of their target (`CHILD_SCOPES`, which the corpus oracle
+ * reads too).
  */
 function inScope(
   condition: Condition,
@@ -387,29 +388,11 @@ function inScope(
 ): boolean {
   if (target.kind === 'all') return true
   if (target.types.includes(r.type)) return true
-  // Decomposed "child" resources are governed by a rule on their parent
-  // type: separate ingress-rule resources for denyIngress, separate
-  // bucket-acl resources for denyAcl (both are modern replacements for an
-  // inline block/argument).
-  if (
-    condition.kind === 'denyIngress' &&
-    target.types.includes(AwsResource.SecurityGroup) &&
-    (r.type === AwsResource.VpcSecurityGroupIngressRule ||
-      r.type === AwsResource.SecurityGroupRule)
-  )
-    return true
-  // denyEgress reaches the decomposed egress-rule resource (the modern
-  // standalone aws_vpc_security_group_egress_rule, parallel to the ingress).
-  if (
-    condition.kind === 'denyEgress' &&
-    target.types.includes(AwsResource.SecurityGroup) &&
-    r.type === AwsResource.VpcSecurityGroupEgressRule
-  )
-    return true
-  return (
-    condition.kind === 'denyAcl' &&
-    target.types.includes(AwsResource.S3Bucket) &&
-    r.type === AwsResource.S3BucketAcl
+  return CHILD_SCOPES.some(
+    (s) =>
+      s.kind === condition.kind &&
+      s.child === r.type &&
+      target.types.includes(s.parent),
   )
 }
 
@@ -2607,25 +2590,15 @@ export function evaluate(
       if (!providerAliasMatches(rule, resource)) continue
       if (!regionMatches(rule, resource)) continue
       for (const condition of rule.conditions) {
-        // Output-targeted conditions are evaluated in the OUTPUTS pass (outputs are
-        // not resources) — skip them here so they neither violate nor inflate
-        // the passed count against resources. Same for binding-targeted
-        // conditions (variables/locals), evaluated in the BINDINGS pass.
+        // Conditions on outputs, variables and locals, settings, module calls
+        // and the project are evaluated in passes of their own — skip them
+        // here so they neither violate nor inflate the passed count against
+        // resources (`PROJECT_KINDS` in ./scope.ts, which the corpus oracle
+        // reads too).
         // Stryker disable all: skip-optimization — these conditions are no-ops
         // in the RESOURCE pass (eval'd in their own pass), so removing any
         // branch only risks redundant evaluation; it never changes a verdict.
-        if (
-          condition.kind === 'denyInsensitiveSecretOutput' ||
-          condition.kind === 'denyInsensitiveVariable' ||
-          condition.kind === 'denyPlaintextLocalSecret' ||
-          condition.kind === 'requireExactTerraformVersion' ||
-          condition.kind === 'denyFloatingProviderVersion' ||
-          condition.kind === 'requireEncryptedBackend' ||
-          condition.kind === 'denyLocalBackend' ||
-          condition.kind === 'denyFloatingModuleVersion' ||
-          condition.kind === 'requireResource'
-        )
-          continue
+        if (PROJECT_KINDS.has(condition.kind)) continue
         // Stryker restore all
         if (!inScope(condition, rule.target, resource)) continue
 

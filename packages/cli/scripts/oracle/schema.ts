@@ -205,8 +205,8 @@ function addBlock(
   addBody(def.blocks[name], body, type, [...path, name])
 }
 
-/** Each `resource "type" "name"` body of a file, with its type and name. */
-function* resourcesOf(
+/** Every resource block of a file: its type, name and body. */
+export function* resourcesOf(
   f: ParsedFile,
 ): Generator<[string, string, Record<string, unknown>]> {
   const byType = isObject(f.json.resource) ? f.json.resource : {}
@@ -221,6 +221,8 @@ export interface ComputedRef {
   readonly type: string
   readonly name: string
   readonly attr: string
+  /** How the resource repeats, if it does. */
+  readonly each?: 'count' | 'for_each'
 }
 
 /** `type.name.attr`, also through an index or a splat. */
@@ -244,9 +246,12 @@ export function* stringsIn(v: unknown): Generator<string> {
  */
 export function computedRefs(files: readonly ParsedFile[]): ComputedRef[] {
   const sets = new Map<string, Set<string>>()
+  const repeats = new Map<string, 'count' | 'for_each'>()
   for (const f of files)
     for (const [type, name, body] of resourcesOf(f)) {
       const key = `${f.dir}\0${type}\0${name}`
+      if (body.count !== undefined) repeats.set(key, 'count')
+      else if (body.for_each !== undefined) repeats.set(key, 'for_each')
       const given = sets.get(key) ?? new Set<string>()
       for (const k of Object.keys(body)) given.add(k)
       if (isObject(body.dynamic))
@@ -263,13 +268,16 @@ export function computedRefs(files: readonly ParsedFile[]): ComputedRef[] {
           string,
           string,
         ]
-        const given = sets.get(`${f.dir}\0${type}\0${name}`)
+        const key = `${f.dir}\0${type}\0${name}`
+        const given = sets.get(key)
         if (!given || given.has(attr)) continue
-        found.set(`${f.dir}\0${type}\0${name}\0${attr}`, {
+        const each = repeats.get(key)
+        found.set(`${key}\0${attr}`, {
           dir: f.dir,
           type,
           name,
           attr,
+          ...(each ? { each } : {}),
         })
       }
   return [...found.entries()]

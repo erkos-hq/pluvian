@@ -2,7 +2,7 @@
  * Reading `tofu show -json <plan>`: each managed instance the wrapper module
  * plans, with what OpenTofu does not know yet marked `UNKNOWN`.
  */
-import { SENTINEL, UNKNOWN, type Value } from './classify'
+import { UNKNOWN, sentinelsIn, type Value } from './classify'
 
 export interface Instance {
   /** The world module (`w3`): one assignment of the free inputs. */
@@ -63,9 +63,21 @@ export function instancesOf(plan: unknown): Instance[] {
   })
 }
 
-/** An address with its sentinels' set left out, to pair the two runs. */
-export const pairKey = (address: string): string =>
-  address.replace(SENTINEL, '⟦$2⟧')
+/**
+ * An address with its sentinels' set left out, to pair the two runs: the
+ * written parts and each sentinel's number, so no written key takes the key
+ * of a sentinel and hides its instance.
+ */
+export function pairKey(address: string): string {
+  const parts: Array<string | number> = []
+  let at = 0
+  for (const s of sentinelsIn(address)) {
+    parts.push(address.slice(at, s.index), s.n)
+    at = s.index + s.text.length
+  }
+  parts.push(address.slice(at))
+  return JSON.stringify(parts)
+}
 
 /**
  * The values at a dotted path (`user.password`), through every element of a

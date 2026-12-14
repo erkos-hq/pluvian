@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { UNKNOWN } from '../../scripts/oracle/classify'
+import { UNKNOWN, sentinel } from '../../scripts/oracle/classify'
 import {
   instancesOf,
   leaves,
@@ -77,11 +77,18 @@ describe('instancesOf', () => {
 })
 
 describe('pairKey', () => {
+  const at = (key: string) => `module.a["pre-${key}"].aws_db_instance.r`
+
   it('gives an address the same key in both sentinel sets', () => {
-    expect(pairKey('module.a["pre-⟦1000002⟧"].aws_db_instance.r')).toBe(
-      pairKey('module.a["pre-⟦2000002⟧"].aws_db_instance.r'),
-    )
+    expect(pairKey(at(sentinel(1, 2)))).toBe(pairKey(at(sentinel(2, 2))))
+    expect(pairKey(at(sentinel(1, 2)))).not.toBe(pairKey(at(sentinel(1, 3))))
     expect(pairKey('module.a["x"].r')).not.toBe(pairKey('module.a["y"].r'))
+  })
+
+  // Two instances with one key: the second would hide the first.
+  it('gives a written key another key than any sentinel', () => {
+    for (const written of ['⟦2⟧', '2', '\u00002\u0000', '["pre-",2,"]'])
+      expect(pairKey(at(written))).not.toBe(pairKey(at(sentinel(1, 2))))
   })
 })
 
