@@ -7,21 +7,76 @@
  * and set 2. A value is a literal when both runs give the same text with no
  * sentinel in it, a reference when it is only sentinels, and mixed otherwise.
  */
+import { randomInt } from 'node:crypto'
 
 /** A value OpenTofu does not know at plan time. */
 export const UNKNOWN: unique symbol = Symbol('unknown')
 export type Value = unknown
 
-/** `⟦` + the set + six digits + `⟧`: case and NFC leave it as it is. */
-export const sentinel = (set: 1 | 2, n: number): string =>
-  `⟦${set}${String(n).padStart(6, '0')}⟧`
+/**
+ * Each set's brackets and number of digits. Set 1 and set 2 differ at every
+ * position and in length, so written text cannot stand in for a piece of a
+ * sentinel in both runs: it can put back neither a bracket nor a digit, and
+ * one cut cannot fit both lengths.
+ */
+const SHAPE = {
+  1: { open: '⟦', close: '⟧', digits: 15 },
+  2: { open: '⟪', close: '⟫', digits: 16 },
+} as const
+/** Text a sentinel could be part of: a case's files may not hold it. */
+export const BRACKET = /[⟦⟧⟪⟫]/
+const SHAPED = /[⟦⟪]\d+[⟧⟫]/g
 
-/** A sentinel: its set, then its number. */
-export const SENTINEL = /⟦([12])(\d{6})⟧/g
-const BRACKET = /[⟦⟧]/
+/** Each number's two sentinels, and what each sentinel stands for. */
+const made = new Map<number, Record<1 | 2, string>>()
+const given = new Map<string, { set: 1 | 2; n: number }>()
+
+/**
+ * Digits made at random for each number, the first time it is asked for in
+ * this process: a case cannot guess one it is not given. Brackets and
+ * digits: case and NFC leave it as it is.
+ */
+export function sentinel(set: 1 | 2, n: number): string {
+  let pair = made.get(n)
+  while (pair === undefined) {
+    const one = Array.from({ length: SHAPE[1].digits }, () => randomInt(10))
+    // Each digit of set 2 is another than set 1's in its place.
+    const two = Array.from({ length: SHAPE[2].digits }, (_, i) => {
+      const d = one[i]
+      return d === undefined ? randomInt(10) : (d + 1 + randomInt(9)) % 10
+    })
+    const texts = {
+      1: `${SHAPE[1].open}${one.join('')}${SHAPE[1].close}`,
+      2: `${SHAPE[2].open}${two.join('')}${SHAPE[2].close}`,
+    }
+    if (given.has(texts[1]) || given.has(texts[2])) continue
+    given.set(texts[1], { set: 1, n })
+    given.set(texts[2], { set: 2, n })
+    made.set(n, texts)
+    pair = texts
+  }
+  return pair[set]
+}
+
+/** A sentinel found in a text: what it stands for, and where it starts. */
+export interface Found {
+  readonly text: string
+  readonly set: 1 | 2
+  readonly n: number
+  readonly index: number
+}
+
+/** The sentinels this process gave, in a text; text of their shape is not one. */
+export function sentinelsIn(text: string): Found[] {
+  return [...text.matchAll(SHAPED)].flatMap((m) => {
+    const g = given.get(m[0])
+    return g ? [{ text: m[0], ...g, index: m.index }] : []
+  })
+}
 
 export type Provenance = 'literal' | 'reference' | 'mixed' | 'unset' | 'unknown'
 
+/** Whether a value, or any part of it, is not known until apply. */
 const hasUnknown = (v: Value): boolean =>
   v === UNKNOWN ||
   (typeof v === 'object' &&
@@ -35,8 +90,9 @@ export function provenance(one: Value, two: Value): Provenance {
   if (one === null || two === null) return 'mixed'
   if (typeof one === 'string' && typeof two === 'string') {
     if (one === two && !BRACKET.test(one)) return 'literal'
-    const rest = [one, two].map((s) => s.replace(SENTINEL, ''))
-    return rest.every((r) => r === '') ? 'reference' : 'mixed'
+    const only = (s: string) =>
+      sentinelsIn(s).reduce((left, f) => left - f.text.length, s.length) === 0
+    return only(one) && only(two) ? 'reference' : 'mixed'
   }
   const [a, b] = [JSON.stringify(one), JSON.stringify(two)]
   return a === b && !BRACKET.test(a) ? 'literal' : 'mixed'
@@ -96,12 +152,22 @@ export const labelOf = (allowed: Allowed): string =>
  * V, C or V|C allows for or is stricter than. So a P needs runs that stand for
  * every input: `exact`, no world refused for a value or a kind the oracle
  * chose; and not `branches`, a case that looks at the values it is given.
+ * Never from `links`, the association run: it reads a link where a child's
+ * text equals a parent's, and a function can make text that names a parent
+ * in AWS but not in the plan (`lower`, `trimprefix`, `urlencode` of an ID
+ * the provider makes), in a list no one can close.
  */
 export function withholdPass(
   label: string | undefined,
-  runs: { readonly exact: boolean; readonly branches: boolean },
+  runs: {
+    readonly exact: boolean
+    readonly branches: boolean
+    readonly links?: boolean
+  },
 ): string | undefined {
   if (label !== 'P') return undefined
+  if (runs.links)
+    return 'a pass read from a link: a function can name a parent in AWS that the plan shows as another text'
   if (runs.branches)
     return 'a pass for the sentinel, but the case looks at the value: another text may not pass'
   if (!runs.exact)

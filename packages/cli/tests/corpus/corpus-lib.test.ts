@@ -9,12 +9,14 @@ import {
   compareWithBaseline,
   decideUpdate,
   formatChanges,
+  HAND_LABELS,
   runCorpus,
   readBaseline,
   readLabels,
   serializeBaseline,
 } from '../../scripts/corpus-lib'
 import type { CaseResult } from '../../scripts/verdicts'
+import { importSpecModule, loadSpec } from '../../src/spec/load'
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-corpus-test-'))
 afterAll(() => fs.rmSync(work, { recursive: true, force: true }))
@@ -247,7 +249,116 @@ describe('readLabels', () => {
   })
 
   it('reads no labels when there is no file', () => {
-    expect(readLabels(path.join(work, 'none.json'))).toEqual({})
+    expect(
+      readLabels(path.join(work, 'none.json'), path.join(work, 'none.json')),
+    ).toEqual({})
+  })
+
+  const json = (name: string, data: unknown) => {
+    const file = path.join(work, name)
+    fs.writeFileSync(file, JSON.stringify(data))
+    return file
+  }
+
+  it('adds a hand label where OpenTofu gives none', () => {
+    const tofu = json('tofu.json', { a: { 'rule-1': 'V' } })
+    const hand = json('hand.json', {
+      a: { 'rule-2': { label: 'P', why: 'nothing to reach' } },
+      b: { 'rule-1': { label: 'V|C', why: 'an empty map makes none' } },
+    })
+    expect(readLabels(tofu, hand)).toEqual({
+      a: { 'rule-1': 'V', 'rule-2': 'P' },
+      b: { 'rule-1': 'V|C' },
+    })
+  })
+
+  // `labelAllows` reads the weakest of a label's verdicts: `V|P` would let
+  // any move to a pass stand.
+  it('refuses a label of OpenTofu the gate does not read', () => {
+    const none = path.join(work, 'none.json')
+    for (const label of ['V|P', 'p', '', 3]) {
+      const tofu = json('tofu.json', { a: { 'rule-1': label } })
+      expect(() => readLabels(tofu, none)).toThrow('label a rule-1:')
+    }
+  })
+
+  it('refuses a hand label where OpenTofu gives one', () => {
+    const tofu = json('tofu.json', { a: { 'rule-1': 'V' } })
+    const hand = json('hand.json', {
+      a: { 'rule-1': { label: 'V', why: 'the same' } },
+    })
+    expect(() => readLabels(tofu, hand)).toThrow(
+      'hand label a rule-1: OpenTofu labels it V',
+    )
+  })
+
+  it('refuses a hand label with no reason or a label the gate does not read', () => {
+    const none = path.join(work, 'none.json')
+    for (const entry of [
+      { label: 'P', why: ' ' },
+      { label: 'P' },
+      { label: 'X', why: 'a reason' },
+      'P',
+      null,
+    ]) {
+      const hand = json('hand.json', { a: { 'rule-1': entry } })
+      expect(() => readLabels(none, hand)).toThrow('hand label a rule-1:')
+    }
+  })
+
+  it('keeps a key the JSON spells as an object key of its own', () => {
+    const none = path.join(work, 'none.json')
+    const hand = path.join(work, 'proto.json')
+    fs.writeFileSync(
+      hand,
+      '{"__proto__":{"rule-1":{"label":"V","why":"a reason"}}}',
+    )
+    const labels = readLabels(none, hand)
+    expect(Object.hasOwn(labels, '__proto__')).toBe(true)
+    expect(({} as Record<string, unknown>)['rule-1']).toBeUndefined()
+  })
+
+  it('refuses a file that is not an object of cases', () => {
+    const none = path.join(work, 'none.json')
+    for (const data of [null, [{ 'rule-1': 'V' }], 'V']) {
+      const file = json('top.json', data)
+      expect(() => readLabels(file, none)).toThrow(
+        'top.json: needs an object of cases',
+      )
+      expect(() => readLabels(none, file)).toThrow(
+        'top.json: needs an object of cases',
+      )
+    }
+  })
+
+  it('refuses a case whose hand labels are not an object of rules', () => {
+    const none = path.join(work, 'none.json')
+    for (const rules of [null, 'P', ['P']]) {
+      const hand = json('hand.json', { a: rules })
+      expect(() => readLabels(none, hand)).toThrow('hand label a:')
+    }
+  })
+
+  it('reads the committed hand labels: each on a rule of its case', async () => {
+    const hand = JSON.parse(fs.readFileSync(HAND_LABELS, 'utf8')) as Record<
+      string,
+      Record<string, unknown>
+    >
+    const corpus = loadCorpus()
+    expect(Object.keys(hand).length).toBeGreaterThan(0)
+    for (const [id, rules] of Object.entries(hand)) {
+      const c = corpus.cases.find((x) => x.id === id)
+      expect(c, id).toBeDefined()
+      const file = path.join(work, 'hand-spec.ts')
+      fs.writeFileSync(
+        file,
+        specSource(corpus.imports, corpus.specs[c?.spec ?? ''] ?? ''),
+      )
+      const builders = await importSpecModule(file)
+      const loaded = builders.ok ? loadSpec(builders.value) : undefined
+      const ids = loaded?.ok ? loaded.value.map((r) => r.id) : []
+      for (const rule of Object.keys(rules)) expect(ids, id).toContain(rule)
+    }
   })
 })
 

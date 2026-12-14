@@ -170,12 +170,22 @@ export interface Override {
   readonly attr: string
   /** The sentinel's number. */
   readonly n: number
+  /** How the resource repeats, if it does. */
+  readonly each?: 'count' | 'for_each'
 }
 
-/** An override file setting each computed attribute to its sentinel. */
+/** What tells one instance of a repeated resource from another. */
+const INSTANCE = { count: '${count.index}', for_each: '${each.key}' } as const
+
+/**
+ * An override file setting each computed attribute to its sentinel. With
+ * `perInstance`, each instance of a repeated resource gets its own (the
+ * association run, where a child names one instance); without, all share it.
+ */
 export function overrideHcl(
   overrides: readonly Override[],
   set: 1 | 2,
+  perInstance = false,
 ): string {
   const byResource = new Map<string, Override[]>()
   for (const o of overrides) {
@@ -186,9 +196,12 @@ export function overrideHcl(
     .map((os) => {
       const [{ type, name }] = os as [Override]
       const lines = os
-        .map(
-          (o) => `  ${ident(o.attr)} = ${JSON.stringify(sentinel(set, o.n))}\n`,
-        )
+        .map((o) => {
+          const own = perInstance && o.each ? `/${INSTANCE[o.each]}` : ''
+          // A sentinel is digits in brackets, and `own` an interpolation
+          // OpenTofu must read: neither is quoted.
+          return `  ${ident(o.attr)} = "${sentinel(set, o.n)}${own}"\n`
+        })
         .join('')
       return `resource "${type}" "${name}" {\n${lines}}\n`
     })

@@ -200,6 +200,38 @@ output "o" {
       { dir: 'tf', type: 'random_password', name: 'p', attr: 'result' },
     ])
   })
+  // The association run makes each instance's value its own.
+  it('says how a resource that is read repeats', async () => {
+    const f = await file(
+      'tf',
+      `resource "aws_s3_bucket" "c" {
+  count = 2
+}
+resource "aws_s3_bucket" "e" {
+  for_each = toset(["x"])
+}
+resource "aws_s3_bucket_versioning" "v" {
+  bucket = aws_s3_bucket.c[0].id
+  tags   = { e = aws_s3_bucket.e["x"].id }
+}`,
+    )
+    expect(computedRefs([f])).toEqual([
+      {
+        dir: 'tf',
+        type: 'aws_s3_bucket',
+        name: 'c',
+        attr: 'id',
+        each: 'count',
+      },
+      {
+        dir: 'tf',
+        type: 'aws_s3_bucket',
+        name: 'e',
+        attr: 'id',
+        each: 'for_each',
+      },
+    ])
+  })
 })
 
 describe('rootVariables', () => {

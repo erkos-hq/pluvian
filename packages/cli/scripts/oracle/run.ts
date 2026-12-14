@@ -4,16 +4,19 @@
  * The case's root is called once per world by a wrapper module. The unknown
  * run leaves text and numbers unknown: OpenTofu's own answer for the value
  * rules. The two sentinel runs give text a sentinel: where a `denyLiteral`
- * value comes from.
+ * value comes from. The association run gives each computed attribute one
+ * per instance: which parent a child's value names.
  */
 import { parse } from '@cdktf/hcl2json'
 import * as fs from 'fs'
 import * as path from 'path'
 import type { Condition, Rule } from '../../src/spec/rule'
 import {
+  BRACKET,
   combine,
   instanceLabel,
   labelOf,
+  sentinelsIn,
   withholdPass,
   type Allowed,
   type WorldVerdict,
@@ -22,13 +25,22 @@ import { instancesOf, pairKey, type Instance } from './plan'
 import {
   buildSchema,
   computedRefs,
+  resourcesOf,
   rootVariables,
   stringsIn,
   type ParsedFile,
 } from './schema'
 import { runGroup as run } from './proc'
+import { judgedTypes } from './scope'
 import type { Tools } from './tools'
-import { literalVerdict, valueVerdict } from './verdicts'
+import {
+  associationLinks,
+  associationVerdict,
+  identifiedBy,
+  literalVerdict,
+  valueVerdict,
+  type Parent,
+} from './verdicts'
 import {
   branchesOnValue,
   conditionVars,
@@ -65,16 +77,47 @@ const VALUE_KINDS = new Set<Condition['kind']>([
   'mustBeAtLeast',
 ])
 
-/** The one condition the oracle reads on a rule, or why it reads none. */
-function readable(rule: Rule): Condition | string {
+type Association = Extract<
+  Condition,
+  { kind: 'mustHaveAssociated' | 'denyIfAssociated' }
+>
+
+const isAssociation = (c: Condition): c is Association =>
+  c.kind === 'mustHaveAssociated' || c.kind === 'denyIfAssociated'
+
+/** Whether the oracle plans the case to judge a condition. */
+const planned = (c: Condition): boolean =>
+  c.kind === 'denyLiteral' || VALUE_KINDS.has(c.kind) || isAssociation(c)
+
+/**
+ * The one condition of a rule, or why the oracle labels none: a rule it
+ * labels is on resource types, not scoped, with one condition.
+ */
+function scoped(rule: Rule): Condition | string {
   if (rule.target.kind !== 'resource') return 'not a rule on resource types'
   if (rule.environment || rule.providerAlias || rule.regions)
     return 'scoped to an environment, a provider or a region'
   if (rule.conditions.length !== 1) return 'more than one condition'
-  const [c] = rule.conditions as [Condition]
-  if (c.kind !== 'denyLiteral' && !VALUE_KINDS.has(c.kind))
-    return `${c.kind} is not read by the oracle`
-  return c
+  return rule.conditions[0] as Condition
+}
+
+/** `module.a["k"].aws_s3_bucket.b[0]`: the resource's type and name. */
+const RESOURCE_ADDRESS =
+  /^(?:module\.[\w-]+(?:\[(?:"(?:[^"\\]|\\.)*"|\d+)\])?\.)*([\w-]+)\.([\w-]+)/
+
+/** Per `type.name`, the attributes some block of that name sets. */
+function setsByResource(
+  parsed: readonly ParsedFile[],
+): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>()
+  for (const f of parsed)
+    for (const [type, name, body] of resourcesOf(f)) {
+      const key = `${type}.${name}`
+      const given = out.get(key) ?? new Set<string>()
+      for (const k of Object.keys(body)) given.add(k)
+      out.set(key, given)
+    }
+  return out
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -106,6 +149,31 @@ const READS_FILE =
 const LOCAL_SOURCE = /^\.\.?\/[\w./-]*$/
 
 /**
+ * Whether two paths, or two of their folders, are one on a disk that ignores
+ * case and Unicode form, as macOS's does: one file would hide the other, where
+ * the gate's Linux reads both. Folding more than that disk does only leaves a
+ * case out.
+ */
+function foldedTwice(names: readonly string[]): boolean {
+  const seen = new Map<string, string>()
+  for (const name of names) {
+    const steps = path.posix.normalize(name).split('/')
+    for (let i = 1; i <= steps.length; i++) {
+      const at = steps.slice(0, i).join('/')
+      const key = at
+        .normalize('NFKD')
+        .toUpperCase()
+        .toLowerCase()
+        .normalize('NFKD')
+      const other = seen.get(key)
+      if (other !== undefined && other !== at) return true
+      seen.set(key, at)
+    }
+  }
+  return false
+}
+
+/**
  * What the oracle does not model, or what would reach outside the workspace:
  * the whole case is left unlabelled. `tofu get` would fetch a module from a
  * registry or a Git host, so only a local module inside the case is taken; a
@@ -116,6 +184,8 @@ export function unsupported(
   parsed: readonly ParsedFile[],
   root: string,
 ): string | undefined {
+  if (foldedTwice(Object.keys(files)))
+    return 'two files one name on a disk that ignores case or Unicode form'
   for (const name of Object.keys(files)) {
     if (name.endsWith('.tofu') || name.endsWith('.tofu.json'))
       return 'an OpenTofu file'
@@ -138,9 +208,34 @@ export function unsupported(
         return 'a module from outside the case'
     }
   }
-  for (const text of Object.values(files))
+  for (const text of Object.values(files)) {
     if (READS_FILE.test(text)) return 'the name of a function that reads a file'
+    if (BRACKET.test(text)) return 'text shaped like the oracle’s sentinels'
+  }
   return undefined
+}
+
+/**
+ * Whether the case configures a provider more than once, or picks one: a
+ * name may then be in another account or region, where it names nothing.
+ */
+function manyProviders(parsed: readonly ParsedFile[]): boolean {
+  const count = new Map<string, number>()
+  for (const f of parsed) {
+    const by = isObject(f.json.provider) ? f.json.provider : {}
+    for (const [name, b] of Object.entries(by))
+      count.set(
+        name,
+        (count.get(name) ?? 0) + (Array.isArray(b) ? b.length : 1),
+      )
+    if (blocksOf(f, 'provider').some((b) => isObject(b) && 'alias' in b))
+      return true
+    if ([...resourcesOf(f)].some(([, , body]) => 'provider' in body))
+      return true
+    if (blocksOf(f, 'module').some((b) => isObject(b) && 'providers' in b))
+      return true
+  }
+  return [...count.values()].some((n) => n > 1)
 }
 
 /** Every `.tf` and `.tf.json` file of the case, parsed. */
@@ -474,29 +569,64 @@ export async function labelCase(
   const labels: Record<string, string> = {}
   const notes: Record<string, string> = {}
   const refused: string[] = []
-  const conditions = new Map<string, Condition>()
+  const all = new Map<string, Condition>()
   for (const r of rules) {
-    const cond = readable(r)
+    const cond = scoped(r)
     if (typeof cond === 'string') notes[r.id] = cond
-    else conditions.set(r.id, cond)
+    else all.set(r.id, cond)
   }
   const result = () => ({ labels, notes, refused })
   const skip = (why: string) => {
-    for (const id of conditions.keys()) notes[id] = why
+    for (const id of all.keys()) notes[id] = why
     return result()
   }
-  if (conditions.size === 0) return result()
+  if (all.size === 0) return result()
   const parsed = await parseCase(c.files)
   if (typeof parsed === 'string') return skip(parsed)
   const why = unsupported(c.files, parsed, c.root)
   if (why) return skip(why)
 
-  const schema = buildSchema(parsed)
-  const vars = rootVariables(parsed, c.root)
   const typesOf = (id: string): Set<string> => {
     const target = rules.find((r) => r.id === id)?.target
     return new Set(target?.kind === 'resource' ? target.types : [])
   }
+  // A rule that judges resources, none of whose types the case declares, has
+  // nothing to judge in any world: no input makes a resource of a type no
+  // block names. A child it judges with them the oracle does not read. Only
+  // `resource` blocks count: a case with a data source is not labelled
+  // (`unsupported`), so a rule on one never gets here.
+  const declared = new Set(
+    parsed.flatMap((f) => [...resourcesOf(f)].map(([type]) => type)),
+  )
+  const several = manyProviders(parsed)
+  const conditions = new Map<string, Condition>()
+  for (const [id, cond] of all) {
+    const judged = judgedTypes(cond.kind, [...typesOf(id)])
+    const child = judged?.children.find((t) => declared.has(t))
+    if (child)
+      notes[id] =
+        `a rule on ${judged?.types.join(', ')} judges ${child} too, which the oracle does not read`
+    else if (judged && !judged.types.some((t) => declared.has(t)))
+      labels[id] = 'P'
+    else if (!planned(cond))
+      notes[id] = `${cond.kind} is not read by the oracle`
+    else if (isAssociation(cond)) {
+      const unknown = [...typesOf(id)].find(
+        (t) => declared.has(t) && !identifiedBy(t, cond.childType, cond.via),
+      )
+      if (unknown)
+        notes[id] =
+          `what ${cond.childType}.${cond.via} names on ${unknown} is not known`
+      else if (several)
+        notes[id] =
+          'names in more than one provider configuration: one may be in another account or region'
+      else conditions.set(id, cond)
+    } else conditions.set(id, cond)
+  }
+  if (conditions.size === 0) return result()
+
+  const schema = buildSchema(parsed)
+  const vars = rootVariables(parsed, c.root)
   const ws = fs.mkdtempSync(path.join(work, 'case-'))
   const budget: Budget = { left: PLAN_BUDGET, until: Date.now() + CASE_MS }
   try {
@@ -512,8 +642,8 @@ export async function labelCase(
     )
 
     // Value rules: the unknown run.
-    const valueRules = [...conditions].filter(
-      ([, cond]) => cond.kind !== 'denyLiteral',
+    const valueRules = [...conditions].filter(([, cond]) =>
+      VALUE_KINDS.has(cond.kind),
     )
     if (valueRules.length > 0) {
       const worlds = worldsOf(valueDomains(vars))
@@ -543,32 +673,44 @@ export async function labelCase(
       }
     }
 
-    // denyLiteral: the two sentinel runs.
-    const literalRules = [...conditions].filter(
-      ([, cond]) => cond.kind === 'denyLiteral',
-    )
-    if (literalRules.length > 0) {
-      const numbers = new Map<string, number>()
-      for (const v of vars) if (v.free) numbers.set(v.name, numbers.size + 1)
-      const overrides = new Map<string, Override[]>()
-      for (const ref of computedRefs(parsed)) {
-        // The mock gives `id` itself, as text; the schema does not declare it.
-        const text =
-          ref.attr === 'id' ||
-          schema[ref.type]?.attributes[ref.attr]?.type === 'string'
-        if (!text) continue
+    // The sentinel runs' inputs: a number for each free variable, then for
+    // each computed text attribute another block reads.
+    const numbers = new Map<string, number>()
+    const inputs = new Set<number>()
+    for (const v of vars)
+      if (v.free) {
         const n = numbers.size + 1
-        numbers.set(`\0${ref.dir}\0${ref.type}.${ref.name}.${ref.attr}`, n)
-        overrides.set(ref.dir, [
-          ...(overrides.get(ref.dir) ?? []),
-          { type: ref.type, name: ref.name, attr: ref.attr, n },
-        ])
+        numbers.set(v.name, n)
+        inputs.add(n)
       }
-      const texts = parsed.flatMap((f) => [...stringsIn(f.json)])
-      const conds = conditionVars(texts)
-      const branches = branchesOnValue(texts)
-      // An untyped variable has no kind to read; try them until both plan.
-      // A P needs the first: a kind given up on left inputs untried.
+    const overrides = new Map<string, Override[]>()
+    for (const ref of computedRefs(parsed)) {
+      // The mock gives `id` itself, as text; the schema does not declare it.
+      const text =
+        ref.attr === 'id' ||
+        schema[ref.type]?.attributes[ref.attr]?.type === 'string'
+      if (!text) continue
+      const n = numbers.size + 1
+      numbers.set(`\0${ref.dir}\0${ref.type}.${ref.name}.${ref.attr}`, n)
+      overrides.set(ref.dir, [
+        ...(overrides.get(ref.dir) ?? []),
+        { type: ref.type, name: ref.name, attr: ref.attr, n, each: ref.each },
+      ])
+    }
+    const texts = parsed.flatMap((f) => [...stringsIn(f.json)])
+    const conds = conditionVars(texts)
+    const branches = branchesOnValue(texts)
+
+    /**
+     * Plan with sentinels, once per set. An untyped variable has no kind to
+     * read; try them until every set plans. A P needs the first (`first`): a
+     * kind given up on left inputs untried.
+     */
+    const sentinelRuns = async (
+      name: string,
+      sets: readonly (1 | 2)[],
+      perInstance: boolean,
+    ) => {
       let runs: Planning[] = []
       let bools = new Map<string, boolean>()
       let failed: string | undefined
@@ -577,7 +719,7 @@ export async function labelCase(
         first = attempt === 0
         runs = []
         failed = undefined
-        for (const set of [1, 2] as const) {
+        for (const set of sets) {
           const worlds = worldsOf(literalDomains(vars, kinds, set, numbers))
           if (!worlds) {
             failed = 'too many worlds'
@@ -586,11 +728,11 @@ export async function labelCase(
           for (const [dir, list] of overrides)
             fs.writeFileSync(
               inside(caseDir, path.join(dir, OVERRIDE)),
-              overrideHcl(list, set),
+              overrideHcl(list, set, perInstance),
             )
           const p = await planWorlds(tools, ws, budget, c.root, worlds)
           if (typeof p === 'string') {
-            failed = `sentinel run ${set}: ${p}`
+            failed = `${name} ${set}: ${p}`
             break
           }
           runs.push(p)
@@ -603,9 +745,22 @@ export async function labelCase(
         }
         if (!failed) break
       }
-      for (const [set, p] of runs.entries())
-        refused.push(...p.refused.map((r) => `sentinel run ${set + 1} ${r}`))
-      const [one, two] = runs
+      for (const [i, p] of runs.entries())
+        refused.push(...p.refused.map((r) => `${name} ${sets[i]} ${r}`))
+      return { runs, bools, failed, first }
+    }
+
+    // denyLiteral: the two sentinel runs.
+    const literalRules = [...conditions].filter(
+      ([, cond]) => cond.kind === 'denyLiteral',
+    )
+    if (literalRules.length > 0) {
+      const {
+        runs: [one, two],
+        bools,
+        failed,
+        first,
+      } = await sentinelRuns('sentinel run', [1, 2], false)
       // Only a world both runs planned: the same inputs, other sentinels.
       const worlds = one?.worlds.filter((w) => two?.worlds.includes(w)) ?? []
       for (const [id, cond] of literalRules) {
@@ -632,6 +787,80 @@ export async function labelCase(
         if (withheld) notes[id] = withheld
         else if (label) labels[id] = label
         else notes[id] = 'a value one sentinel run did not know or did not plan'
+      }
+    }
+
+    // Associations: the association run, each instance's computed text its
+    // own, so a child's value names one parent.
+    const associationRules = [...conditions].flatMap(([id, cond]) =>
+      isAssociation(cond) ? [[id, cond] as const] : [],
+    )
+    if (associationRules.length > 0) {
+      const {
+        runs: [one],
+        failed,
+        first,
+      } = await sentinelRuns('association run', [1], true)
+      const fromInput = (text: string) =>
+        sentinelsIn(text).some((s) => s.set === 1 && inputs.has(s.n))
+      const sets = setsByResource(parsed)
+      // What a child's value names on a parent of its type, and what its
+      // block sets. A parent whose block the oracle cannot find sets every
+      // attribute: an unknown there may be any name, not one the provider
+      // makes.
+      const parentOf = (i: Instance, cond: Association): Parent | undefined => {
+        const m = RESOURCE_ADDRESS.exec(i.address)
+        const attrs =
+          m?.[1] === undefined
+            ? undefined
+            : identifiedBy(m[1], cond.childType, cond.via)
+        if (!m || !attrs) return undefined
+        const given = sets.get(`${m[1]}.${m[2]}`)
+        return { value: i.value, sets: given ?? new Set(attrs), attrs }
+      }
+      for (const [id, cond] of associationRules) {
+        if (failed || !one) {
+          notes[id] = failed ?? 'no association run'
+          continue
+        }
+        const parents = byWorld(one.instances, typesOf(id))
+        const children = byWorld(one.instances, new Set([cond.childType]))
+        // A parent it cannot read is `?`.
+        const linksIn = (w: string) => {
+          const read = new Map<string, Parent>()
+          const unread: string[] = []
+          for (const [k, i] of parents.get(w) ?? []) {
+            const p = parentOf(i, cond)
+            if (p) read.set(k, p)
+            else unread.push(k)
+          }
+          const links = associationLinks(
+            read,
+            [...(children.get(w)?.values() ?? [])].map((i) => i.value),
+            cond.via,
+            fromInput,
+          )
+          for (const k of unread) links.set(k, '?')
+          return links
+        }
+        const links = new Map(one.worlds.map((w) => [w, linksIn(w)]))
+        const per = acrossWorlds(one.worlds, [parents], ([p], w) =>
+          p
+            ? associationVerdict(
+                cond.kind,
+                links.get(w)?.get(pairKey(p.address)) ?? '?',
+              )
+            : 'P',
+        )
+        const label = ruleLabel(per)
+        const withheld = withholdPass(label, {
+          exact: first && one.exact,
+          branches,
+          links: true,
+        })
+        if (withheld) notes[id] = withheld
+        else if (label) labels[id] = label
+        else notes[id] = 'a parent or a child the association run cannot read'
       }
     }
   } catch (e) {

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { evaluate } from './evaluate'
 import { Rule } from '../spec/rule'
 import { NormalizedResource } from '../hcl/model'
-import { AwsResource, Port, Cidr, Effect } from '../vocabulary'
+import { AwsResource, Port, Cidr, Effect, Tag } from '../vocabulary'
 
 const denySsh: Rule = {
   id: 'no-public-ssh',
@@ -55,5 +55,46 @@ describe('evaluate — ingress from other sources', () => {
     const report = evaluate([denySsh], [dyn])
     expect(report.violations).toHaveLength(0)
     expect(report.couldNotEvaluate).toHaveLength(1)
+  })
+})
+
+// A child resource is judged only by the condition it replaces a block of,
+// and only for a rule on its parent (`CHILD_SCOPES` in ./scope.ts).
+describe('evaluate — which rules judge a child resource', () => {
+  const openSsh: NormalizedResource = {
+    type: AwsResource.VpcSecurityGroupIngressRule,
+    name: 'ssh',
+    file: 'main.tf',
+    line: 1,
+    ingress: [
+      { fromPort: lit(22), toPort: lit(22), cidrBlocks: [lit('0.0.0.0/0')] },
+    ],
+    tags: { kind: 'resolved', keys: [] },
+    attributes: {},
+  }
+
+  it('does not judge it by another condition of a rule on its parent', () => {
+    const tagged: Rule = {
+      id: 'tagged',
+      target: { kind: 'resource', types: [AwsResource.SecurityGroup] },
+      conditions: [{ kind: 'mustHaveTags', tags: [Tag.Environment] }],
+      effect: Effect.Block,
+      message: 'tag it',
+    }
+    const report = evaluate([tagged], [openSsh])
+    expect(report.violations).toHaveLength(0)
+    expect(report.couldNotEvaluate).toHaveLength(0)
+    expect(report.passed).toBe(0)
+  })
+
+  it('does not judge it by its condition in a rule on another type', () => {
+    const onInstances: Rule = {
+      ...denySsh,
+      target: { kind: 'resource', types: [AwsResource.Instance] },
+    }
+    const report = evaluate([onInstances], [openSsh])
+    expect(report.violations).toHaveLength(0)
+    expect(report.couldNotEvaluate).toHaveLength(0)
+    expect(report.passed).toBe(0)
   })
 })

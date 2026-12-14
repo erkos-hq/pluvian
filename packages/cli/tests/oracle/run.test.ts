@@ -3,9 +3,13 @@ import { describe, expect, it } from 'vitest'
 import {
   cutShort,
   diagnosticsOf,
+  labelCase,
   moduleOutside,
   unsupported,
 } from '../../scripts/oracle/run'
+import type { Tools } from '../../scripts/oracle/tools'
+import type { Condition, Rule } from '../../src/spec/rule'
+import { AwsAttribute, AwsResource, Effect, Tag } from '../../src/vocabulary'
 import type { ParsedFile } from '../../scripts/oracle/schema'
 
 const parsed = async (files: Record<string, string>): Promise<ParsedFile[]> => {
@@ -103,6 +107,36 @@ resource "aws_db_instance" "d" {
       await why({ 'tf/main.tf': '# reads file("x") one day\nvariable "x" {}' }),
     ).toBe(READS)
     expect(unsupported({ 'tf/t.tftpl': '${file("x")}' }, [], 'tf')).toBe(READS)
+  })
+
+  // The oracle's own marks: a case could forge a reference or a link.
+  it('refuses text shaped like a sentinel, in any file', async () => {
+    const SHAPED = 'text shaped like the oracle’s sentinels'
+    expect(
+      await why({
+        'tf/main.tf': 'resource "aws_iam_user" "u" {\n  name = "⟦1000001⟧"\n}',
+      }),
+    ).toBe(SHAPED)
+    expect(unsupported({ 'tf/notes.txt': 'a ⟧' }, [], 'tf')).toBe(SHAPED)
+    expect(unsupported({ 'tf/notes.txt': '⟪ and ⟫' }, [], 'tf')).toBe(SHAPED)
+  })
+
+  // macOS's disk keeps one of the two; the gate's Linux reads both.
+  it.each([
+    ['tf/b.tf', 'tf/B.tf'],
+    ['tf/m/main.tf', 'tf/M/main.tf'],
+    ['tf/caf\u00e9.tf', 'tf/cafe\u0301.tf'],
+    ['tf/stra\u00dfe.tf', 'tf/STRASSE.tf'],
+  ])('refuses %s beside %s: one file on a disk that folds names', (a, b) => {
+    expect(unsupported({ [a]: '', [b]: '' }, [], 'tf')).toBe(
+      'two files one name on a disk that ignores case or Unicode form',
+    )
+  })
+
+  it('takes files that differ in more than case', () => {
+    expect(
+      unsupported({ 'tf/a.tf': '', 'tf/b.tf': '', 'tf/m/a.tf': '' }, [], 'tf'),
+    ).toBeUndefined()
   })
 
   // A data source in a check block is read at plan time, as any other.
@@ -230,5 +264,131 @@ describe('moduleOutside', () => {
     expect(moduleOutside({ Modules: [{ Key: 'w0' }] }, ws)).toBe(
       'no module list',
     )
+  })
+})
+
+// No world and no input makes a resource of a type no block names: such a
+// rule is labelled without OpenTofu, whatever its condition.
+describe('labelCase — a rule with nothing to judge', () => {
+  const tags: Condition = { kind: 'mustHaveTags', tags: [Tag.Environment] }
+  const rule = (id: string, type: AwsResource): Rule => ({
+    id,
+    target: { kind: 'resource', types: [type] },
+    conditions: [tags],
+    effect: Effect.Block,
+    message: id,
+  })
+  const NO_TOOLS = {} as Tools
+  const label = (files: Record<string, string>) =>
+    labelCase(
+      { id: 'c', root: 'tf', files },
+      [rule('bucket', AwsResource.S3Bucket), rule('user', AwsResource.IamUser)],
+      NO_TOOLS,
+      '/nonexistent',
+    )
+
+  it('passes the rule whose types the case does not declare', async () => {
+    expect(
+      await label({
+        'tf/main.tf': 'resource "aws_iam_user" "u" {\n  name = "u"\n}',
+      }),
+    ).toEqual({
+      labels: { bucket: 'P' },
+      notes: { user: 'mustHaveTags is not read by the oracle' },
+      refused: [],
+    })
+  })
+
+  it('counts a type a module of the case declares', async () => {
+    const out = await label({
+      'tf/main.tf': 'module "m" {\n  source = "./m"\n}',
+      'tf/m/main.tf': 'resource "aws_s3_bucket" "b" {}',
+    })
+    expect(out.labels).toEqual({ user: 'P' })
+    expect(out.notes).toEqual({
+      bucket: 'mustHaveTags is not read by the oracle',
+    })
+  })
+
+  const one = (cond: Condition, type: AwsResource, tf: string) =>
+    labelCase(
+      { id: 'c', root: 'tf', files: { 'tf/main.tf': tf } },
+      [{ ...rule('r', type), conditions: [cond] }],
+      NO_TOOLS,
+      '/nonexistent',
+    )
+
+  // The engine checks it in a pass of its own, whatever the rule is on.
+  it('does not pass a rule whose condition is on the project', async () => {
+    const out = await one(
+      { kind: 'requireResource', type: AwsResource.AccessAnalyzer },
+      AwsResource.S3Bucket,
+      'resource "aws_iam_user" "u" {\n  name = "u"\n}',
+    )
+    expect(out.labels).toEqual({})
+    expect(out.notes).toEqual({
+      r: 'requireResource is not read by the oracle',
+    })
+  })
+
+  // A rule on security groups judges their separate rule resources too.
+  it('does not pass, nor plan, a rule that judges a child it does not read', async () => {
+    const ingress: Condition = { kind: 'denyIngress', ports: [], from: [] }
+    for (const tf of [
+      'resource "aws_vpc_security_group_ingress_rule" "i" {}',
+      'resource "aws_security_group" "g" {}\nresource "aws_security_group_rule" "i" {}',
+    ]) {
+      const out = await one(ingress, AwsResource.SecurityGroup, tf)
+      expect(out.labels).toEqual({})
+      expect(out.notes.r).toMatch(
+        /^a rule on aws_security_group judges aws_(vpc_)?security_group_(ingress_)?rule too, which the oracle does not read$/,
+      )
+    }
+  })
+
+  const policy: Condition = {
+    kind: 'denyIfAssociated',
+    childType: AwsResource.IamUserPolicy,
+    via: AwsAttribute.User,
+  }
+
+  // A name in one account or region names nothing in another.
+  it('does not link by name across provider configurations', async () => {
+    for (const tf of [
+      'provider "aws" {\n  alias = "west"\n}\nresource "aws_iam_user" "u" {}',
+      'resource "aws_iam_user" "u" {\n  provider = aws.west\n}',
+      'resource "aws_iam_user" "u" {}\nmodule "m" {\n  source = "./m"\n  providers = { aws = aws }\n}',
+    ]) {
+      const out = await one(policy, AwsResource.IamUser, tf)
+      expect(out.labels).toEqual({})
+      expect(out.notes).toEqual({
+        r: 'names in more than one provider configuration: one may be in another account or region',
+      })
+    }
+  })
+
+  it('does not link a parent type it does not know the names of', async () => {
+    const out = await one(
+      policy,
+      AwsResource.IamRole,
+      'resource "aws_iam_role" "r" {}',
+    )
+    expect(out.labels).toEqual({})
+    expect(out.notes).toEqual({
+      r: 'what aws_iam_user_policy.user names on aws_iam_role is not known',
+    })
+  })
+
+  // A module from a registry may declare anything.
+  it('labels nothing in a case it does not model', async () => {
+    const out = await label({
+      'tf/main.tf':
+        'module "m" {\n  source = "terraform-aws-modules/s3-bucket/aws"\n}',
+    })
+    expect(out.labels).toEqual({})
+    expect(out.notes).toEqual({
+      bucket: 'a module from outside the case',
+      user: 'a module from outside the case',
+    })
   })
 })

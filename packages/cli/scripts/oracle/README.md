@@ -17,8 +17,9 @@ With `--only`, the labels and notes of the other cases are kept. Why a rule
 has no label is in `tests/corpus/oracle-out/notes.json`, which is not
 committed, with the worlds OpenTofu refused. Ctrl-C, `SIGTERM` or
 `SIGHUP` stops the OpenTofu processes and removes the work folder, and a
-download under way. A full run took about 450 s. Run one at a time: two runs
-that download the tools at once can each replace what the other unpacked.
+download under way. A full run took 310 to 450 s here. Run one at a time:
+two runs that download the tools at once can each replace what the other
+unpacked.
 
 ## The tools
 
@@ -59,7 +60,12 @@ and reads only the case's own files (`unsupported` in `run.ts`):
   OpenTofu did, not how the sources are written;
 - a case that names a function that reads a file (`file`, `templatefile`,
   `abspath` and the like) anywhere, even in a comment, is not labelled,
-  whatever path it is given: OpenTofu skips a comment before the `(`.
+  whatever path it is given: OpenTofu skips a comment before the `(`;
+- a case with `⟦`, `⟧`, `⟪` or `⟫` anywhere is not labelled: a sentinel's
+  brackets (below);
+- a case with two files, or two folders, whose names differ only in case or
+  Unicode form (`b.tf` and `B.tf`, a composed and a decomposed `é`) is not
+  labelled: macOS's disk keeps one of them, where the gate's Linux reads both.
 
 Each `tofu` runs in a process group of its own, killed with it, so no
 provider outlives it (`proc.ts`).
@@ -79,12 +85,61 @@ value a plain `terraform plan` takes.
   planned value as the engine's rule would.
 - **`denyLiteral`** reads two plans. In each, a variable given as text, and
   every computed attribute another block reads (by an override file), holds
-  a sentinel: `⟦1nnnnnn⟧` in the first, `⟦2nnnnnn⟧` in the second. A value
-  that is the same in both and holds no sentinel is written in the files
-  (`classify.ts`, `provenance`). An untyped variable is a bool where the case
+  a sentinel: random digits made for each labelling run, 15 between `⟦` and
+  `⟧` in the first plan and 16 between `⟪` and `⟫` in the second, with no
+  digit in the place it has in the first. A value that is the same in both
+  and holds no sentinel is written in the files (`classify.ts`,
+  `provenance`); one that holds nothing but sentinels the oracle gave is a
+  reference. A case cannot write a sentinel it was not given, and written
+  text that puts a piece of one back (a bracket, a digit, a cut of a fixed
+  length) cannot fit both plans, so it reads as mixed. An untyped variable is a bool where the case
   uses it as a condition, text elsewhere. If OpenTofu refuses every world,
   each untyped variable is given another kind in turn, then all are left
   unknown (`kindAttempts`).
+- **Associations** (`denyIfAssociated`, `mustHaveAssociated`) read one more
+  plan, with the first sentinels only, in which each instance of a repeated
+  resource gets a computed text of its own (the sentinel, then
+  `/${count.index}` or `/${each.key}`). A child names a parent when the attribute it links by
+  holds what AWS reads there on the parent's type (its name, ARN or ID: a
+  load balancer's ID is its ARN), and no other parent's (`IDENTIFIES` and
+  `associationLinks` in `verdicts.ts`). One child that names a parent
+  decides it; otherwise, in this order:
+
+  | Link                                                    | `denyIfAssociated` | `mustHaveAssociated` |
+  | ------------------------------------------------------- | ------------------ | -------------------- |
+  | a child names it                                        | `V`                | `P`, not given       |
+  | `?`: the oracle cannot tell (below)                     | none               | none                 |
+  | a child's text, or the parent's name, comes from a user | `C`                | `C`                  |
+  | no child names it                                       | `P`, not given     | `V`                  |
+
+  A rule whose parents all pass has no label (`withholdPass`): the plan
+  shows a link where a child's text equals a parent's, and a function can
+  make a text that names a parent in AWS look like another one in the plan
+  (`lower`, `trimprefix`, `urlencode` of an ID the provider makes), in a
+  list no one can close. A wrong `V` or `C` only makes the gate stricter.
+
+  It cannot tell for a name two parents share (two module instances that
+  make users of the same name), a name that differs from a parent's only in
+  case (some AWS names, IAM's, are one name whatever their case), a name the block sets
+  that OpenTofu does not know, or a child's text the provider makes that
+  names no parent: a login profile's ID is its user's name. A name the
+  provider makes for a parent (a bucket given no name) is never written in a
+  child, so it links nothing. A case with more than one configuration of a
+  provider, or a resource or module that picks one, has no association
+  label: a name may be in another account or region, where it names
+  nothing.
+
+A rule on resource types the case declares nowhere, in a block of its own or
+of a local module, passes without a plan: there is nothing for it to judge,
+and no input can add a block. That holds once the case parses and the oracle
+reads it, for a condition on resources, as the engine scopes it
+(`scope.ts`, which reads the engine's own `src/engine/scope.ts`). A
+condition on the project (outputs, variables, settings,
+module calls, a resource required anywhere) may fail without one. A rule on
+security groups or buckets judges the separate resources that replace their
+blocks too (`aws_vpc_security_group_ingress_rule`, `aws_s3_bucket_acl` and
+the like): a case that declares one leaves the rule without a label, since
+the oracle does not read them.
 
 The worlds are first planned together. If OpenTofu refuses, each is planned
 alone, and a world it refuses is left out. Only a plan that ends with an
@@ -134,18 +189,22 @@ every input (`withholdPass`):
   literal. A comparison, or a function such as `coalesce`, `try`, `lookup`,
   `length` or `replace`, anywhere in the case means no P (`branchesOnValue`).
 
+- never for an association (above).
+
 Otherwise the rule has no label, and the note says which.
 
 ## What it does not label
 
-It reads five kinds of condition: `denyLiteral`, `denyIngress`,
-`mustBeTrue`, `denyWhenTrue` and `mustBeAtLeast`, on a rule with one
-condition, on resource types, not scoped to an environment, a provider or a
-region. Every other rule has no label: associations,
-`denyPlaintextEnvSecrets`, graph reachability, `denyValue`, `mustBeSet`,
-`mustHaveTags` and the rest. Nor has any rule of a case with a data source,
-an ephemeral resource, a `check` block (it may hold a data source), a
-`.tofu` file, a `.tfvars` file in the root, a file that does not parse
-(hcl2json reads a `.tf.json` file as native syntax, so the corpus's three
-are not labelled), or one that would reach outside it. Those need hand
-labels with a reason.
+It reads seven kinds of condition: `denyLiteral`, `denyIngress`,
+`mustBeTrue`, `denyWhenTrue`, `mustBeAtLeast`, `denyIfAssociated` and
+`mustHaveAssociated` (for the pairs of resource types in `IDENTIFIES`), on a
+rule with one condition, on resource types, not scoped to an environment, a
+provider or a region. Any other rule whose types the case declares has no
+label: graph reachability, `denyPlaintextEnvSecrets`, `denyValue`,
+`mustBeSet`, `mustHaveTags` and the rest. Nor has any rule of a case with a
+data source, an ephemeral resource, a `check` block (it may hold a data
+source), a `.tofu` file, a `.tfvars` file in the root, a file that does not
+parse (hcl2json reads a `.tf.json` file as native syntax, so the corpus's
+three are not labelled), or one that would reach outside it. Those need hand
+labels with a reason: `tests/corpus/fixtures/hand-labels.json`
+(`tests/corpus/README.md`).

@@ -18,6 +18,7 @@ export const CORPUS_DIR = path.join(__dirname, '..', 'tests', 'corpus')
 export const FIXTURES = path.join(CORPUS_DIR, 'fixtures')
 export const BASELINE = path.join(FIXTURES, 'baseline.json')
 export const LABELS = path.join(FIXTURES, 'labels.json')
+export const HAND_LABELS = path.join(FIXTURES, 'hand-labels.json')
 
 export interface CorpusCase {
   readonly id: string
@@ -159,8 +160,73 @@ export function serializeBaseline(
 /** OpenTofu's verdict per case and rule: `V`, `P`, `C` or `V|C` (scripts/oracle). */
 export type Labels = Record<string, Record<string, string>>
 
-export const readLabels = (file: string = LABELS): Labels =>
-  fs.existsSync(file) ? readJson<Labels>(file) : {}
+/** A label for a rule OpenTofu cannot answer, and why it holds. */
+export interface HandLabel {
+  readonly label: string
+  readonly why: string
+}
+
+const SPELLINGS = new Set(['V', 'P', 'C', 'V|C'])
+
+const isHandLabel = (x: unknown): x is HandLabel =>
+  typeof x === 'object' &&
+  x !== null &&
+  typeof (x as HandLabel).label === 'string' &&
+  SPELLINGS.has((x as HandLabel).label) &&
+  typeof (x as HandLabel).why === 'string' &&
+  (x as HandLabel).why.trim() !== ''
+
+const isRules = (x: unknown): x is Record<string, unknown> =>
+  typeof x === 'object' && x !== null && !Array.isArray(x)
+
+/** A labels file: an object of cases, or none if there is no file. */
+function readIf(file: string): Record<string, unknown> {
+  if (!fs.existsSync(file)) return {}
+  const data: unknown = readJson(file)
+  if (!isRules(data))
+    throw new Error(`${path.basename(file)}: needs an object of cases`)
+  return data
+}
+
+/**
+ * OpenTofu's labels, and a hand label for a rule it gives none
+ * (tests/corpus/README.md). Each label is one the gate reads; a hand label
+ * needs a reason, and none may stand where OpenTofu gives a label: when the
+ * oracle learns a rule, its hand label goes.
+ */
+export function readLabels(
+  file: string = LABELS,
+  hand: string = HAND_LABELS,
+): Labels {
+  // A Map, so no key the files spell can reach an object's prototype.
+  const out = new Map<string, Record<string, string>>()
+  for (const [id, rules] of Object.entries(readIf(file))) {
+    if (!isRules(rules))
+      throw new Error(`label ${id}: needs an object of rules`)
+    for (const [rule, label] of Object.entries(rules))
+      if (typeof label !== 'string' || !SPELLINGS.has(label))
+        throw new Error(
+          `label ${id} ${rule}: ${JSON.stringify(label)} is not V, P, C or V|C`,
+        )
+    out.set(id, { ...(rules as Record<string, string>) })
+  }
+  for (const [id, rules] of Object.entries(readIf(hand))) {
+    if (!isRules(rules))
+      throw new Error(`hand label ${id}: needs an object of rules`)
+    for (const [rule, entry] of Object.entries(rules)) {
+      const where = `hand label ${id} ${rule}`
+      if (!isHandLabel(entry))
+        throw new Error(`${where}: needs a label (V, P, C or V|C) and why`)
+      const given = out.get(id)
+      if (given && Object.hasOwn(given, rule))
+        throw new Error(
+          `${where}: OpenTofu labels it ${given[rule]}, so the hand label goes`,
+        )
+      out.set(id, { ...given, [rule]: entry.label })
+    }
+  }
+  return Object.fromEntries(out)
+}
 
 // The gate's own order, not the oracle's (scripts/oracle/classify.ts): the
 // gate reads labels as data and does not load the oracle.

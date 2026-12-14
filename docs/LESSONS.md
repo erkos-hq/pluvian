@@ -1019,3 +1019,66 @@ REST update verbs — the rulesets API is PUT-based.
   build the install whole in a private temporary folder, its marker file last, and move it into
   place with one `rename`. CodeQL knows no checksum: a download of pinned bytes may still raise
   `js/http-to-file-access`, to be dismissed with the reason, not hidden.
+
+## 2026-12-14 — corpus — "the oracle cannot answer this" was said of a kind of rule, not checked per case
+
+- **AVOID:** starting hand labels for a whole kind of condition because a plan said OpenTofu cannot
+  answer it. Associations were left to hand labels as a kind, but of the 246 pairs that had
+  something to judge, 199 were conditionals that pick the user a policy names, a value OpenTofu
+  plans; and 1,100 of the 1,346 pairs had no resource of the rule's types at all.
+  **KEEP:** before writing a hand label, survey the pairs (what the case declares, what the rule
+  reads) and plan a few with the pinned tool. Teach the oracle what it can read; label by hand only
+  what is left (8 here), each with the worlds that decide it, planned (`hand-labels.json`).
+
+## 2026-12-14 — corpus — "nothing to judge" is the engine's scope, not the rule's types
+
+- **AVOID:** deciding that a rule has nothing to judge from its `.resource(...)` types. The engine
+  checks a condition on the project (outputs, variables, settings, module calls, `requireResource`)
+  whatever the rule is on, and a rule on security groups or buckets also judges the separate
+  resources that replace their blocks (`inScope`). The oracle's first shortcut gave P to both, the
+  one label that lets a change through (quality gate round 1; no corpus case had one yet).
+  **KEEP:** read the engine's own scope (`PROJECT_KINDS` and `CHILD_SCOPES` in
+  `src/engine/scope.ts`, which `evaluate.ts` and `scripts/oracle/scope.ts` both read), not a copy:
+  a copy drifts when the engine gains a child. A case with a child the oracle does not read gets no
+  label.
+
+## 2026-12-14 — corpus — a sentinel stands for an unknown value, and a provider's ID may be a name
+
+- **AVOID:** reading a child's text that holds a computed attribute's sentinel, and names no parent,
+  as naming none. The sentinel is unique, but the value it stands for is not: a login profile's ID
+  is its user's name, so `user = aws_iam_user_login_profile.lp.id` puts the policy on that user, and
+  the oracle labelled the user P (security gate round 1, with the oracle's own functions).
+  **KEEP:** a text the provider makes that names no parent leaves every parent `?`
+  (`madeByProvider` in `scripts/oracle/verdicts.ts`); only a free variable's sentinel is "what a
+  user gives", and only a text equal to a parent's is a link. The same doubt holds for names: AWS
+  does not tell IAM names apart by case, and a name in another provider configuration names
+  nothing here.
+
+## 2026-12-14 — corpus — a guard that must see through every function is a list no one closes
+
+- **AVOID:** closing a wrong P by teaching the oracle one more function. `madeByProvider` (round 1)
+  saw a provider's ID in a child's text by its sentinel; round 2 hid it with `urlencode`, and
+  `trimprefix`, `lower` or `substr` make a text that names a parent in AWS but not in the plan.
+  Each fix was right, and the next bypass was one function away (security gate rounds 1 and 2).
+  **KEEP:** when a verdict rests on text equal in the plan, give no P from it at all
+  (`withholdPass` with `links`): a wrong V or C only makes the gate stricter. Ask which label can be
+  wrong in the direction the gate trusts, and withhold that label, before patching the reader.
+
+## 2026-12-14 — corpus — a marker the case can predict, the case can write
+
+- **AVOID:** refusing a marker by its characters in the files. The oracle refused `⟦` and `⟧`, but
+  `"\u27e6"` or `base64decode` writes one in the plan, and the numbers were in order: a written
+  password read as a reference (security gate round 2; on `main` since the oracle began).
+  **KEEP:** make each sentinel at random per run, and make the two runs' sentinels differ at every
+  position and in length (`sentinel` in `scripts/oracle/classify.ts`): then neither a forged one
+  nor a piece of a given one put back with written text reads as a reference in both runs. Key
+  anything built from markers so written text cannot take a marker's key (`pairKey`).
+
+## 2026-12-14 — corpus — the oracle's disk is not the gate's disk
+
+- **AVOID:** writing a case's files to disk as if every name were its own. macOS's disk ignores
+  case and Unicode form, so `b.tf` and `B.tf` became one file and its resources vanished before
+  the plan, while the gate on Linux reads both (security gate round 2; no case had one).
+  **KEEP:** refuse a case with two paths, or two folders, one name under case and Unicode folding
+  (`foldedTwice` in `scripts/oracle/run.ts`); folding more than the disk does only leaves a case
+  out.

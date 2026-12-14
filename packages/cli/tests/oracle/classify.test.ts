@@ -6,6 +6,7 @@ import {
   labelOf,
   provenance,
   sentinel,
+  sentinelsIn,
   worldVerdict,
   withholdPass,
 } from '../../scripts/oracle/classify'
@@ -14,12 +15,45 @@ const s1 = (n: number) => sentinel(1, n)
 const s2 = (n: number) => sentinel(2, n)
 
 describe('sentinel', () => {
-  it('is a set digit and six digits between brackets that NFC and case leave alone', () => {
-    expect(s1(3)).toBe('⟦1000003⟧')
-    expect(s2(42)).toBe('⟦2000042⟧')
-    expect(s1(3).normalize('NFC')).toBe(s1(3))
-    expect(s1(3).toUpperCase()).toBe(s1(3))
-    expect(s1(3).toLowerCase()).toBe(s1(3))
+  it('is digits between brackets that NFC and case leave alone', () => {
+    expect(s1(3)).toMatch(/^⟦\d+⟧$/)
+    expect(s2(3)).toMatch(/^⟪\d+⟫$/)
+    for (const s of [s1(3), s2(3)]) {
+      expect(s.normalize('NFC')).toBe(s)
+      expect(s.toUpperCase()).toBe(s)
+      expect(s.toLowerCase()).toBe(s)
+    }
+  })
+
+  it('is one text for a set and a number, and another for each other', () => {
+    expect(s1(3)).toBe(s1(3))
+    expect(new Set([s1(3), s1(4), s2(3), s2(4)]).size).toBe(4)
+  })
+
+  // A case cannot write one it was not given, nor put a piece of one back
+  // with written text and have both runs read it.
+  it('differs between the sets at every position, and in length', () => {
+    for (const n of [1, 2, 3, 50]) {
+      const [a, b] = [s1(n), s2(n)]
+      expect(a.length).not.toBe(b.length)
+      for (let i = 0; i < Math.min(a.length, b.length); i++)
+        expect(a[i]).not.toBe(b[i])
+    }
+  })
+})
+
+describe('sentinelsIn', () => {
+  it('finds each sentinel the oracle gave, with its set and number', () => {
+    expect(sentinelsIn(`a${s1(7)}/0${s2(9)}`)).toEqual([
+      { text: s1(7), set: 1, n: 7, index: 1 },
+      { text: s2(9), set: 2, n: 9, index: 1 + s1(7).length + 2 },
+    ])
+  })
+
+  it('finds none in text of its shape that it did not give', () => {
+    expect(sentinelsIn('⟦1000001⟧')).toEqual([])
+    expect(sentinelsIn(`⟦${s1(7).slice(1, -1)}⟫`)).toEqual([])
+    expect(sentinelsIn(`⟪${s1(7).slice(1)}`)).toEqual([])
   })
 })
 
@@ -45,7 +79,23 @@ describe('provenance — one value, read in the two sentinel runs', () => {
 
   it('is mixed when only part of a sentinel survives', () => {
     // substr(var.pw, 0, 4)
-    expect(provenance('⟦100', '⟦200')).toBe('mixed')
+    expect(provenance(s1(1).slice(0, 4), s2(1).slice(0, 4))).toBe('mixed')
+  })
+
+  // "\u27e6${substr(var.pw, 1, 99)}": the input again, around written text.
+  it('is mixed when written text puts a sentinel back together', () => {
+    const back = (s: string) => `⟦${s.slice(1)}`
+    expect(provenance(back(s1(1)), back(s2(1)))).toBe('mixed')
+    // substr("${var.pw}S3cret", 0, 17): one length cannot cut both sets.
+    for (const k of [s1(1).length, s2(1).length]) {
+      const cut = (s: string) => `${s}S3cret`.slice(0, k)
+      expect(provenance(cut(s1(1)), cut(s2(1)))).toBe('mixed')
+    }
+  })
+
+  it('is not a reference for text of its shape that it did not give', () => {
+    // "\u27e61000001\u27e7", or base64decode: a written password.
+    expect(provenance('⟦1000001⟧', '⟦1000001⟧')).toBe('mixed')
   })
 
   it('is unset for null in both runs, mixed when only one is null', () => {
@@ -147,5 +197,14 @@ describe('withholdPass', () => {
     expect(withholdPass('P', { exact: true, branches: true })).toMatch(
       /looks at the value/,
     )
+  })
+
+  // A function can make text that names a parent in AWS but not in the plan.
+  it('withholds every P read from a link', () => {
+    expect(withholdPass('P', { ...exact, links: true })).toMatch(
+      /^a pass read from a link/,
+    )
+    for (const l of ['V', 'C', 'V|C'])
+      expect(withholdPass(l, { ...exact, links: true })).toBeUndefined()
   })
 })

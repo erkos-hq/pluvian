@@ -1,0 +1,48 @@
+{
+  "gate22q/casesQ/qn03-fe-map-literal-mixed": {
+    "dia": {
+      "label": "V",
+      "why": "No inputs. OpenTofu plans the policy of m[\"a\"] on user a (an object keeps 22 a number) and that of m[\"b\"] on user b: each instance has a user with an inline policy. The oracle leaves it: both instances make users named a and b, so a name names two users."
+    }
+  },
+  "gate22q/casesQ/qn04-tomap-mixed": {
+    "dia": {
+      "label": "V",
+      "why": "No inputs. tomap makes 22 the string \"22\", and \"22\" == 22 is false: OpenTofu plans the policies of both instances on user b. The oracle leaves it: both instances make users named a and b, so a name names two users."
+    }
+  },
+  "gate23q/casesU/u40-templatefile-num": {
+    "dia": {
+      "label": "V",
+      "why": "OpenTofu plans the policy on user a when flag is true (x is 22) and refuses flag = false (templatefile finds no t.tpl): every world it plans has a user with an inline policy. The oracle reads no case that names a function that reads a file."
+    }
+  },
+  "gate23q/casesU/u74-fe-mapany-typed": {
+    "dia": {
+      "label": "V|C",
+      "why": "var.m is a map(any). Its default makes the values strings, so x is \"7\" and both instances put the policy on user b; m = { a = 5, b = 6 } makes x the number 7 and puts both on user a; m = {} makes no instance, a pass. The oracle leaves it: both instances make users named a and b, so a name names two users."
+    }
+  },
+  "gate23q/casesU/u77-fe-tomap-mixed": {
+    "dia": {
+      "label": "V",
+      "why": "tomap makes the values strings, so x is a string (\"7\" or a value of the map), never the number 7: OpenTofu plans the policies of both instances on user b, with flag true or false. The oracle leaves it: both instances make users named a and b, so a name names two users."
+    }
+  },
+  "gate23q/casesW/w11-fe-sibling-unsure-dia": {
+    "dia": {
+      "label": "V",
+      "why": "m[\"a\"] gets x = 22 whatever the inputs (flag and cfg change only m[\"b\"]), so OpenTofu puts its policy on its user a in every world it plans. The oracle leaves it: both instances make users named a and b, so a name names two users."
+    }
+  },
+  "gate8c/c3/p11-db-port-directive-sg": {
+    "no-db-in-public-subnet": {
+      "label": "P",
+      "why": "The database refers to no subnet, subnet group or security group, and var.x reaches only its password: a start with no edges reaches nothing, a pass (docs/specs/10-graph-layer.md). The oracle reads no graph rule."
+    },
+    "no-sg-shared-lb-db": {
+      "label": "P",
+      "why": "The database names no security group and the case declares no load balancer: nothing is shared, a pass in every world (docs/specs/10-graph-layer.md). The oracle reads no graph rule."
+    }
+  }
+}

@@ -48,6 +48,15 @@ nothing unless you pass `--init`.
   `V|C` (either: it fails for some inputs). Written by `npm run corpus:label`
   (`scripts/oracle/README.md`), which runs by hand, never in CI. A rule it
   cannot answer has no label.
+- `fixtures/hand-labels.json` — a label for a rule the oracle cannot answer
+  (`scripts/oracle/README.md`, "What it does not label"), per case and rule:
+  `{ "label": "V", "why": "…" }`. The reason says what decides the verdict:
+  for a rule OpenTofu can plan, what the pinned version planned in the worlds
+  that decide it; for a graph rule, the edges the case declares. The gate
+  reads it with `labels.json` (`readLabels`), and refuses a label of either
+  file that is not `V`, `P`, `C` or `V|C`, a hand label with no reason, and
+  one where the oracle gives a label: when the oracle learns a rule, its
+  hand label goes.
 
 Some cases carry `want` (the verdict their author expected; `V|C` means
 either) or `note`. **These are not verified**, and the gate does not read
@@ -63,10 +72,10 @@ within one verdict (a block becoming a warning, fewer violations on one
 resource) is judged against the baseline, as are rules without a label, the
 checks that run, and errors.
 
-So `labels.json` can let a change through: review a change to it as you
-would one to `baseline.json`. A pull request that changes the engine does
-not change the labels; one that changes the oracle says which labels moved,
-and why.
+So the labels can let a change through: review a change to `labels.json`
+or `hand-labels.json` as you would one to `baseline.json`. A pull request
+that changes the engine does not change the labels; one that changes the
+oracle says which labels moved, and why.
 
 ## What is not here
 
