@@ -914,3 +914,97 @@ REST update verbs — the rulesets API is PUT-based.
   had removed that entry, and the skill on disk already said so.
   **KEEP:** read the skill's "Pushing the release" section from the file right before running
   its checks.
+
+## 2026-12-14 — corpus — the oracle: an unknown of any type is not every value a user can give
+
+- **AVOID:** giving an untyped root variable to OpenTofu as an unknown of any type
+  (`jsondecode(<unknown text>)`) and reading the plan as the answer for every input. A root
+  variable is never unknown in a real run: the user gives a text, a number or a bool, and
+  `var.x ? … : …` or `var.x == "y"` plans differently for each. Two cases of gate22 got the
+  wrong label this way (t20, b20).
+  **KEEP:** give an untyped variable each kind it may have (an unknown text, an unknown number,
+  `true`, `false`), one world each, and drop the worlds OpenTofu refuses as a user's
+  configuration would be refused.
+
+## 2026-12-14 — corpus — hcl2json writes a conditional in a template as a directive
+
+- **AVOID:** finding the variables an expression uses as a condition by `var.x ?` alone.
+  `@cdktf/hcl2json` gives `"${var.d ? "a" : "b"}"` inside a longer template as
+  `%{if var.d}a%{else}b%{endif}`, so 1,929 + 936 sentinel runs gave a text to a variable used
+  as a condition and OpenTofu refused them ("Incorrect condition type").
+  **KEEP:** read `%{if var.x}` and `%{~ if !var.x ~}` too, and look at what hcl2json gives for
+  an expression before writing a pattern over it.
+
+## 2026-12-14 — corpus — `tofu init` wants an installation source for a provider that `dev_overrides` replaces
+
+- **AVOID:** `tofu init` in an offline workspace whose providers are all replaced by
+  `dev_overrides`: it fails with "Could not resolve provider hashicorp/aws: no available
+  releases".
+  **KEEP:** `tofu get` installs the modules, which is all a plan then needs; `plan` uses the
+  overridden providers with a warning.
+
+## 2026-12-14 — corpus — a plan that times out is not a world OpenTofu refused
+
+- **AVOID:** reading every failed `tofu plan` as a refusal. With a 120 s timeout, a world whose
+  plan was killed was left out like one OpenTofu refused, and the label came from the other
+  worlds: a label nothing had shown.
+  **KEEP:** a world is refused only when the plan ends with an error diagnostic; a timeout, a
+  crash or a full buffer stops the case, and its rules get no label.
+
+## 2026-12-14 — corpus — one sentinel is one input: a pass it gives needs a case that does not look at it
+
+- **AVOID:** reading a P from the sentinel runs as true for every input.
+  `coalesce(var.pw, "S3cret")` gives the sentinel, a reference, but `""` gives the literal;
+  `var.env == "prod" ? "S3cret" : var.pw` passes for every text but `"prod"`. And a world
+  refused for the sentinel's own value (an invalid index, a validation rule) hides the inputs a
+  real user would give.
+  **KEEP:** ask which label can be wrong in the direction the consumer trusts (for the gate, only
+  P), and give that label only from runs that stand for every input; review a sample of the
+  labels below the engine's verdict before trusting any of them.
+
+## 2026-12-14 — corpus — an override file changes a declaration in another file
+
+- **AVOID:** reading a variable from the file that declares it alone. `a_override.tf` with
+  `variable "pw" { default = "S3cret" }` gives `main.tf`'s `variable "pw" {}` a default; the
+  oracle took it as free, gave it a sentinel, and labelled P where Terraform plans the literal.
+  **KEEP:** merge `override.tf` and `*_override.tf` last, in name order, as Terraform does,
+  wherever the oracle reads HCL itself.
+
+## 2026-12-14 — corpus — `execFile` does not take `detached`, and a killed `tofu` leaves its providers
+
+- **AVOID:** stopping `tofu` with `execFile`'s `timeout`, or passing `detached: true` to
+  `execFile`: it is not one of its options, so the child stays in the parent's process group, and
+  the signal reaches `tofu` alone. Its providers ran on with no parent: 21 of them, about 270 MB,
+  for half an hour after the labelling runs.
+  **KEEP:** `spawn` with `detached: true`, and kill the process group (`process.kill(-pid)`) when the
+  program exits or its time is up (`scripts/oracle/proc.ts`); test it with a shell that starts a
+  child in the background, and check `ps` for what a run leaves behind.
+
+## 2026-12-14 — corpus — a pattern on a call does not find every call: OpenTofu skips a comment before the `(`
+
+- **AVOID:** refusing a function by a pattern on its call, such as `file\s*\(`. hcl2json gives an
+  expression as its source text, comments in it, and OpenTofu skips a comment between the name and
+  its `(`: `file /* c */ ("/etc/hosts")` passed the oracle's check, and OpenTofu read the file.
+  **KEEP:** refuse on the name alone, anywhere in the case's text, comments and strings included
+  (`unsupported` in `scripts/oracle/run.ts`), and count what that costs before choosing a narrower
+  check: here, no case of the corpus.
+
+## 2026-12-14 — corpus — a test that waits a fixed time before it checks a kill fails on a loaded machine
+
+- **AVOID:** a fixed wait (100 ms) before reading a child's pid or checking that it is gone. The
+  `stopAll` test passed alone and failed once in the full suite: on a loaded machine the shell may
+  not have written the pid yet, and a killed process stays until it is reaped.
+  **KEEP:** wait for the condition itself, with a limit (`until` in `tests/oracle/proc.test.ts`):
+  the pid in a file the shell writes, then the process gone; and check the pid is above 0, since
+  `kill(0, 0)` asks about the test's own process group.
+
+## 2026-12-14 — corpus — a module source is an expression: OpenTofu evaluates it, hcl2json does not
+
+- **AVOID:** judging where a module source leads from the text hcl2json gives. It leaves
+  `"./${local.p}"` as written, the check saw a path inside the case, and OpenTofu 1.13 evaluated the
+  local and loaded a folder thirty `../` away, where none of the oracle's refusals applied (round 4
+  of the security gate, which found it after the round-3 fix of the file functions).
+  **KEEP:** accept only a plain literal (`LOCAL_SOURCE` in `scripts/oracle/run.ts`), and check what
+  OpenTofu did as well as what the text says: after each `tofu get`, every folder in
+  `.terraform/modules/modules.json` must be in the case's (`moduleOutside`), and a list that cannot
+  be read counts as outside.

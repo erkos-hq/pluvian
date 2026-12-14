@@ -4,3 +4,4 @@ coverage
 tests/**/fixtures/**
 reports
 dogfood/results
+tests/corpus/oracle-out

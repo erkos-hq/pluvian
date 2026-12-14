@@ -8,6 +8,7 @@ import {
   formatChanges,
   loadCorpus,
   readBaseline,
+  readLabels,
   runCorpus,
 } from '../../scripts/corpus-lib'
 
@@ -16,7 +17,11 @@ describe('gate corpus', () => {
     const corpus = loadCorpus()
     // No cases and no baseline would otherwise agree with each other.
     expect(corpus.cases.length).toBeGreaterThan(3000)
-    const changes = compareWithBaseline(readBaseline(), await runCorpus(corpus))
+    const changes = compareWithBaseline(
+      readBaseline(),
+      await runCorpus(corpus),
+      readLabels(),
+    )
     expect(changes.length, formatChanges(changes)).toBe(0)
   }, 900_000)
 })

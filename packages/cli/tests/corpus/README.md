@@ -5,7 +5,10 @@ round (step 8c, `cases-gate8c.json`) and the 2.5.1 fix for an `Allow` with
 `NotPrincipal` (`cases-notprincipal.json`), each checked by the real engine
 and compared with a recorded verdict. It is the fixed corpus
 of the gate criterion (`docs/DECISIONS.md`, 2026-12-07): **no case may move
-toward unsafe**:
+toward unsafe** against its expected verdict. A rule that OpenTofu labelled
+(below) may move to any verdict its label allows, or a stricter one; for any
+other, the expectation is the recorded verdict, and these are moves toward
+unsafe:
 
 - a violation becoming a pass or could-not-evaluate, or a could-not-evaluate
   becoming a pass;
@@ -40,11 +43,30 @@ nothing unless you pass `--init`.
 - `gate.corpus.ts` — the CI test. It has its own Vitest config, so it neither
   counts toward coverage nor runs with the unit suite.
 
+- `fixtures/labels.json` — per case and rule, what OpenTofu says the rule
+  should give: `V` (a violation), `P` (a pass), `C` (could-not-evaluate) or
+  `V|C` (either: it fails for some inputs). Written by `npm run corpus:label`
+  (`scripts/oracle/README.md`), which runs by hand, never in CI. A rule it
+  cannot answer has no label.
+
 Some cases carry `want` (the verdict their author expected; `V|C` means
-either) or `note`. **These are not verified.** `main` disagrees with `want` on
-about 40% of the cases that have one, many of them gaps in the ROADMAP.
-Labelling the corpus against OpenTofu is step 10; until then the recorded
-`main` verdict is the expectation.
+either) or `note`. **These are not verified**, and the gate does not read
+them: where a label exists, it is the answer.
+
+## Labels and the gate
+
+A move toward unsafe on a labelled rule is allowed when the rule's verdict
+changes to one its label allows, or a stricter one: a violation becoming
+could-not-evaluate on a `V|C` rule, a violation becoming a pass on a `P` rule.
+`corpus:update` and the CI test print the label beside each move. A move
+within one verdict (a block becoming a warning, fewer violations on one
+resource) is judged against the baseline, as are rules without a label, the
+checks that run, and errors.
+
+So `labels.json` can let a change through: review a change to it as you
+would one to `baseline.json`. A pull request that changes the engine does
+not change the labels; one that changes the oracle says which labels moved,
+and why.
 
 ## What is not here
 
@@ -61,7 +83,8 @@ Labelling the corpus against OpenTofu is step 10; until then the recorded
 ## Adding a case
 
 Add a line to a `cases-*.json` file (and a spec to `specs.json` if none
-fits), then `npm run corpus:update`. Every gate finding becomes a case. Ids
+fits), then `npm run corpus:label -- --only <id prefix>` and
+`npm run corpus:update`. Every gate finding becomes a case. Ids
 are unique, the checked folder holds at least one `.tf` file, and a spec only
 declares rules: CI executes it, so review a spec as code (the test that checks
 this is a tripwire, not a sandbox). A new case that does not run or evaluates
