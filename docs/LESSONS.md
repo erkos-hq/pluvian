@@ -882,3 +882,35 @@ REST update verbs — the rulesets API is PUT-based.
   With `"s3:GetObject"`, its "closed" policy had a `Principal` text by itself, which the provider
   makes `*`, so tests leaned on a reading that Terraform does not make.
   **KEEP:** write each field as real code writes it (`Principal = { AWS = x }`).
+
+## 2026-12-14 — shell — zsh does not split an unquoted variable into words
+
+- **AVOID:** `for id in $ids` in zsh with `ids="1 2"`. The loop runs once with the whole string,
+  `gh run watch "1 2"` fails with HTTP 404, and a script that waits for CI returns at once
+  having watched nothing.
+  **KEEP:** name each run ID in the loop, or use an array, and check that a wait script really
+  waited before reading its result.
+
+## 2026-12-14 — deps — Renovate PRs that share lockfiles go in one at a time
+
+- **KEEP:** merge one, wait for CI on its merge commit, then for Renovate to rebase the next
+  onto it (its merge-base is the new `main`) and for that PR's checks to pass, and only then
+  merge it (#138, #137, #134 and #141 on 2026-12-13; Renovate rebased within minutes each time).
+  **AVOID:** merging the next one on checks that ran against the old `main`: no CI run has seen
+  the two lockfile changes together.
+
+## 2026-12-14 — tests — a test that makes a temp folder deletes it
+
+- **AVOID:** `fs.mkdtempSync(path.join(os.tmpdir(), …))` with nothing that removes the folder.
+  Two test files left 31 and 8 folders per run, and the system temp folder held 105,416
+  `pluvian-*` folders before #142.
+  **KEEP:** record each folder the helper makes and remove it in `afterEach`, which runs after a
+  failing test too; count the folders before and after one run of the file.
+
+## 2026-12-14 — release — check a release against the skill on disk, not an earlier read of it
+
+- **AVOID:** quoting the release skill from a copy read earlier in a long session. At the 2.5.3
+  tag checks I said the `extension-stores` environment should still allow `branch main`; #128
+  had removed that entry, and the skill on disk already said so.
+  **KEEP:** read the skill's "Pushing the release" section from the file right before running
+  its checks.

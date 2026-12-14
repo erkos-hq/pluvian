@@ -530,3 +530,9 @@ Choice: tag 2.5.3 with what is on `main` at `dd7a11f`: each check reads `.pluvia
 Why: the extension in both stores goes on showing the rules it read at startup until VS Code reloads; a user's approver was missing from a diagnostic. The fix changes no CLI verdict, so it can ship alone.
 Dogfood: no change since `f39fb26` (2.5.2's engine): 455 violations and 2,280 could-not-evaluate on 26 repositories and 344 roots. The baseline recorded on `dd7a11f` differs from 2.5.2's in the engine and the timings only (10.9 s in all, against 10.5 s).
 Decided by the user ("prepare the 2.5.3 release PR").
+
+## 2026-12-13 — release — tag 2.5.3 before merging the waiting Renovate PRs
+Choice: tag `b0658e8`, then merge Renovate #138, #137 and #134 (and #141, opened meanwhile), one at a time.
+Why: the release builds from the tagged commit with that commit's lockfiles, so none of them could reach 2.5.3 either way. `ovsx` 1.5.0 (#137) is used only by the Open VSX publish job, which CI never runs, so 2.5.3 published with 1.4.0, which had published 2.5.2.
+Rejected: merging them first. It changes nothing in 2.5.3, and the tag checklist's "newest CI run on `main`" would then name another commit.
+Decided by the user ("There are 3 renovate PR to merge. Do it befote the tag?", then "tag v2.5.3 on b0658e8 and push the tag").
