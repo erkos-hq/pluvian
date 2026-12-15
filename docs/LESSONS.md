@@ -1409,3 +1409,12 @@ REST update verbs — the rulesets API is PUT-based.
   release text found it; the three rounds and the full review of the code had not.
   **KEEP:** when a rule on one resource starts to judge another, test it with a value of each kind the
   attribute takes, in a rule of one's own, beside the preset's.
+
+## 2026-12-15 — release — look for the exception to each "the other", "every" and "whole"
+
+- **AVOID:** running release text against cases chosen to show that it is right. Each main claim of
+  the 2.5.5 draft was run on both versions before its gate, and all of them held. The gate still found
+  false sentences, most of them on a word that covers everything: "the other ways" to write a grant,
+  "every list", a policy "read whole or not at all", "a binding type".
+  **KEEP:** mark the words in the text that claim all of something. For each, name what it covers (a
+  list of types, one method), or look for the one case outside it and say so.

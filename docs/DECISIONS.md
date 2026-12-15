@@ -598,3 +598,9 @@ Corrects the entry of #154: a `policy_data` in JSON is could-not-evaluate as a w
 Dogfood: 455 violations, the same as on `302cea9` (2.5.4's engine), and 2,305 could-not-evaluate (2,287): 18 more, 10 in `terraform-google-cloud-storage` and 8 in `terraform-google-iam`; none toward unsafe. The baseline is recorded on `08dc86d`.
 Rejected: shipping it with the Cloud SQL public-address item, OPEN in the ROADMAP, which needs a change to a preset rule and its own gate (this gap would stay open in the published version meanwhile).
 Decided by the user ("Alone, as 2.5.5"; "merge it when CI is green, then start the 2.5.5 release PR").
+
+## 2026-12-15 — release — 2.5.5 ships with the spelling of access control list members documented, not fixed
+Choice: tag 2.5.5 at `a8c5302` with one limit written down: a bucket's access control list says `group-…` where IAM says `group:…`, so a rule of one's own has to name both forms. The CHANGELOG and the DSL reference say it; the ROADMAP has the fix as OPEN.
+Why: the gate on the release text found it after #154 was merged. The shipped rules are not affected, naming both forms works, and 2.5.4 does not check these lists at all. The fix for public buckets and Owner grants was public on `main` by then.
+Rejected: holding the release for an engine fix, which needs a PR, a gate and a dogfood baseline of its own.
+Decided by the user ("ship now").

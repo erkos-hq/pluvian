@@ -417,7 +417,7 @@ Note: `graphify-out/` (and `.codegraph/`, `.zcode/`) are untracked and NOT gitig
 
 **Deferred / open:**
 - ~~`packages/cli/README.md` has local changes not made in these sessions (code samples in double quotes, a VS Code section): never staged; ask the user.~~ (restored with the user's OK, 2026-12-15: it was a copy of the root `README.md`, which `npm pack` makes through `prepack`)
-- Renovate #148 (eslint 10.17.0) is open.
+- ~~Renovate #148 (eslint 10.17.0) is open.~~ (done — #148, `e4864fd`, 2026-12-15)
 - Not done (a) to (g) in that DECISIONS entry ("the oracle gives no P from a plan …"); (a) is the second half of step 10 (Direction 2, `getExpressionAst`). (~~(g)~~ done — #151, 2026-12-15)
 
 **Next resume step (ask the user first; STOP after each step for its gate and PR):**
@@ -446,10 +446,35 @@ Start with `npm run context` from `packages/cli/`.
 - `gate8c/c3/p09` now counts a pass that is wrong when its variable is true: its `direction` is a `%{if}`, read as text (ROADMAP, "Template directives and escapes", planned for 2.6.0). Expect that baseline line to move when the directive fix lands.
 
 **Deferred / open:**
-- Renovate #148 (eslint 10.17.0) was open at the last look (N+13).
+- ~~Renovate #148 (eslint 10.17.0) was open at the last look (N+13).~~ (done — #148, `e4864fd`, 2026-12-15)
 
 **Next resume step (ask the user for the order first; STOP after each step for its gate and PR):**
 1. [Opus] The next engine follow-up. In the list agreed on 2026-12-15 it is the CIS GCP `ipv4_enabled` item, OPEN in `docs/ROADMAP.md`.
 2. Then N+13's steps 2 to 6, unchanged: the tripwire question in `.claude/agents/security-scan.md`, the `.claude/skills/handoff` link, the oracle refactor (design, then build), and Direction 2.
+
+Start with `npm run context` from `packages/cli/`.
+
+## Session N+15 — 2026-12-15 — the GCP IAM fix, and 2.5.5 released with it
+
+**Goal:** one engine follow-up, the GCP IAM grants that `cisGcp` did not judge, with its gate and PR; then, as the user decided, its release the same day, alone.
+
+**Shipped:**
+- **#154 (`08dc86d`):** a `denyValue` on the member or role of `google_storage_bucket_iam_member` and `google_project_iam_member` (`cisGcp`'s four IAM rules among them) also judges the `_iam_binding` and `_iam_policy` of a bucket or a project, and, on a bucket's member, `google_storage_bucket_access_control`, `google_storage_bucket_acl` and `google_storage_default_object_acl`. Seven entries in `CHILD_SCOPES` (`packages/cli/src/engine/scope.ts`), each with the attributes it is for (`attrs`); what each resource grants is the new `grants` field (`src/hcl/model.ts`), filled by `grantsOf` in `src/hcl/normalize.ts`. Tests take the rules from the preset (`src/presets/cis-gcp.test.ts`). The oracle run changed no label.
+- **#155 (`a8c5302`), tag `v2.5.5`:** released to npm (`latest`), the VS Code Marketplace and Open VSX (run 49585570202, all seven jobs passed), all three serving 2.5.5. Checked on the published package: the violating and clean fixtures, the CHANGELOG's example (two blocking violations; on 2.5.4 neither grant is checked), the re-run on a pin both ways, and the refusal with `PLUVIAN_NO_REEXEC=1`.
+- **Dogfood on `08dc86d`:** 455 violations, the same ones; 2,305 could-not-evaluate (2,287 on 2.5.4): 10 more in `terraform-google-cloud-storage`, 8 in `terraform-google-iam`.
+
+**Gotchas:**
+- A bucket's access control list writes a member as `group-…`, `user-…` or `domain-…`, where IAM writes `group:…` and so on. A rule of one's own that denies one form passes the other; the CHANGELOG and `docs/user/reference/dsl.md` say to name both. The shipped rules are not affected. OPEN in `docs/ROADMAP.md` (the GCP public-IAM item).
+- `cisGcp`'s rules have no id of their own: in a report they are `rule-<N>`, their place in the spec.
+- Prettier reflows a code span broken over two lines in `packages/cli/CHANGELOG.md`, and `format:check` then fails: keep each on one line.
+
+**Deferred / open:**
+- The extension 2.5.5 was not opened in VS Code; the workflow's smoke test ran its bundled engine. To check: install `erkos.pluvian-vscode@2.5.5` and open `demo/`.
+- After the release-text gate failed some sentences of the 2.5.5 CHANGELOG, they were corrected and not sent through the agents again (stated in #155).
+
+**Next resume step (ask the user for the order first; STOP after each step for its gate and PR):**
+1. [Opus] The CIS GCP `ipv4_enabled` item, OPEN in `docs/ROADMAP.md`, with its own branch and release.
+2. [Opus] The access control list spelling above: read these members in the form IAM has. Not placed in the order yet.
+3. Then N+13's steps 2 to 6, unchanged: the tripwire question in `.claude/agents/security-scan.md`, the `.claude/skills/handoff` link, the oracle refactor (design, then build), and Direction 2.
 
 Start with `npm run context` from `packages/cli/`.
