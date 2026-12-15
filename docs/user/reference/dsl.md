@@ -90,7 +90,30 @@ With `.mustBeFalse(GcpAttribute.Ipv4Enabled)`, a Cloud SQL instance made with a 
 can take the setting from its source, which pluvian does not look up. To get a verdict, set
 `ipv4_enabled` on the copy.
 
-With `.denyValue(…)` on `GcpAttribute.Member` or `GcpAttribute.Role`, a rule on `GcpResource.StorageBucketIamMember` or `GcpResource.ProjectIamMember` also judges the same grant written as a binding (`…_iam_binding`) or a policy (`…_iam_policy`). On the member of a bucket, it judges the access control lists too: `google_storage_bucket_access_control`, `google_storage_bucket_acl` and `google_storage_default_object_acl`. These write a member in a form of their own (`group-all@example.com` for `group:all@example.com`), and only `allUsers` and `allAuthenticatedUsers` are the same in both: to deny another member there, name both forms.
+With `.denyValue(…)` on `GcpAttribute.Member` or `GcpAttribute.Role`, a rule on `GcpResource.StorageBucketIamMember` or `GcpResource.ProjectIamMember` also judges the same grant written as a binding (`…_iam_binding`) or a policy (`…_iam_policy`). On the member of a bucket, it judges the access control lists too: `google_storage_bucket_access_control`, `google_storage_bucket_acl` and `google_storage_default_object_acl`.
+
+These lists spell a member in their own way. Deny the form IAM has, and the rule finds that one in IAM and the list's in a list:
+
+| Denied | Found in a list as |
+|---|---|
+| `allUsers` | `allUsers`, and the canned lists `publicRead` and `publicReadWrite` |
+| `allAuthenticatedUsers` | `allAuthenticatedUsers`, and the canned list `authenticatedRead` |
+| `user:ana@example.com` | `user-ana@example.com` |
+| `serviceAccount:app@my-project.iam.gserviceaccount.com` | `user-app@my-project.iam.gserviceaccount.com` |
+| `group:all@example.com` | `group-all@example.com` |
+| `domain:example.com` | `domain-example.com` |
+| `projectOwner:my-project` | `project-owners-my-project` |
+| `projectEditor:my-project` | `project-editors-my-project` |
+| `projectViewer:my-project` | `project-viewers-my-project` |
+
+A list can also name someone without saying who:
+
+- **A project by its number** (`project-owners-123456`). IAM has the project's ID, and nothing in the files links the two, so a rule that denies `projectOwner:my-project` is could-not-evaluate there.
+- **A user or a group by an ID** (`user-` or `group-`, and a text with no `@`). A rule that denies a `user:` or a `serviceAccount:` is could-not-evaluate on the ID of a user, and one that denies a `group:` on that of a group. So is one that denies a `projectOwner:`, `projectEditor:` or `projectViewer:`, as the teams of a project are groups with an ID too.
+
+A rule can deny the list's own form instead (`group-all@example.com`). It finds that text in the lists only: it passes `group:all@example.com` in IAM, and a number or an ID in a list.
+
+Of a canned list, only the two public members are read. One that lets in the teams of the project, as `projectPrivate` does, passes a rule that denies them.
 
 `.couldNotEvaluateWhenLeftOut('reason')` applies to the last condition
 before it, which must be `.mustEqual`, `.mustBeOneOf`, `.mustBeAtLeast` or

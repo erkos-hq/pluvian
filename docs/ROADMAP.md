@@ -364,11 +364,15 @@ doc 02): each provider gets its own vocabulary module (`AzureResource` /
   `google_storage_bucket_acl`, `google_storage_default_object_acl`). All are
   tested with the rules as `cisGcp` ships them. DONE for these forms in
   2.5.5: the rules did not reach them, a **silent false pass** up to 2.5.4
-  (see the CHANGELOG). OPEN, for a rule of one's own only: an access control
-  list writes a member as `group-…`, `user-…` or `domain-…`, where IAM writes
-  `group:…`, `user:…` or `domain:…`, and `denyValue` compares the text. A
-  rule that names one form passes the other; naming both works. Fix: read
-  these in the form IAM has (a service account is `user-…` there too).
+  (see the CHANGELOG). ✅ DONE, for a rule of one's own only: an access control
+  list writes a member as `group-…`, `user-…` (a service account too),
+  `domain-…` or `project-owners-…`, where IAM writes `group:…`, `user:…`,
+  `serviceAccount:…`, `domain:…` or `projectOwner:…`, and `denyValue` compared
+  the text, so a rule that named one form passed the other. A rule that denies
+  IAM's form now finds the list's too (`src/engine/entities.ts`), and one that
+  names the list's form works as before. Could-not-evaluate where the list has
+  a project's number or the ID of a user or a group, which nothing in the files
+  links to a member of IAM.
 - ✅ `google_compute_instance` broad `cloud-platform` scope (`listContains`,
   warn); Cloud SQL hardcoded `root_password` (`denyLiteral`) + public IPv4
   (`mustBeFalse` on the *deep-nested* `settings.ip_configuration.ipv4_enabled`

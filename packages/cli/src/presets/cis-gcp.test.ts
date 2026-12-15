@@ -704,6 +704,35 @@ describe('cisGcp IAM rules on the access control lists of a bucket', () => {
     expect(r).toEqual(passes(8))
   })
 
+  // Each way these lists name someone: none can be one of the two public members.
+  it.each([
+    'user-ana@example.com',
+    'user-app@p.iam.gserviceaccount.com',
+    'user-00b4903a974898cc8fc309f2f2835308ba3d3df1b889d3fc7e33e187d52d8e71',
+    'user-${var.x}',
+    'group-all@example.com',
+    'group-mygroup',
+    'group-${var.x}',
+    'domain-example.com',
+    'domain-${var.x}',
+    'project-owners-my-project',
+    'project-editors-123456',
+    'project-viewers-${var.x}',
+  ])('passes the entity "%s"', async (entity) => {
+    const r = await judge(`
+      variable "x" {}
+      resource "google_storage_bucket_access_control" "data" {
+        bucket = "data"
+        role   = "READER"
+        entity = "${entity}"
+      }
+      resource "google_storage_default_object_acl" "data" {
+        bucket      = "data"
+        role_entity = ["READER:${entity}"]
+      }`)
+    expect(r).toEqual(passes(4))
+  })
+
   it.each([
     '',
     'private',
