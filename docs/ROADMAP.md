@@ -6,14 +6,14 @@
 
 ## Status at a glance
 
-*(refreshed 2026-12-15 — 2.5.7)*
+*(refreshed 2026-12-15 — 2.5.8)*
 
 **145 rules across 8 presets** (`coreSecurity`, `cisAws`, `cisAzure`,
 `cisGcp`, `pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~1,100
 resource/data types** (1,106 measured 2026-12-04; the "~3,200" printed here
 until then was wrong — the README and resource index now generate it)
-recognized across AWS, Azure, and GCP · **3,006 unit + 887 integration
-tests** · **dogfood, measured 2026-12-15 on 2.5.7** (`coreSecurity` + the
+recognized across AWS, Azure, and GCP · **3,328 unit + 890 integration
+tests** · **dogfood, measured 2026-12-15 on 2.5.8** (`coreSecurity` + the
 cloud's CIS preset): 455 violations on 26 public Terraform repos pinned to a
 commit (344 roots), the same ones as on 2.5.0 (classified 2026-12-08) — 256
 real, 194 on resources the root never creates, 3 debatable, 2 false
@@ -2550,10 +2550,11 @@ How to read them on `main`:
   `m[${var.admin_cidr}]`, where Terraform's key is `0.0.0.0/0` — the
   verdict is right (security gate round 20, a07–a08).
 - ✅ **A spec attribute that is `undefined` passes `denyLiteral` silently** —
-  DONE (outside 7c, found by the 7c quality gate round 20). jiti strips the
-  spec's types without checking them, so a misspelled enum member
+  DONE in 2.5.8 (outside 7c, found by the 7c quality gate round 20). jiti
+  strips the spec's types without checking them, so a misspelled enum member
   (`AwsAttribute.Pasword`) loaded as `undefined`, and `denyLiteral(undefined)`
-  passed every resource; `mustBeTrue(undefined)` flagged instead. The builder
+  passed every resource; `mustBeTrue(undefined)` flagged instead. Other
+  conditions passed or flagged too (the 2.5.8 CHANGELOG has each). The builder
   now checks the arguments of each of its methods
   (`packages/cli/src/spec/arguments.ts`), and `validate()` refuses the rule as
   an invalid spec (exit code 2). What it refuses is in

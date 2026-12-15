@@ -9,6 +9,108 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.5.8
+
+A correctness release of one fix: a spec with a misspelled enum member in a rule, or with one of the other
+wrong arguments below, is refused. Up to 2.5.7 it ran, and such a rule could pass everything with nothing
+in the report to say so. A spec of the shipped presets alone gives the same results as before. Read
+**Before you upgrade** if you have rules of your own: a spec that ran can now stop with exit code 2, and
+a rule that found nothing can find violations once you correct it. No DSL vocabulary is added. The report
+types and the `--format json` `schemaVersion` (1) are unchanged; in the engine API, a
+`RuleValidationError` can have the id of the rule (`ruleId`). On the 26 public repositories pluvian is
+measured on, nothing changed, but they run the presets only.
+
+### Fixed — a rule with a misspelled enum member ran, and could pass everything
+
+`npx` runs a spec without checking its types. So a member that its enum does not have was `undefined`,
+where an editor shows an error:
+
+```ts
+rule()
+  .id('no-secrets')
+  .resource(AwsResource.DbInstance)
+  .denyLiteral(AwsAttribute.Pasword) // it is `Password`
+  .message('No password in the code')
+```
+
+This rule passed every database. Now pluvian judges nothing, and ends with exit code 2:
+
+```text
+✗ spec has invalid rules:
+  rule 1 (no-secrets): .denyLiteral(): argument 1 is undefined. Is an enum member misspelled, or no longer there?
+```
+
+A member that a release removed is `undefined` too, such as `AzureResource.MysqlServer`, gone since 1.5.2.
+This is what `undefined` did up to 2.5.7:
+
+| Where it was given                                                                                                                                                                                                                                                                                         | What the rule did                                                                                                                                         |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.denyIngress`, `.denyEgress`, `.denyWhenTrue`, `.denyAcl`, `.denyValue`, `.denyLiteral`, `.listContains`, `.denyIfAssociated`, `.denyBlockPresence`, `.denyIgnoreChanges`, `.denyProvisioner`, `.denyFloatingProviderVersion`, `.denyIfReachable` (its type), `.denyIfSharedWith`, `.denyIfReachableAttr` | **passed everything** (two exceptions below)                                                                                                              |
+| `.resource`, `.region`                                                                                                                                                                                                                                                                                     | **applied to no resource**                                                                                                                                |
+| `.onViolation`                                                                                                                                                                                                                                                                                             | **counted its violations without showing them, and did not fail the build** (`--format json` and `sarif` had them)                                        |
+| `.environment`, `.providerAlias`                                                                                                                                                                                                                                                                           | applied everywhere                                                                                                                                        |
+| `.mustBeTrue`, `.mustBeFalse`, `.mustBeSet`, `.mustEqual`, `.mustBeOneOf`, `.mustBeAtLeast`, `.mustBeAtMost`, `.mustHaveTags`, `.mustHaveAssociated`, `.mustHaveBlock`, `.listMustInclude`, `.denyNonApprovedRegion`, `.requireResource`                                                                   | flagged what is right as well                                                                                                                             |
+| `.denyInsensitiveSecretOutput`                                                                                                                                                                                                                                                                             | ended in an "unexpected error" if an output that is not `sensitive` has a value that pluvian does not know, such as a reference to a resource or a module |
+| `.approvers`                                                                                                                                                                                                                                                                                               | ended in an "unexpected error" if the rule has a violation (not with `--format json` or `sarif`)                                                          |
+| `.id`, `.rationale`                                                                                                                                                                                                                                                                                        | went on without it                                                                                                                                        |
+| `.message`, `.couldNotEvaluateWhenLeftOut`                                                                                                                                                                                                                                                                 | was refused already                                                                                                                                       |
+
+The two exceptions: `.denyIngress` and `.denyEgress` still flagged a rule for all traffic (`protocol = "-1"`)
+that is open to the internet. And where a value was not known, some of these rules said "could not
+evaluate", as a correct rule does.
+
+A list with a right value too was no better: `.denyIngress(Port.Ssh, Port.RDP)` found an open RDP port, not
+an open SSH port, and did not say so.
+
+### Changed — other calls that are refused
+
+An editor shows most of these as errors too:
+
+- **`null`, or a value of another type.** `.denyValue(attribute, 5)` found no violation, and
+  `.mustEqual(attribute, 5)` flagged a resource that has 5: write `'5'`. A list as one argument, as in
+  `.resource([A])` or `.denyLiteral([A, B])`, matched nothing: write `.resource(A)` and
+  `.denyLiteral(A, B)`.
+- **More arguments than the method has.** `.denyBlockPresence(A, B)` looked for A only.
+- **No value where a method takes a list.** `.denyIngress()` and `.denyValue(attribute)` found no
+  violation, and neither did a list of your own that is empty (`.denyIngress(...ports)`). `.region()`
+  applied the rule everywhere. Only `.approvers()` may be empty.
+- **A name that cannot be one:** empty text, as in `.region(process.env.REGION ?? '')`, and text with the
+  word `undefined` in it, which is what a misspelled member leaves in
+  `` `aws_db_instance.${AwsAttribute.Pasword}` ``.
+- **An effect or a direction that does not exist.** With `.onViolation('blokc')` the output had the
+  number of violations but not which, and the build did not fail.
+
+`docs/user/reference/dsl.md` has the whole list, under "What the builder refuses".
+
+### Changed — how an invalid spec is reported
+
+The message has the rule's `.id()` next to its number, if it has a valid one. The VS Code extension counts
+the rules from 1 now, as the CLI does; it counted from 0. The message for a name that no provider can have
+(`.denyFloatingProviderVersion('AWS')`) has a new text.
+
+**Before you upgrade:**
+
+- **The build stops with exit code 2** if a rule has any of this, and no rule of the spec is run. An ignore
+  comment does not help. The output lists the problems of all rules together.
+- **Try it before your CI does.** Set `"version"` in `pluvian.json` to `2.5.8` on a branch and run
+  `npx @erkos/pluvian@2.5.8 check`.
+- **New violations.** A rule that passed everything, applied to no resource, or had an effect that does not
+  exist does its work once you correct it. If it blocks, the build can fail with exit code 1 then.
+- **Calls that worked by chance are refused too:** a port or a limit as text (`.denyIngress('22')`,
+  `.mustBeAtLeast(attribute, '7')`), and, in some conditions, a list with one value
+  (`.denyIngress([Port.SSH])`, `.denyLiteral([attribute])`). Write `.denyIngress(Port.SSH)`,
+  `.mustBeAtLeast(attribute, 7)`, `.denyLiteral(attribute)`.
+- **A spec that loads is no proof that each rule finds what you mean.** Try a new rule on Terraform that
+  breaks it. These mistakes, for example, still pass with nothing in the report:
+  - A typo in plain text. `.resource('aws_secuirty_groop')` applies to nothing, as a spec may name a type
+    that pluvian does not know. Use the enums.
+  - A typo in a value that a condition compares, as in `.denyValue(attribute, 'mysqll')`: it can be any
+    text.
+  - A number in `.denyIfReachableAttr(type, attribute, 5)`, which matches nothing. Write `'5'`.
+- **Until you upgrade**, install the types of your version (`npm i -DE @erkos/pluvian@2.5.7`) and open the
+  spec in an editor. It marks a misspelled member, a value of another type and an argument too many, but
+  not an empty list or an empty region.
+
 ## 2.5.7
 
 A correctness release of one fix: a rule of your own that denies a member of a bucket in IAM's form
