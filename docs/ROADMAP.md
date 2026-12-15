@@ -6,14 +6,14 @@
 
 ## Status at a glance
 
-*(refreshed 2026-12-15 — 2.5.5)*
+*(refreshed 2026-12-15 — 2.5.6)*
 
 **145 rules across 8 presets** (`coreSecurity`, `cisAws`, `cisAzure`,
 `cisGcp`, `pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~1,100
 resource/data types** (1,106 measured 2026-12-04; the "~3,200" printed here
 until then was wrong — the README and resource index now generate it)
-recognized across AWS, Azure, and GCP · **2,762 unit + 887 integration
-tests** · **dogfood, measured 2026-12-15 on 2.5.5** (`coreSecurity` + the
+recognized across AWS, Azure, and GCP · **2,785 unit + 887 integration
+tests** · **dogfood, measured 2026-12-15 on 2.5.6** (`coreSecurity` + the
 cloud's CIS preset): 455 violations on 26 public Terraform repos pinned to a
 commit (344 roots), the same ones as on 2.5.0 (classified 2026-12-08) — 256
 real, 194 on resources the root never creates, 3 debatable, 2 false
@@ -2315,10 +2315,11 @@ How to read them on `main`:
   attribute, so `denyIgnoreChanges` could flag it. Fix: read `all` as
   naming every attribute.
 - ✅ **cis-gcp passes a Cloud SQL instance with no `ip_configuration`** —
-  **DONE** (was a **silent false pass** in a shipped preset; 7c security gate
-  round 11). The preset's rule "Cloud SQL instances must not have a public
-  IPv4 address" (`rule-6`) was `denyWhenTrue(Ipv4Enabled)`, under which an
-  absent attribute passes, and the Google provider's default is `true`. It is
+  **DONE** in 2.5.6 (a **silent false pass** in a shipped preset up to 2.5.5,
+  see the CHANGELOG; 7c security gate round 11). The preset's rule "Cloud SQL
+  instances must not have a public IPv4 address" (`rule-6`) was
+  `denyWhenTrue(Ipv4Enabled)`, under which an absent attribute passes, and the
+  Google provider's default is `true`. It is
   `mustBeFalse` now, as in the `ai-generated` example spec. An instance made
   with `clone` or `point_in_time_restore_context` and no `ip_configuration`
   can take the setting from its source, so it is could-not-evaluate

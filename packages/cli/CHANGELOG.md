@@ -9,6 +9,90 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.5.6
+
+A correctness release of one fix: `cisGcp`'s rule "Cloud SQL instances must not have a public IPv4
+address" now flags an instance that leaves `ipv4_enabled` out. No violation of a shipped preset goes
+away, and new ones are likely if you have Cloud SQL instances: read **Before you upgrade**. No DSL
+vocabulary is added; the engine API, the report types and the `--format json` `schemaVersion` (1) are
+unchanged. On the 26 public repositories pluvian is measured on (`coreSecurity` and the cloud's CIS
+preset), nothing changed, but each Cloud SQL instance there takes the value from a variable. On
+Google's public Terraform samples, with 170 Cloud SQL instances, the violations of this rule go from
+13 to 141, and 11 checks could not be evaluated.
+
+### Fixed — a Cloud SQL instance that leaves out `ipv4_enabled` passed "must not have a public IPv4 address"
+
+Where `ip_configuration` leaves `ipv4_enabled` out, the Google provider sets it to `true`. With no
+`ip_configuration` at all, Cloud SQL assigns a public address itself. The rule flagged only an
+`ipv4_enabled` that is `true`, so both of these passed, with nothing in the report to say so. Each is
+a violation now:
+
+```hcl
+resource "google_sql_database_instance" "orders" {
+  name             = "orders"
+  database_version = "POSTGRES_16"
+  settings {
+    tier = "db-custom-2-7680"
+  }
+}
+
+resource "google_sql_database_instance" "billing" {
+  name             = "billing"
+  database_version = "POSTGRES_16"
+  settings {
+    tier = "db-custom-2-7680"
+    ip_configuration {
+      private_network = google_compute_network.app.id
+    }
+  }
+}
+```
+
+The second has a private address and a public one. `ipv4_enabled = null` counts as left out. pluvian
+judges a read replica by its own `ip_configuration`, not by its primary's: if the primary is private,
+write `ipv4_enabled = false` on the replica too. This passes the rule:
+
+```hcl
+ip_configuration {
+  ipv4_enabled    = false
+  private_network = google_compute_network.app.id
+}
+```
+
+### Changed — a Cloud SQL clone or point-in-time restore can be "could not evaluate"
+
+An instance made with a `clone` or a `point_in_time_restore_context` block can take the setting from
+its source, which pluvian does not look up. If it leaves `ipv4_enabled` out and has no
+`ip_configuration` block, it is "could not evaluate", and the reason says why. With `cisGcp` it
+passed before. With a `.mustBeFalse(GcpAttribute.Ipv4Enabled)` of your own it was a violation.
+
+**Before you upgrade:**
+
+- **New violations.** The rule blocks, so a project that passed may now fail.
+- **The fix changes a running instance.** `ipv4_enabled = false` takes its public address away, and it
+  needs another way in, such as a `private_network`. Check what connects to the public address first:
+  if you turn it on again, the instance gets a different one.
+- **An old provider.** With google 3.0 to 3.16, an instance with a `private_network` that leaves
+  `ipv4_enabled` out has no public address, and is a violation all the same.
+- **Override files.** pluvian does not merge an instance in an override file (`override.tf`,
+  `*_override.tf`) into the original, and judges each on its own. If one of them leaves `ipv4_enabled`
+  out, that one is a violation, even if the other says `false`. This is open in `docs/ROADMAP.md`
+  ("Override files are not merged").
+- **What can still pass, and should not.** An `ipv4_enabled = false` inside a `dynamic` block that may
+  not be there passes, though without the block the instance is public. This is open in
+  `docs/ROADMAP.md` ("An optional `dynamic` block is judged as if it were there").
+- **A rule of your own** with `.denyWhenTrue(GcpAttribute.Ipv4Enabled)` still passes an instance that
+  leaves it out. Use `.mustBeFalse(GcpAttribute.Ipv4Enabled)`.
+- **The detail of a finding** on an instance with `ipv4_enabled = true` reads `must be false: …`, where
+  it read `must not be true: …`.
+- **To accept a public address**, write `# pluvian:ignore <ruleId>: <reason>` above the instance, with
+  the `ruleId` that `--format json` shows. The rule has no id of its own, so it is `rule-<N>`, its
+  place in your spec: it changes if rules are added or moved before it, also by a later version of a
+  preset.
+- **Until you upgrade**, a rule of your own with `.mustBeFalse(GcpAttribute.Ipv4Enabled)` on
+  `GcpResource.SqlDatabaseInstance` finds these instances. In 2.5.5 it also flags each clone and
+  point-in-time restore that leaves the attribute out.
+
 ## 2.5.5
 
 A correctness release of one fix: `cisGcp`'s four IAM rules, against public members and the Owner
