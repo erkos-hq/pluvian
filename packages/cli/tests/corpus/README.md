@@ -42,6 +42,9 @@ nothing unless you pass `--init`.
   writing them, so they test only that the parser rejects them.
 - `gate.corpus.ts` — the CI test. It has its own Vitest config, so it neither
   counts toward coverage nor runs with the unit suite.
+- `labels.corpus.ts` — runs with it: each `P` in `labels.json` must still be one
+  the oracle would give, from the engine's tables as they are now. No OpenTofu
+  is needed, as the oracle gives `P` without a plan.
 
 - `fixtures/labels.json` — per case and rule, what OpenTofu says the rule
   should give: `V` (a violation), `P` (a pass), `C` (could-not-evaluate) or
@@ -74,8 +77,10 @@ checks that run, and errors.
 
 So the labels can let a change through: review a change to `labels.json`
 or `hand-labels.json` as you would one to `baseline.json`. A pull request
-that changes the engine does not change the labels; one that changes the
-oracle says which labels moved, and why.
+that changes the engine does not change the labels, but for one that changes
+its tables of what a rule judges (`src/engine/scope.ts`), which the oracle
+reads: run `npm run corpus:label` for it. One that changes the labels says
+which moved, and why.
 
 ## What is not here
 

@@ -1320,3 +1320,21 @@ REST update verbs — the rulesets API is PUT-based.
   already shows, and rate each pointer: it names the item, a reader could infer it, or only
   expert work beside public code finds it. Check what `main` already shows before deciding what a
   change must not say.
+
+## 2026-12-15 — corpus — a committed label is checked again when what it was read from changes
+
+- **AVOID:** committing an answer read from a table in the engine with nothing that looks at it
+  again when the table changes. The oracle runs by hand, so a label could stay as it was while
+  the engine moved, and a P that no longer holds lets a regression through.
+  **KEEP:** where an answer needs no outside tool, derive it again in CI by calling the code that
+  gave it (`tests/corpus/labels.corpus.ts`, about 5 s for 17,261 labels). Prove such a test by
+  breaking the table for something the corpus has: the first break here named a pair of types no
+  case has together, and the test rightly passed, which reads like a hole in it.
+
+## 2026-12-15 — process — a follow-up note is as old as the round that wrote it
+
+- **AVOID:** taking what a follow-up note says of `main` as still true. A note written in one gate
+  round can be overtaken by the next: one asked for a change to a committed label that a later
+  round of the same branch had already made.
+  **KEEP:** check each claim of a note against `main` before planning from it (here one look at
+  `labels.json`), and correct the note.

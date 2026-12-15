@@ -4,8 +4,11 @@
 the answer per rule to `tests/corpus/fixtures/labels.json`. The design and
 why are in `docs/DECISIONS.md` ("how OpenTofu labels the corpus").
 
-It runs by hand, when cases are added, on macOS or Linux (there is no
-Windows pin). It is not part of CI or the package.
+It runs by hand, when cases are added or the engine's tables of what a rule
+judges change (`src/engine/scope.ts`), on macOS or Linux (there is no Windows
+pin). OpenTofu is not part of CI or the package: CI checks only that each
+committed `P` is still one the oracle would give, which takes no plan
+(`tests/corpus/labels.corpus.ts`).
 
 ```
 npm run corpus:label                    # every case, at most 8 jobs

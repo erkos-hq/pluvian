@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { AwsResource } from '../../src/vocabulary/aws'
+import { AzureResource } from '../../src/vocabulary/azure'
 import { judgedTypes, namedLike } from '../../scripts/oracle/scope'
 
 describe('judgedTypes', () => {
@@ -24,6 +25,10 @@ describe('judgedTypes', () => {
     expect(judgedTypes('denyAcl', [AwsResource.S3Bucket])?.children).toEqual([
       AwsResource.S3BucketAcl,
     ])
+    expect(
+      judgedTypes('denyIngress', [AzureResource.NetworkSecurityGroup])
+        ?.children,
+    ).toEqual([AzureResource.NetworkSecurityRule])
   })
 
   it('judges no child of a type the rule is not on', () => {

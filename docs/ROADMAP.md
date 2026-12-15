@@ -314,8 +314,11 @@ doc 02): each provider gets its own vocabulary module (`AzureResource` /
 
 ### Azure (azurerm) — initial CIS slice, DONE
 - ✅ NSG SSH/RDP inbound from internet — `denyIngress`, via an Azure NSG →
-  ingress `normalize` mapper (`*`/`Internet` → `0.0.0.0/0`; inline
-  `security_rule` + standalone `azurerm_network_security_rule`).
+  ingress `normalize` mapper (`*`/`Internet` → `0.0.0.0/0`). A rule on
+  `azurerm_network_security_group` judges its inline `security_rule` blocks
+  and, through the engine's table of separate resources (`CHILD_SCOPES`,
+  `src/engine/scope.ts`), each standalone `azurerm_network_security_rule`.
+  Both are tested with the rule as `cisAzure` ships it.
 - ✅ Storage: public blob (`allow_nested_items_to_be_public`, `mustBeFalse`),
   `min_tls_version` = TLS1_2 (`mustEqual`), public network access
   (`denyWhenTrue`, warn).
