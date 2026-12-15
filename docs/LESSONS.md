@@ -1374,3 +1374,28 @@ REST update verbs — the rulesets API is PUT-based.
   done, so the watch never returned.
   **KEEP:** wait for the runs of the commit (`gh run list --commit <sha>`: each `completed`), then
   read each check's conclusion. If a check and its run disagree, read the job's steps before merging.
+
+## 2026-12-15 — engine — only a whole value may be ruled out by the text around its `${…}`
+
+- **AVOID:** handing part of a value, or a value wrapped in another text, to a check that passes by
+  what surrounds the `${…}`. Drafts of the GCP grants did so three times: the name of a canned list
+  (`"public${var.x}"` cannot be `allUsers`, but it can be `publicRead`), a list of members behind
+  `each.value`, which comes as its JSON text, and the same for the pairs of an access control list.
+  Each was a silent pass, and the tests written with each draft did not see it.
+  **KEEP:** one reader for all the texts of a new field, which gives the whole value or "not known"
+  (`grantTexts` in `src/hcl/normalize.ts`), instead of a guard at each use.
+
+## 2026-12-15 — engine — fix a new field in its own reader, not in a helper that other rules share
+
+- **AVOID:** mending the reading of one new field in a shared helper. A change to `resolveCidrList`,
+  made for GCP members, also reached the source ranges of firewall rules, and in a module it could
+  have turned a could-not-evaluate into a pass. No test failed; the quality gate saw it.
+  **KEEP:** before changing a helper, list who calls it. If it has to change, run the rules of its
+  other callers on `main` and on the branch and compare the verdicts.
+
+## 2026-12-15 — dogfood — run it before the first gate round, not after
+
+- **KEEP:** the dogfood compare on the first version that passes its tests. It found a false
+  violation that no fixture had: `terraform-example-foundation` removes the Editor role from a
+  project with a binding whose `members` is `[]`. A fixture says what its author thought of; a
+  public module says what people write.

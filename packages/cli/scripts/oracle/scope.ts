@@ -12,7 +12,9 @@ import type { Condition } from '../../src/spec/rule'
  * The types a condition judges on a rule on `types`, and the children it
  * judges with them; `undefined` when it judges the project (outputs,
  * variables, settings, module calls, a resource required anywhere), so a
- * case with none of these types may still fail it.
+ * case with none of these types may still fail it. The engine narrows some
+ * children to a condition on one attribute (`attrs`), and this does not: the
+ * oracle then withholds a P it could give, and gives none it should not.
  */
 export function judgedTypes(
   kind: Condition['kind'],

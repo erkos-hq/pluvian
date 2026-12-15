@@ -149,6 +149,9 @@ export const cisGcp = [
     .rationale('CIS GCP §4.5 — no IP forwarding'),
 
   // ── IAM (CIS GCP §1) ───────────────────────────────────────────────────
+  // On the `_iam_member` types, and through the engine's table of separate
+  // resources (`CHILD_SCOPES`, src/engine/scope.ts) on a binding and a policy
+  // too. For who the members are, also on a bucket's access control lists.
   rule()
     .resource(GcpResource.StorageBucketIamMember, GcpResource.ProjectIamMember)
     .denyValue(GcpAttribute.Member, IamMember.AllUsers)

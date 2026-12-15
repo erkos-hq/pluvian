@@ -356,6 +356,13 @@ doc 02): each provider gets its own vocabulary module (`AzureResource` /
   `google_project_iam_member` — `allUsers`/`allAuthenticatedUsers` members
   and primitive `roles/owner` (block) / `roles/editor` (warn) via
   `denyValue`. This is the concept-not-parity analog of AWS `Action:"*"`.
+  Through the engine's table of separate resources (`CHILD_SCOPES`,
+  `src/engine/scope.ts`), a `denyValue` on the member or the role also judges
+  each `_iam_binding` and `_iam_policy` of a bucket or a project (a policy
+  from a `data.google_iam_policy` of the same module, or JSON), and one on the
+  member of a bucket also access control lists (`google_storage_bucket_access_control`,
+  `google_storage_bucket_acl`, `google_storage_default_object_acl`). All are
+  tested with the rules as `cisGcp` ships them.
 - ✅ `google_compute_instance` broad `cloud-platform` scope (`listContains`,
   warn); Cloud SQL hardcoded `root_password` (`denyLiteral`) + public IPv4
   (`mustBeFalse` on the *deep-nested* `settings.ip_configuration.ipv4_enabled`

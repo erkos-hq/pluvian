@@ -241,6 +241,11 @@ export interface NormalizedResource {
   readonly attributes: Record<string, NormalizedValue>
   /** List-valued attributes (arrays of scalars), by dotted key. */
   readonly lists?: Record<string, ListInfo>
+  /**
+   * Whom a GCP binding, policy or access control list lets in, and with which
+   * role, by the names an `_iam_member` has for them (`member`, `role`).
+   */
+  readonly grants?: Readonly<Record<string, readonly NormalizedValue[]>>
   /** Both as they are without the values of `.tfvars` files, where the root has
    *  such files: for the rules on hardcoded secrets (`without-files.ts`). */
   readonly withoutFiles?: Pick<NormalizedResource, 'attributes' | 'lists'>

@@ -392,7 +392,8 @@ function inScope(
     (s) =>
       s.kind === condition.kind &&
       s.child === r.type &&
-      target.types.includes(s.parent),
+      target.types.includes(s.parent) &&
+      (!s.attrs || ('attr' in condition && s.attrs.includes(condition.attr))),
   )
 }
 
@@ -1189,7 +1190,9 @@ function evalListMustInclude(
  *  - multiple `${...}` blocks (literal text between interpolations is not
  *    examined — the common case is single-interp);
  *  - a denylist scalar that itself contains `${` (dynamic — no reasoning);
- *  - no literal text outside the interpolation (a bare `${ref}`).
+ *  - no literal text outside the interpolation (a bare `${ref}`);
+ *  - a `%{…}` directive, or a list or a map as JSON: not the value's own text;
+ *  - an interpolation whose first `}` may not be its end.
  */
 function denyValueExcludedByLiteral(
   expr: string,
@@ -1197,14 +1200,18 @@ function denyValueExcludedByLiteral(
 ): boolean {
   if (!expr.includes('${')) return false
   if (expressionIn(expr)) return false // no text around it
+  // A directive is no text of the value, and nor is a list or a map, as JSON.
+  if (expr.includes('%{') || /^[[{]/.test(expr)) return false
   // A dynamic denylist scalar voids the literal-prefix reasoning.
   if (denylist.some((d) => String(d).includes('${'))) return false
   const firstOpen = expr.indexOf('${')
   const firstClose = expr.indexOf('}', firstOpen)
   if (firstOpen === -1 || firstClose === -1) return false
-  // In a text (`"}"`), a map or a second `${…}`, that `}` is not the end.
+  // In a text (`"}"`), a map, a second `${…}`, a heredoc or a comment, that `}`
+  // is not the end. With an escape (`\"`), the quotes do not tell.
   const inside = expr.slice(firstOpen + 2, firstClose)
-  if (inside.includes('{') || inside.split('"').length % 2 === 0) return false
+  if (/[{\\#]|<<|\/[/*]/.test(inside)) return false
+  if (inside.split('"').length % 2 === 0) return false
   // Single interpolation only — multi-interp literal-between handling is
   // intentionally out of scope (conservative).
   if (expr.indexOf('${', firstClose + 1) !== -1) return false
@@ -1267,18 +1274,27 @@ function denyValueExcludedByResourceAttr(
   })
 }
 
+/**
+ * Whether a value that is not known can be one of a denylist: not if the text
+ * around its interpolation rules out each (ROADMAP #5), nor if the provider's
+ * semantics do (e.g. google_service_account.*.member vs allUsers).
+ */
+const mayBeDenied = (
+  v: NormalizedValue,
+  denylist: (string | number)[],
+): boolean =>
+  v.kind === 'unresolved' &&
+  !denyValueExcludedByLiteral(v.expr, denylist) &&
+  !denyValueExcludedByResourceAttr(v.expr, denylist)
+
 /** Flag a scalar attribute whose literal value is in a forbidden set. */
 function evalDenyValue(c: DenyValue, r: NormalizedResource): ConditionOutcome {
-  const v = r.attributes[c.attr]
+  // Another way to write a GCP grant says it under names of its own.
+  const granted = r.grants?.[c.attr]
+  const v = granted ? undefined : r.attributes[c.attr]
   if (v !== undefined) {
     if (v.kind === 'unresolved') {
-      // Compound interpolation whose literal prefix/suffix rules out every
-      // denylist scalar → definite PASS (ROADMAP #5). See helper for rationale.
-      if (denyValueExcludedByLiteral(v.expr, c.values)) return { kind: 'pass' }
-      // Bare resource-attr ref whose provider-semantics value rules out every
-      // denylist scalar (e.g. google_service_account.*.member vs allUsers).
-      if (denyValueExcludedByResourceAttr(v.expr, c.values))
-        return { kind: 'pass' }
+      if (!mayBeDenied(v, c.values)) return { kind: 'pass' }
       return {
         kind: 'cannotEvaluate',
         reason: `${c.attr} is an unresolved reference`,
@@ -1289,29 +1305,27 @@ function evalDenyValue(c: DenyValue, r: NormalizedResource): ConditionOutcome {
     return { kind: 'pass' }
   }
   // Absent as a scalar — may be a list aggregated from repeated nested blocks
-  // (e.g. a multi-`access{}` BigQuery dataset). Fire if ANY literal item is in
-  // the denylist; degrade to could-not-evaluate if any item is unresolved
-  // (cannot rule out a match); pass only if every item is literal and none
-  // matches. This is the list-aware mirror of the scalar path above.
+  // (e.g. a multi-`access{}` BigQuery dataset), or the grants. Fire if ANY
+  // literal item is in the denylist; degrade to could-not-evaluate if any
+  // unresolved item may be in it; pass only if no item can match. This is the
+  // list-aware mirror of the scalar path above.
   const list = r.lists?.[c.attr]
-  if (list?.kind === 'resolved') {
-    for (const item of list.items) {
-      if (
-        item.kind === 'literal' &&
-        !Array.isArray(item.value) &&
-        c.values.includes(String(item.value))
-      )
-        return {
-          kind: 'violation',
-          detail: `${c.attr} includes "${String(item.value)}"`,
-        }
-    }
-    if (list.items.some((i) => i.kind === 'unresolved'))
+  const items = granted ?? (list?.kind === 'resolved' ? list.items : [])
+  for (const item of items)
+    if (
+      item.kind === 'literal' &&
+      !Array.isArray(item.value) &&
+      c.values.includes(String(item.value))
+    )
       return {
-        kind: 'cannotEvaluate',
-        reason: `${c.attr} has an unresolved item`,
+        kind: 'violation',
+        detail: `${c.attr} includes "${String(item.value)}"`,
       }
-  }
+  if (items.some((i) => mayBeDenied(i, c.values)))
+    return {
+      kind: 'cannotEvaluate',
+      reason: `${c.attr} has an unresolved item`,
+    }
   return { kind: 'pass' } // absent entirely
 }
 
