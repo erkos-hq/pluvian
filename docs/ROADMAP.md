@@ -6,14 +6,14 @@
 
 ## Status at a glance
 
-*(refreshed 2026-12-15 — 2.5.6)*
+*(refreshed 2026-12-15 — 2.5.7)*
 
 **145 rules across 8 presets** (`coreSecurity`, `cisAws`, `cisAzure`,
 `cisGcp`, `pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~1,100
 resource/data types** (1,106 measured 2026-12-04; the "~3,200" printed here
 until then was wrong — the README and resource index now generate it)
-recognized across AWS, Azure, and GCP · **2,785 unit + 887 integration
-tests** · **dogfood, measured 2026-12-15 on 2.5.6** (`coreSecurity` + the
+recognized across AWS, Azure, and GCP · **3,006 unit + 887 integration
+tests** · **dogfood, measured 2026-12-15 on 2.5.7** (`coreSecurity` + the
 cloud's CIS preset): 455 violations on 26 public Terraform repos pinned to a
 commit (344 roots), the same ones as on 2.5.0 (classified 2026-12-08) — 256
 real, 194 on resources the root never creates, 3 debatable, 2 false
@@ -364,7 +364,7 @@ doc 02): each provider gets its own vocabulary module (`AzureResource` /
   `google_storage_bucket_acl`, `google_storage_default_object_acl`). All are
   tested with the rules as `cisGcp` ships them. DONE for these forms in
   2.5.5: the rules did not reach them, a **silent false pass** up to 2.5.4
-  (see the CHANGELOG). ✅ DONE, for a rule of one's own only: an access control
+  (see the CHANGELOG). DONE in 2.5.7, for a rule of one's own only: an access control
   list writes a member as `group-…`, `user-…` (a service account too),
   `domain-…` or `project-owners-…`, where IAM writes `group:…`, `user:…`,
   `serviceAccount:…`, `domain:…` or `projectOwner:…`, and `denyValue` compared

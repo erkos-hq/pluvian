@@ -9,6 +9,93 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.5.7
+
+A correctness release of one fix: a rule of your own that denies a member of a bucket in IAM's form
+(`group:all@example.com`) now finds it in the bucket's access control lists too, which write it as
+`group-all@example.com`. The verdicts of the shipped presets do not change: the two members they deny,
+`allUsers` and `allAuthenticatedUsers`, are written the same in both. Read **Before you upgrade** if
+you have a rule with `.denyValue(GcpAttribute.Member, …)` on `GcpResource.StorageBucketIamMember`, on
+one of the three lists below, or with `.allResources()`. No DSL vocabulary is added; the engine API, the
+report types and the `--format json` `schemaVersion` (1) are unchanged. On the 26 public repositories
+pluvian is measured on (`coreSecurity` and the cloud's CIS preset), nothing changed, but none of them has
+such a list.
+
+### Fixed — a rule that denies a member of a bucket passed an access control list that has it
+
+Since 2.5.5, a rule on the member of a `google_storage_bucket_iam_member` also judges the access
+control lists of a bucket: `google_storage_bucket_access_control`, `google_storage_bucket_acl` and
+`google_storage_default_object_acl`. It compared the text, so a rule with IAM's form passed a list that
+lets in the same group, with nothing in the report to say so:
+
+```ts
+rule()
+  .id('no-all-staff')
+  .resource(GcpResource.StorageBucketIamMember)
+  .denyValue(GcpAttribute.Member, 'group:all@example.com')
+  .message('The all-staff group must not have access to a bucket')
+```
+
+```hcl
+resource "google_storage_bucket_acl" "reports" {
+  bucket      = "reports"
+  role_entity = ["READER:group-all@example.com"]
+}
+```
+
+This is a violation now:
+
+```text
+✗ google_storage_bucket_acl.reports  (main.tf:1)
+    The all-staff group must not have access to a bucket
+    member includes "group-all@example.com" ("group:all@example.com" in IAM)
+```
+
+It works for `user:…`, `serviceAccount:…` (a list writes both as `user-…`), `group:…`, `domain:…`,
+`projectOwner:…`, `projectEditor:…` and `projectViewer:…`. `docs/user/reference/dsl.md` has the
+spelling of each.
+
+### Changed — "could not evaluate" where a list does not show whom it lets in
+
+These passed a rule in IAM's form, and are "could not evaluate" if they may be a member it denies:
+
+- **A text of which only a part is known**, such as `group-${var.team}`.
+- **A project by its number.** A list can have `project-owners-123456789012` where IAM has
+  `projectOwner:my-project`, and nothing in the files links the two.
+- **A user or a group by an ID**: `user-` or `group-`, and a text with no `@`. As the teams of a project
+  are groups with an ID too, such a group may also be a `projectOwner:…`, a `projectEditor:…` or a
+  `projectViewer:…`.
+
+**Before you upgrade:**
+
+- **New violations.** If the rule blocks, a project that passed may now fail.
+- **New "could not evaluate".** It does not fail a build. Expect it most from a rule that denies a team of
+  a project: a list can have the project's number, and Google's examples do. On 426 such lists in other
+  public Terraform, many of them copies of the provider's examples, there were 38 more for a
+  `projectOwner:…` rule, 30 each for `projectEditor:…` and `projectViewer:…`, 25 for a `user:…` or a
+  `serviceAccount:…`, 2 for a `group:…` and none for a `domain:…`.
+- **A rule that names both forms**, as 2.5.5 said to, still finds what it found, and can get a new "could
+  not evaluate" too. You can take the list's form out of it, unless that has a number or an ID
+  (`project-owners-123456789012`): without it, that violation becomes a "could not evaluate".
+- **A rule that names only the list's form** (`group-all@example.com`) gives the same verdicts as before.
+  It finds that text only: it passes `group:all@example.com` in IAM, and a number or an ID in a list.
+- **What can still pass, and should not**, with nothing in the report:
+  - A canned list that lets in the teams of the project, such as `predefined_acl = "projectPrivate"`,
+    passes a rule that denies them.
+  - An email or an ID with nothing before it (`READER:all@example.com`), which is not a form that Google's
+    API reference lists, is compared as it is written. It passes a rule that denies
+    `group:all@example.com`.
+  - A rule that names a project by its number (`projectOwner:123456789012`) passes a list that has the
+    project's ID. Name the project by its ID, as IAM does.
+- **To accept a list**, write `# pluvian:ignore <ruleId>: <reason>` above the resource, with the `ruleId`
+  that `--format json` shows. It also takes away a "could not evaluate", for instance where you know
+  whose number it is. It silences the rule for the whole list, also for a member added later. A rule with
+  no `.id()` is `rule-<N>`, its place in your spec, which changes if you add or move rules before it.
+- **Until you upgrade**, name both forms:
+  `.denyValue(GcpAttribute.Member, 'group:all@example.com', 'group-all@example.com')`. In 2.5.6 that finds
+  the member by its email only: an ID in a list still passes. For a project, name its number too
+  (`project-owners-123456789012`), or a list that has it passes.
+
 ## 2.5.6
 
 A correctness release of one fix: `cisGcp`'s rule "Cloud SQL instances must not have a public IPv4
