@@ -1338,3 +1338,13 @@ REST update verbs — the rulesets API is PUT-based.
   round of the same branch had already made.
   **KEEP:** check each claim of a note against `main` before planning from it (here one look at
   `labels.json`), and correct the note.
+
+## 2026-12-15 — cis — a preset rule is done when the rule as shipped is tested, not its parts
+
+- **AVOID:** marking a check done from tests of the parts it is made of. The ROADMAP listed the
+  standalone Azure security rule as covered: the normalizer read it, and the engine's tests judged
+  it, but each with a rule written for the test that named both types. `cisAzure`'s own rule names
+  the group only, so it never saw the resource, up to 2.5.3.
+  **KEEP:** for each form a resource can be written in, a test that takes the rule from the
+  preset by its ID and runs it on literal Terraform that must fail, with passing cases beside
+  them (`src/presets/cis-azure.test.ts`).

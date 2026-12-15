@@ -66,8 +66,8 @@ resource "azurerm_subnet" "internal" {
 }
 
 # Pattern #1 — NSG with public SSH. coreSecurity only governs the AWS
-# SecurityGroup; cisAzure has no NSG ingress rule, so this is NOT caught by
-# the default preset (an honest coverage gap).
+# SecurityGroup; cisAzure's `nsg-no-public-ssh` is the rule that catches this
+# one, and the same rule written as a resource of its own.
 
 resource "azurerm_network_security_group" "app" {
   name                = "${var.project_name}-nsg"
