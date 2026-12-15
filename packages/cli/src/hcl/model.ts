@@ -243,7 +243,8 @@ export interface NormalizedResource {
   readonly lists?: Record<string, ListInfo>
   /**
    * Whom a GCP binding, policy or access control list lets in, and with which
-   * role, by the names an `_iam_member` has for them (`member`, `role`).
+   * role, by the names an `_iam_member` has for them (`member`, `role`). An
+   * access control list spells its members in its own way (`engine/entities.ts`).
    */
   readonly grants?: Readonly<Record<string, readonly NormalizedValue[]>>
   /** Both as they are without the values of `.tfvars` files, where the root has

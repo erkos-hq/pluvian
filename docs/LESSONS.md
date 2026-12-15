@@ -1442,3 +1442,30 @@ REST update verbs — the rulesets API is PUT-based.
   type and another attribute, so the test passed with the check on the type removed. The test gate
   found it by taking out one check at a time.
   **KEEP:** for each `&&` of a condition, a case that fails that part and no other.
+
+## 2026-12-15 — engine — where the file and the rule spell a thing differently, translate the rule
+
+- **AVOID:** turning a value from the file into the form the rule has, when the file's form says
+  less. An access control list has `user-…` for a user and for a service account, and the plan was to
+  read it as IAM writes it, which needs a guess at which of the two it is. It would also have made a
+  rule that names the list's own form find nothing, and put a text in the finding that is not in the
+  file.
+  **KEEP:** put what the rule denies into the file's form, and compare there. What is still unclear
+  (a project's number, a group's ID) is then a list of cases to name, each could-not-evaluate.
+
+## 2026-12-15 — dogfood — count each choice on public code before asking which one to take
+
+- **KEEP:** when a choice trades silent passes for could-not-evaluate results, run each option on
+  public Terraform that has the shape, and put the numbers in the question. None of the 26 dogfood
+  repositories has an access control list; a code search gave 292 directories with 426 of them, so
+  "it may be noisy" became a number for each kind of member, from none to 38. Say what the sample
+  is: it has many copies of the provider's own examples.
+
+## 2026-12-15 — engine — a rule's values can be no text at all
+
+- **AVOID:** calling a method of a text on a value a rule gives, because its type says `string`. A
+  spec is loaded without its types, so a value may be another thing. Splitting the denied members at
+  their `:` made the check end with a `TypeError` on one that was no text. No test had one; the
+  security gate did.
+  **KEEP:** read a rule's values through `String(…)`, as `denyValue` did before, and test a new reader
+  with `undefined` in the list.

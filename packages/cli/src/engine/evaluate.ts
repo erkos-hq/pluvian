@@ -34,6 +34,7 @@ import { canBe, expressionIn, mayBeWritten } from '../hcl/expression'
 import { toBool, toNumber } from '../hcl/scalar'
 import { traceRoot } from '../hcl/trace'
 import { copiedReason } from './copies'
+import { entitiesOf, mayName, mayNameInPart, type Entity } from './entities'
 import { CHILD_SCOPES, PROJECT_KINDS } from './scope'
 import { Effect, AwsResource, Port, Cidr } from '../vocabulary'
 
@@ -1200,26 +1201,11 @@ function denyValueExcludedByLiteral(
   expr: string,
   denylist: (string | number)[],
 ): boolean {
-  if (!expr.includes('${')) return false
-  if (expressionIn(expr)) return false // no text around it
-  // A directive is no text of the value, and nor is a list or a map, as JSON.
-  if (expr.includes('%{') || /^[[{]/.test(expr)) return false
   // A dynamic denylist scalar voids the literal-prefix reasoning.
   if (denylist.some((d) => String(d).includes('${'))) return false
-  const firstOpen = expr.indexOf('${')
-  const firstClose = expr.indexOf('}', firstOpen)
-  if (firstOpen === -1 || firstClose === -1) return false
-  // In a text (`"}"`), a map, a second `${…}`, a heredoc or a comment, that `}`
-  // is not the end. With an escape (`\"`), the quotes do not tell.
-  const inside = expr.slice(firstOpen + 2, firstClose)
-  if (/[{\\#]|<<|\/[/*]/.test(inside)) return false
-  if (inside.split('"').length % 2 === 0) return false
-  // Single interpolation only — multi-interp literal-between handling is
-  // intentionally out of scope (conservative).
-  if (expr.indexOf('${', firstClose + 1) !== -1) return false
-  const prefix = expr.slice(0, firstOpen)
-  const suffix = expr.slice(firstClose + 1)
-  if (prefix === '' && suffix === '') return false
+  const around = textAround(expr)
+  if (!around) return false
+  const { prefix, suffix } = around
   for (const d of denylist) {
     const ds = String(d)
     if (
@@ -1231,6 +1217,34 @@ function denyValueExcludedByLiteral(
     }
   }
   return true
+}
+
+/**
+ * The text before and after the one `${…}` of a value that is not known, or
+ * undefined if there is none, or if it may not be the value's own (the limits on
+ * `expr` of {@link denyValueExcludedByLiteral}).
+ */
+function textAround(
+  expr: string,
+): { prefix: string; suffix: string } | undefined {
+  if (!expr.includes('${')) return undefined
+  if (expressionIn(expr)) return undefined // no text around it
+  // A directive is no text of the value, and nor is a list or a map, as JSON.
+  if (expr.includes('%{') || /^[[{]/.test(expr)) return undefined
+  const firstOpen = expr.indexOf('${')
+  const firstClose = expr.indexOf('}', firstOpen)
+  if (firstOpen === -1 || firstClose === -1) return undefined
+  // In a text (`"}"`), a map, a second `${…}`, a heredoc or a comment, that `}`
+  // is not the end. With an escape (`\"`), the quotes do not tell.
+  const inside = expr.slice(firstOpen + 2, firstClose)
+  if (/[{\\#]|<<|\/[/*]/.test(inside)) return undefined
+  if (inside.split('"').length % 2 === 0) return undefined
+  // Single interpolation only — multi-interp literal-between handling is
+  // intentionally out of scope (conservative).
+  if (expr.indexOf('${', firstClose + 1) !== -1) return undefined
+  const prefix = expr.slice(0, firstOpen)
+  const suffix = expr.slice(firstClose + 1)
+  return prefix === '' && suffix === '' ? undefined : { prefix, suffix }
 }
 
 /**
@@ -1307,28 +1321,55 @@ function evalDenyValue(c: DenyValue, r: NormalizedResource): ConditionOutcome {
     return { kind: 'pass' }
   }
   // Absent as a scalar — may be a list aggregated from repeated nested blocks
-  // (e.g. a multi-`access{}` BigQuery dataset), or the grants. Fire if ANY
-  // literal item is in the denylist; degrade to could-not-evaluate if any
-  // unresolved item may be in it; pass only if no item can match. This is the
-  // list-aware mirror of the scalar path above.
+  // (e.g. a multi-`access{}` BigQuery dataset), or the grants.
   const list = r.lists?.[c.attr]
   const items = granted ?? (list?.kind === 'resolved' ? list.items : [])
-  for (const item of items)
-    if (
-      item.kind === 'literal' &&
-      !Array.isArray(item.value) &&
-      c.values.includes(String(item.value))
-    )
+  return evalDenyItems(c, items, granted ? entitiesOf(r.type, c.values) : [])
+}
+
+/**
+ * The list-aware mirror of the scalar path of {@link evalDenyValue}. Fire if ANY
+ * literal item is in the denylist; degrade to could-not-evaluate if any item may
+ * be in it; pass only if no item can match, as where there is none. `entities`:
+ * the denied members as an access control list spells them, if it is one.
+ */
+function evalDenyItems(
+  c: DenyValue,
+  items: readonly NormalizedValue[],
+  entities: readonly Entity[],
+): ConditionOutcome {
+  const known = items.flatMap((item) =>
+    item.kind === 'literal' && !Array.isArray(item.value)
+      ? [String(item.value)]
+      : [],
+  )
+  for (const text of known) {
+    const detail = `${c.attr} includes "${text}"`
+    if (c.values.includes(text)) return { kind: 'violation', detail }
+    const entity = entities.find((e) => e.text === text)
+    if (entity)
       return {
         kind: 'violation',
-        detail: `${c.attr} includes "${String(item.value)}"`,
+        detail: `${detail} ("${entity.member}" in IAM)`,
       }
-  if (items.some((i) => mayBeDenied(i, c.values)))
-    return {
-      kind: 'cannotEvaluate',
-      reason: `${c.attr} has an unresolved item`,
-    }
-  return { kind: 'pass' } // absent entirely
+  }
+  for (const text of known) {
+    const entity = entities.find((e) => mayName(e, text))
+    if (entity)
+      return {
+        kind: 'cannotEvaluate',
+        reason: `${c.attr} includes "${text}", which may be "${entity.member}"`,
+      }
+  }
+  const denylist = [...c.values, ...entities.map((e) => e.text)]
+  const mayBeOne = (item: NormalizedValue): boolean => {
+    if (mayBeDenied(item, denylist)) return true
+    const around = item.kind === 'unresolved' && textAround(item.expr)
+    return around ? entities.some((e) => mayNameInPart(e, around)) : false
+  }
+  return items.some(mayBeOne)
+    ? { kind: 'cannotEvaluate', reason: `${c.attr} has an unresolved item` }
+    : { kind: 'pass' }
 }
 
 /**

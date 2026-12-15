@@ -464,7 +464,7 @@ Start with `npm run context` from `packages/cli/`.
 - **Dogfood on `08dc86d`:** 455 violations, the same ones; 2,305 could-not-evaluate (2,287 on 2.5.4): 10 more in `terraform-google-cloud-storage`, 8 in `terraform-google-iam`.
 
 **Gotchas:**
-- A bucket's access control list writes a member as `group-…`, `user-…` or `domain-…`, where IAM writes `group:…` and so on. A rule of one's own that denies one form passes the other; the CHANGELOG and `docs/user/reference/dsl.md` say to name both. The shipped rules are not affected. OPEN in `docs/ROADMAP.md` (the GCP public-IAM item).
+- ~~A bucket's access control list writes a member as `group-…`, `user-…` or `domain-…`, where IAM writes `group:…` and so on. A rule of one's own that denies one form passes the other; the CHANGELOG and `docs/user/reference/dsl.md` say to name both. The shipped rules are not affected. OPEN in `docs/ROADMAP.md` (the GCP public-IAM item).~~ Done on 2026-12-15 (N+16's step 1).
 - `cisGcp`'s rules have no id of their own: in a report they are `rule-<N>`, their place in the spec.
 - Prettier reflows a code span broken over two lines in `packages/cli/CHANGELOG.md`, and `format:check` then fails: keep each on one line.
 
@@ -474,7 +474,7 @@ Start with `npm run context` from `packages/cli/`.
 
 **Next resume step (ask the user for the order first; STOP after each step for its gate and PR):**
 1. ~~[Opus] The CIS GCP `ipv4_enabled` item, OPEN in `docs/ROADMAP.md`, with its own branch and release.~~ (done — #157, #158, 2026-12-15)
-2. [Opus] The access control list spelling above: read these members in the form IAM has. Not placed in the order yet.
+2. ~~[Opus] The access control list spelling above: read these members in the form IAM has. Not placed in the order yet.~~ Done on 2026-12-15 (N+16's step 1).
 3. Then N+13's steps 2 to 6, unchanged: the tripwire question in `.claude/agents/security-scan.md`, the `.claude/skills/handoff` link, the oracle refactor (design, then build), and Direction 2.
 
 Start with `npm run context` from `packages/cli/`.
@@ -494,12 +494,12 @@ Start with `npm run context` from `packages/cli/`.
 - `npm run check-docs` says STALE while edits to the READMEs are not staged. Stage them and run it again before regenerating anything.
 
 **Deferred / open:**
-- The extension 2.5.6 was not opened in VS Code; the workflow's smoke test ran its bundled engine. To check: install `erkos.pluvian-vscode@2.5.6` and open `demo/`.
+- ~~The extension 2.5.6 was not opened in VS Code; the workflow's smoke test ran its bundled engine. To check: install `erkos.pluvian-vscode@2.5.6` and open `demo/`.~~ Done on 2026-12-15: it works.
 - Two LOW items found on the way, OPEN in `docs/ROADMAP.md`: the SSL rule flags a clone that leaves out `ssl_mode`, and a `dynamic "clone"` that is surely not there can make an instance could-not-evaluate.
 - In both PRs the last corrections to the text were made after the agents' last round and not sent through them again (stated in #157 and #158).
 
 **Next resume step (STOP after each step for its gate and PR):**
-1. [Opus] The access control list spelling (N+15's step 2), OPEN in the GCP public-IAM item of `docs/ROADMAP.md`: read the members of a bucket's access control list in the form IAM has. Its own branch and session. The user has placed it next.
+1. ~~[Opus] The access control list spelling (N+15's step 2), OPEN in the GCP public-IAM item of `docs/ROADMAP.md`: read the members of a bucket's access control list in the form IAM has. Its own branch and session. The user has placed it next.~~ Done on 2026-12-15, the other way round: the rule's member is put in the list's form (`docs/DECISIONS.md`). Its release is a PR of its own.
 2. Then N+13's steps 2 to 6, unchanged; ask the user for the order first.
 
 Start with `npm run context` from `packages/cli/`.
