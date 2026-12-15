@@ -3,9 +3,10 @@
  *
  * The case's root is called once per world by a wrapper module. The unknown
  * run leaves text and numbers unknown: OpenTofu's own answer for the value
- * rules. The two sentinel runs give text a sentinel: where a `denyLiteral`
- * value comes from. The association run gives each computed attribute one
- * per instance: which parent a child's value names.
+ * rules, though a P from it is not given. The two sentinel runs give text a
+ * sentinel: where a `denyLiteral` value comes from. The association
+ * run gives each computed attribute one per instance: which parent a child's
+ * value names.
  */
 import { parse } from '@cdktf/hcl2json'
 import * as fs from 'fs'
@@ -31,7 +32,7 @@ import {
   type ParsedFile,
 } from './schema'
 import { runGroup as run } from './proc'
-import { judgedTypes } from './scope'
+import { judgedTypes, namedLike } from './scope'
 import type { Tools } from './tools'
 import {
   associationLinks,
@@ -42,7 +43,6 @@ import {
   type Parent,
 } from './verdicts'
 import {
-  branchesOnValue,
   conditionVars,
   holdsForAnyValue,
   kindAttempts,
@@ -148,11 +148,38 @@ const READS_FILE =
  */
 const LOCAL_SOURCE = /^\.\.?\/[\w./-]*$/
 
+/** The file the oracle writes in a folder of the case, beside its own. */
+const OVERRIDE = 'zzzz_pluvian_oracle_override.tf'
+
+/** A configuration file, as `parseCase` reads it. */
+const CONFIGURATION = /\.tf(\.json)?$/
+
+/** A step of a path the oracle takes: the letters a to z in either case, the
+ *  digits 0 to 9, `.`, `_` and `-`. */
+const PLAIN_STEP = /^[A-Za-z0-9._-]+$/
+
 /**
- * Whether two paths, or two of their folders, are one on a disk that ignores
- * case and Unicode form, as macOS's does: one file would hide the other, where
- * the gate's Linux reads both. Folding more than that disk does only leaves a
- * case out.
+ * Whether a path is plain: steps of `PLAIN_STEP` joined by one `/`, none of
+ * them `.` or `..`. Writing a file drops a trailing `/` and resolves `.` and
+ * `..`, so the disk would hold a name the oracle did not read as written
+ * (`main.tf/` is no configuration file to `parseCase`, and is one to
+ * OpenTofu); and OpenTofu applies override files in the order of their
+ * names' UTF-8 bytes, which JavaScript's sort does not always follow outside
+ * ASCII (an emoji against a full-width letter, for one).
+ */
+const plain = (p: string): boolean =>
+  p.split('/').every((s) => s !== '.' && s !== '..' && PLAIN_STEP.test(s))
+
+/**
+ * A name as a disk that ignores case and Unicode form, as macOS's does, finds
+ * it. Folding more than that disk does only leaves a case out.
+ */
+const fold = (name: string): string =>
+  name.normalize('NFKD').toUpperCase().toLowerCase().normalize('NFKD')
+
+/**
+ * Whether two paths, or two of their folders, are one on such a disk: one
+ * file would hide the other, where the gate's Linux reads both.
  */
 function foldedTwice(names: readonly string[]): boolean {
   const seen = new Map<string, string>()
@@ -160,11 +187,7 @@ function foldedTwice(names: readonly string[]): boolean {
     const steps = path.posix.normalize(name).split('/')
     for (let i = 1; i <= steps.length; i++) {
       const at = steps.slice(0, i).join('/')
-      const key = at
-        .normalize('NFKD')
-        .toUpperCase()
-        .toLowerCase()
-        .normalize('NFKD')
+      const key = fold(at)
       const other = seen.get(key)
       if (other !== undefined && other !== at) return true
       seen.set(key, at)
@@ -186,12 +209,33 @@ export function unsupported(
 ): string | undefined {
   if (foldedTwice(Object.keys(files)))
     return 'two files one name on a disk that ignores case or Unicode form'
+  if (!plain(root) || !Object.keys(files).every(plain))
+    return 'a path the oracle does not take: only the letters a to z in either case, the digits 0 to 9, ".", "_" and "-", in steps joined by one "/"'
+  // OpenTofu keeps its own working files in `.terraform`, which the oracle
+  // does not model: no folder of the case may start with a dot. A root's
+  // folders are among its files' folders; a root with no file has nothing to
+  // read.
+  const folders = (name: string) => name.split('/').slice(0, -1)
+  if (
+    Object.keys(files).some((name) =>
+      folders(name).some((s) => s.startsWith('.')),
+    )
+  )
+    return 'a folder whose name starts with a dot (OpenTofu keeps its own files in .terraform)'
+  const own = fold(OVERRIDE)
   for (const name of Object.keys(files)) {
+    // The oracle's file would replace it, or find a folder in its place.
+    if (name.split('/').some((s) => fold(s) === own))
+      return 'a file named as the oracle’s own override file'
     if (name.endsWith('.tofu') || name.endsWith('.tofu.json'))
       return 'an OpenTofu file'
-    // As OpenTofu writes it, and as a disk that ignores case finds it.
-    const at = path.posix.dirname(path.posix.normalize(name)).toLowerCase()
-    if (/\.tfvars(\.json)?$/.test(name) && at === root.toLowerCase())
+    // OpenTofu does not read it; `parseCase` would, for the variables' types.
+    if (CONFIGURATION.test(name) && path.posix.basename(name).startsWith('.'))
+      return 'a file OpenTofu skips'
+    // In any case: a disk that ignores case finds `terraform.TFVARS` by the
+    // name OpenTofu looks for, and its folder the same way.
+    const at = path.posix.dirname(name).toLowerCase()
+    if (/\.tfvars(\.json)?$/i.test(name) && at === root.toLowerCase())
       return 'a .tfvars file in the root'
   }
   for (const f of parsed) {
@@ -244,7 +288,7 @@ async function parseCase(
 ): Promise<ParsedFile[] | string> {
   const parsed: ParsedFile[] = []
   for (const [name, text] of Object.entries(files)) {
-    if (!/\.tf(\.json)?$/.test(name)) continue
+    if (!CONFIGURATION.test(name)) continue
     try {
       const json = (await parse(name, text)) as Record<string, unknown>
       parsed.push({ dir: path.dirname(name), name, json })
@@ -299,8 +343,6 @@ function inside(dir: string, rel: string): string {
     throw new Error(`refusing case file: ${rel}`)
   return full
 }
-
-const OVERRIDE = 'zzzz_pluvian_oracle_override.tf'
 
 /**
  * The most plans one case may take. When OpenTofu refuses the worlds planned
@@ -467,8 +509,9 @@ interface Planning {
  * Plan every world at once; if OpenTofu refuses, plan each alone and keep
  * those it accepts. A world it refuses is left out, but it may stand for
  * inputs Terraform would run: a known value where the oracle gave an unknown,
- * another text than the sentinel. So a P is given only when each refusal
- * holds whatever is given (`exact`, `holdsForAnyValue`).
+ * another text than the sentinel. So a P could be given only when each
+ * refusal holds whatever is given (`exact`, `holdsForAnyValue`); no plan
+ * gives one for now (`withholdPass`).
  */
 async function planWorlds(
   tools: Tools,
@@ -569,8 +612,16 @@ export async function labelCase(
   const labels: Record<string, string> = {}
   const notes: Record<string, string> = {}
   const refused: string[] = []
+  // The oracle reads a rule by its id: two rules that share one would mix one's
+  // types with the other's condition.
+  const uses = new Map<string, number>()
+  for (const r of rules) uses.set(r.id, (uses.get(r.id) ?? 0) + 1)
   const all = new Map<string, Condition>()
   for (const r of rules) {
+    if ((uses.get(r.id) ?? 0) > 1) {
+      notes[r.id] = 'two rules share this id: the oracle reads a rule by its id'
+      continue
+    }
     const cond = scoped(r)
     if (typeof cond === 'string') notes[r.id] = cond
     else all.set(r.id, cond)
@@ -592,9 +643,10 @@ export async function labelCase(
   }
   // A rule that judges resources, none of whose types the case declares, has
   // nothing to judge in any world: no input makes a resource of a type no
-  // block names. A child it judges with them the oracle does not read. Only
-  // `resource` blocks count: a case with a data source is not labelled
-  // (`unsupported`), so a rule on one never gets here.
+  // block names. A child it judges with them the oracle does not read, nor a
+  // case with a type named like the rule's (`namedLike`), which the rule may
+  // judge too. Only `resource` blocks count: a case with a data source is not
+  // labelled (`unsupported`), so a rule on one never gets here.
   const declared = new Set(
     parsed.flatMap((f) => [...resourcesOf(f)].map(([type]) => type)),
   )
@@ -606,9 +658,13 @@ export async function labelCase(
     if (child)
       notes[id] =
         `a rule on ${judged?.types.join(', ')} judges ${child} too, which the oracle does not read`
-    else if (judged && !judged.types.some((t) => declared.has(t)))
-      labels[id] = 'P'
-    else if (!planned(cond))
+    else if (judged && !judged.types.some((t) => declared.has(t))) {
+      const kin = namedLike(judged.types, declared)
+      if (kin)
+        notes[id] =
+          `the case declares ${kin.type}, named like ${kin.like}: the oracle does not know whether the rule judges it`
+      else labels[id] = 'P'
+    } else if (!planned(cond))
       notes[id] = `${cond.kind} is not read by the oracle`
     else if (isAssociation(cond)) {
       const unknown = [...typesOf(id)].find(
@@ -657,16 +713,12 @@ export async function labelCase(
           notes[id] = `unknown run: ${u}`
           continue
         }
-        const per = acrossWorlds(
-          u.worlds,
-          [byWorld(u.instances, typesOf(id))],
-          ([i]) => (i ? valueVerdict(cond, i.type, i.value) : 'P'),
+        const label = ruleLabel(
+          acrossWorlds(u.worlds, [byWorld(u.instances, typesOf(id))], ([i]) =>
+            i ? valueVerdict(cond, i.type, i.value) : 'P',
+          ),
         )
-        const label = ruleLabel(per)
-        const withheld = withholdPass(label, {
-          exact: u.exact,
-          branches: false,
-        })
+        const withheld = withholdPass(label, { exact: u.exact, planned: true })
         if (withheld) notes[id] = withheld
         else if (label) labels[id] = label
         else notes[id] = 'a value the oracle cannot read'
@@ -699,12 +751,12 @@ export async function labelCase(
     }
     const texts = parsed.flatMap((f) => [...stringsIn(f.json)])
     const conds = conditionVars(texts)
-    const branches = branchesOnValue(texts)
 
     /**
      * Plan with sentinels, once per set. An untyped variable has no kind to
-     * read; try them until every set plans. A P needs the first (`first`): a
-     * kind given up on left inputs untried.
+     * read; try them until every set plans. A P would need the first
+     * (`first`): a kind given up on left inputs untried. None is given from
+     * these runs for now (`withholdPass`: `sentinel`, `links`).
      */
     const sentinelRuns = async (
       name: string,
@@ -782,7 +834,7 @@ export async function labelCase(
         const label = ruleLabel(per)
         const withheld = withholdPass(label, {
           exact: first && one.exact && two.exact,
-          branches,
+          sentinel: true,
         })
         if (withheld) notes[id] = withheld
         else if (label) labels[id] = label
@@ -855,7 +907,6 @@ export async function labelCase(
         const label = ruleLabel(per)
         const withheld = withholdPass(label, {
           exact: first && one.exact,
-          branches,
           links: true,
         })
         if (withheld) notes[id] = withheld

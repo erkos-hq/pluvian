@@ -89,13 +89,14 @@ export function provenance(one: Value, two: Value): Provenance {
   if (one === null && two === null) return 'unset'
   if (one === null || two === null) return 'mixed'
   if (typeof one === 'string' && typeof two === 'string') {
-    if (one === two && !BRACKET.test(one)) return 'literal'
+    // Written text of a sentinel's shape (by an escape) is written all the same.
+    if (one === two && sentinelsIn(one).length === 0) return 'literal'
     const only = (s: string) =>
       sentinelsIn(s).reduce((left, f) => left - f.text.length, s.length) === 0
     return only(one) && only(two) ? 'reference' : 'mixed'
   }
   const [a, b] = [JSON.stringify(one), JSON.stringify(two)]
-  return a === b && !BRACKET.test(a) ? 'literal' : 'mixed'
+  return a === b && sentinelsIn(a).length === 0 ? 'literal' : 'mixed'
 }
 
 /** V violation, C could-not-evaluate, P pass. */
@@ -151,25 +152,39 @@ export const labelOf = (allowed: Allowed): string =>
  * direction the gate trusts: a world not tried could add a V or a C, which a
  * V, C or V|C allows for or is stricter than. So a P needs runs that stand for
  * every input: `exact`, no world refused for a value or a kind the oracle
- * chose; and not `branches`, a case that looks at the values it is given.
+ * chose. No run gives one for now: each kind below withholds every P it
+ * makes, and `exact` is kept for a change that gives one back (DECISIONS).
+ * Never from `sentinel`, the runs that give each text a sentinel: a sentinel
+ * is one text of many, and whether the case picks by the text it is given
+ * (`coalesce`, a comparison, an index or a key made from it) is code the
+ * oracle does not read. A reader written by hand kept missing ways to pick
+ * (docs/DECISIONS.md).
  * Never from `links`, the association run: it reads a link where a child's
  * text equals a parent's, and a function can make text that names a parent
  * in AWS but not in the plan (`lower`, `trimprefix`, `urlencode` of an ID
  * the provider makes), in a list no one can close.
+ * Never from `planned`, a value rule's unknown run: the oracle calls the root
+ * as a module and leaves inputs unknown, and three gate rounds found plans
+ * of the root itself that differ (a list or a map where it tried text, an
+ * unknown OpenTofu converts once it is known, a value a provider computes
+ * that a later plan knows, `path.module`, `plantimestamp()`).
  */
 export function withholdPass(
   label: string | undefined,
   runs: {
     readonly exact: boolean
-    readonly branches: boolean
+    readonly sentinel?: boolean
     readonly links?: boolean
+    readonly planned?: boolean
   },
 ): string | undefined {
   if (label !== 'P') return undefined
   if (runs.links)
     return 'a pass read from a link: a function can name a parent in AWS that the plan shows as another text'
-  if (runs.branches)
-    return 'a pass for the sentinel, but the case looks at the value: another text may not pass'
+  if (runs.sentinel)
+    return 'a pass for the sentinel texts only: the oracle does not read whether the case picks by the text it is given, so another text may not pass'
+  if (runs.planned)
+    return "a pass in the oracle's plan only: it calls the root as a module and leaves inputs unknown, so a plan of the root itself may not pass"
   if (!runs.exact)
     return 'a pass where OpenTofu planned, but it refused a world another value or kind may not'
   return undefined

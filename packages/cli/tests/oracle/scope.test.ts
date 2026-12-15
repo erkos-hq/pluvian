@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { AwsResource } from '../../src/vocabulary/aws'
-import { judgedTypes } from '../../scripts/oracle/scope'
+import { judgedTypes, namedLike } from '../../scripts/oracle/scope'
 
 describe('judgedTypes', () => {
   const group = [AwsResource.SecurityGroup]
@@ -43,5 +43,55 @@ describe('judgedTypes', () => {
       'denyInsensitiveSecretOutput',
     ] as const)
       expect(judgedTypes(kind, group)).toBeUndefined()
+  })
+})
+
+describe('namedLike', () => {
+  it('finds a declared type named as a type is, all but its last word', () => {
+    expect(
+      namedLike(
+        [AwsResource.S3Bucket],
+        [AwsResource.IamUser, AwsResource.S3BucketVersioning],
+      ),
+    ).toEqual({
+      type: AwsResource.S3BucketVersioning,
+      like: AwsResource.S3Bucket,
+    })
+    expect(
+      namedLike([AwsResource.DbInstance], [AwsResource.DbSubnetGroup]),
+    ).toEqual({ type: AwsResource.DbSubnetGroup, like: AwsResource.DbInstance })
+  })
+
+  it('reads each of the rule’s types', () => {
+    expect(
+      namedLike(
+        [AwsResource.S3Bucket, AwsResource.DbInstance],
+        [AwsResource.DbSubnetGroup],
+      ),
+    ).toEqual({ type: AwsResource.DbSubnetGroup, like: AwsResource.DbInstance })
+  })
+
+  // A type of two words shares its first, the provider's, with every type of
+  // the provider.
+  it('reads a type of two words by its provider', () => {
+    expect(namedLike([AwsResource.Instance], [AwsResource.IamUser])).toEqual({
+      type: AwsResource.IamUser,
+      like: AwsResource.Instance,
+    })
+  })
+
+  it('finds none in a type named otherwise, nor in the type itself', () => {
+    expect(
+      namedLike(
+        [AwsResource.S3Bucket],
+        [
+          AwsResource.S3Bucket,
+          AwsResource.IamUser,
+          'aws_s3control_bucket',
+          'google_s3_bucket_x',
+        ],
+      ),
+    ).toBeUndefined()
+    expect(namedLike([AwsResource.S3Bucket], [])).toBeUndefined()
   })
 })

@@ -133,6 +133,79 @@ resource "aws_db_instance" "d" {
     )
   })
 
+  // The oracle writes this file in a folder of the case: it would replace one.
+  it.each([
+    'tf/zzzz_pluvian_oracle_override.tf',
+    'tf/m/ZZZZ_pluvian_oracle_override.tf',
+    'tf/zzzz_pluvian_oracle_override.tf/main.tf',
+  ])('refuses %s: the name of the oracle’s own file', (name) => {
+    expect(unsupported({ [name]: '' }, [], 'tf')).toBe(
+      'a file named as the oracle’s own override file',
+    )
+  })
+
+  // Writing a file drops a trailing `/` and resolves `.` and `..`, so the disk
+  // would hold a name the oracle did not read as written; and OpenTofu applies
+  // override files in an order JavaScript's sort does not always follow outside
+  // ASCII (an emoji against a full-width letter, for one).
+  const PLAIN =
+    'a path the oracle does not take: only the letters a to z in either case, the digits 0 to 9, ".", "_" and "-", in steps joined by one "/"'
+  it.each([
+    'tf/main.tf/',
+    'tf/main.tf/.',
+    'tf/main.tofu/',
+    './tf/main.tf',
+    'tf/./o_override.tf',
+    'tf/./terraform.tfvars',
+    './tf/x.auto.tfvars',
+    './tf/.a.tf',
+    'tf//main.tf',
+    'tf/m/../main.tf',
+    '/tf/main.tf',
+    '../main.tf',
+    'tf/main .tf',
+    `tf/a${String.fromCharCode(92)}b.tf`,
+    `tf/${String.fromCodePoint(0x1f600)}_override.tf`,
+    `tf/${String.fromCodePoint(0xff41)}_override.tf`,
+  ])('refuses %j: not a plain path', (name) => {
+    expect(unsupported({ [name]: '' }, [], 'tf')).toBe(PLAIN)
+  })
+
+  it.each(['./tf', 'tf/', '.', 'tf/../env', ''])(
+    'refuses the root %j: not a plain path',
+    (root) => {
+      expect(unsupported({ 'tf/main.tf': '' }, [], root)).toBe(PLAIN)
+    },
+  )
+
+  // OpenTofu keeps its own working files in `.terraform`, which the oracle
+  // does not model: no folder of the case may start with a dot.
+  const DOT =
+    'a folder whose name starts with a dot (OpenTofu keeps its own files in .terraform)'
+  it.each([
+    'tf/.terraform/terraform.tfstate',
+    'tf/.Terraform/environment',
+    'tf/m/.cache/main.tf',
+    '.terraform/environment',
+  ])('refuses %s: a folder whose name starts with a dot', (name) => {
+    expect(unsupported({ [name]: '', 'tf/main.tf': '' }, [], 'tf')).toBe(DOT)
+  })
+
+  // A root's files carry its folders, so the files' check refuses it too.
+  it('refuses a root whose folder starts with a dot', () => {
+    expect(unsupported({ 'x/.tf/main.tf': '' }, [], 'x/.tf')).toBe(DOT)
+  })
+
+  it('takes plain paths of a to z, 0 to 9, ".", "_" and "-"', () => {
+    expect(
+      unsupported(
+        { 'tf/m-1/My_main.v2.tf': '', 'tf/.terraform-docs.yml': '' },
+        [],
+        'tf',
+      ),
+    ).toBeUndefined()
+  })
+
   it('takes files that differ in more than case', () => {
     expect(
       unsupported({ 'tf/a.tf': '', 'tf/b.tf': '', 'tf/m/a.tf': '' }, [], 'tf'),
@@ -159,13 +232,35 @@ resource "aws_db_instance" "d" {
   it.each([
     ['tf/main.tofu', 'an OpenTofu file'],
     ['tf/terraform.tfvars', 'a .tfvars file in the root'],
-    ['tf/./terraform.tfvars', 'a .tfvars file in the root'],
-    ['./tf/x.auto.tfvars', 'a .tfvars file in the root'],
+    ['tf/x.auto.tfvars', 'a .tfvars file in the root'],
+    // A disk that ignores case finds the first two by the names OpenTofu
+    // opens; OpenTofu matches an `.auto.tfvars` ending in lowercase only, so
+    // the third is refused only to be strict.
+    ['tf/terraform.TFVARS', 'a .tfvars file in the root'],
+    ['tf/terraform.tfvars.JSON', 'a .tfvars file in the root'],
+    ['tf/X.Auto.Tfvars', 'a .tfvars file in the root'],
     // The disk on macOS does not tell TF from tf.
     ['TF/terraform.tfvars.json', 'a .tfvars file in the root'],
   ])('refuses %s', async (name, reason) => {
     expect(unsupported({ [name]: '' }, [], 'tf')).toBe(reason)
   })
+
+  // OpenTofu skips a file whose name starts with a dot; the oracle would read it.
+  it.each(['tf/.hidden.tf', 'tf/m/.x.tf.json'])(
+    'refuses %s: a file OpenTofu skips',
+    (name) => {
+      expect(unsupported({ [name]: '' }, [], 'tf')).toBe(
+        'a file OpenTofu skips',
+      )
+    },
+  )
+
+  it.each(['tf/.terraform.lock.hcl', 'tf/.notes.md'])(
+    'takes %s: a dot file that is not a configuration file',
+    (name) => {
+      expect(unsupported({ [name]: '' }, [], 'tf')).toBeUndefined()
+    },
+  )
 })
 
 // A world is refused only by an error diagnostic; anything else stops the case.
@@ -296,6 +391,44 @@ describe('labelCase — a rule with nothing to judge', () => {
       labels: { bucket: 'P' },
       notes: { user: 'mustHaveTags is not read by the oracle' },
       refused: [],
+    })
+  })
+
+  // The oracle reads a rule by its id: two that share one would mix.
+  it('labels no rule whose id another rule shares', async () => {
+    const out = await labelCase(
+      {
+        id: 'c',
+        root: 'tf',
+        files: { 'tf/main.tf': 'resource "aws_db_instance" "d" {}' },
+      },
+      [
+        rule('shared', AwsResource.S3Bucket),
+        rule('shared', AwsResource.DbInstance),
+        rule('bucket', AwsResource.S3Bucket),
+      ],
+      NO_TOOLS,
+      '/nonexistent',
+    )
+    expect(out.labels).toEqual({ bucket: 'P' })
+    expect(out.notes).toEqual({
+      shared: 'two rules share this id: the oracle reads a rule by its id',
+    })
+  })
+
+  // The engine's table of the separate resources a rule judges with its types
+  // is the one the oracle reads: a P from it cannot question the table.
+  it('does not pass a rule beside a type named like its own', async () => {
+    const out = await label({
+      'tf/main.tf': [
+        'resource "aws_s3_bucket_versioning" "v" {}',
+        'resource "aws_kms_key" "k" {}',
+      ].join('\n'),
+    })
+    expect(out.labels).toEqual({ user: 'P' })
+    expect(out.notes).toEqual({
+      bucket:
+        'the case declares aws_s3_bucket_versioning, named like aws_s3_bucket: the oracle does not know whether the rule judges it',
     })
   })
 

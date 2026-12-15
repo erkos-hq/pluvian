@@ -93,9 +93,14 @@ describe('provenance — one value, read in the two sentinel runs', () => {
     }
   })
 
-  it('is not a reference for text of its shape that it did not give', () => {
-    // "\u27e61000001\u27e7", or base64decode: a written password.
-    expect(provenance('⟦1000001⟧', '⟦1000001⟧')).toBe('mixed')
+  // "\u27e61000001\u27e7", or base64decode: a written password.
+  it('is a literal for written text of its shape: the same in both runs', () => {
+    expect(provenance('⟦1000001⟧', '⟦1000001⟧')).toBe('literal')
+    expect(provenance(['⟦1⟧'], ['⟦1⟧'])).toBe('literal')
+  })
+
+  it('is mixed for written text of its shape beside a sentinel', () => {
+    expect(provenance(`⟦1⟧${s1(1)}`, `⟦1⟧${s2(1)}`)).toBe('mixed')
   })
 
   it('is unset for null in both runs, mixed when only one is null', () => {
@@ -177,26 +182,33 @@ describe('labelOf', () => {
 
 // Only a P can be wrong in the direction the gate trusts (README, "When a P is given").
 describe('withholdPass', () => {
-  const exact = { exact: true, branches: false }
+  const exact = { exact: true }
 
   it('gives a P from runs that stand for every input', () => {
     expect(withholdPass('P', exact)).toBeUndefined()
   })
 
   it.each(['V', 'C', 'V|C', undefined])('gives %s whatever the runs', (l) => {
-    expect(withholdPass(l, { exact: false, branches: true })).toBeUndefined()
+    expect(withholdPass(l, { exact: false, sentinel: true })).toBeUndefined()
   })
 
   it('withholds a P when a world was refused for a value or a kind', () => {
-    expect(withholdPass('P', { exact: false, branches: false })).toMatch(
-      /refused a world/,
+    expect(withholdPass('P', { exact: false })).toMatch(/refused a world/)
+  })
+
+  // Whether a case picks by the text it is given is not read (DECISIONS).
+  it('withholds every P from the sentinel runs', () => {
+    expect(withholdPass('P', { exact: true, sentinel: true })).toBe(
+      'a pass for the sentinel texts only: the oracle does not read whether the case picks by the text it is given, so another text may not pass',
     )
   })
 
-  it('withholds a P when the case looks at the value it is given', () => {
-    expect(withholdPass('P', { exact: true, branches: true })).toMatch(
-      /looks at the value/,
+  // The oracle's plan is not a plan of the root itself (DECISIONS).
+  it("withholds every P from a value rule's plan", () => {
+    expect(withholdPass('P', { ...exact, planned: true })).toBe(
+      "a pass in the oracle's plan only: it calls the root as a module and leaves inputs unknown, so a plan of the root itself may not pass",
     )
+    expect(withholdPass('V', { ...exact, planned: true })).toBeUndefined()
   })
 
   // A function can make text that names a parent in AWS but not in the plan.

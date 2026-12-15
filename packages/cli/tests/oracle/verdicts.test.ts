@@ -154,11 +154,36 @@ describe('boolean and number conditions', () => {
     expect(valueVerdict(enc, db, { storage_encrypted: UNKNOWN })).toBe('C')
   })
 
-  it('denyWhenTrue: true violates, false or left out passes', () => {
+  // The oracle models no provider's defaults.
+  it('denyWhenTrue: true violates, false passes, left out is not read', () => {
     expect(valueVerdict(pub, db, { publicly_accessible: true })).toBe('V')
     expect(valueVerdict(pub, db, { publicly_accessible: false })).toBe('P')
-    expect(valueVerdict(pub, db, {})).toBe('P')
+    expect(valueVerdict(pub, db, {})).toBe('?')
+    expect(valueVerdict(pub, db, { publicly_accessible: null })).toBe('?')
     expect(valueVerdict(pub, db, { publicly_accessible: UNKNOWN })).toBe('C')
+  })
+
+  // A block left out is an empty list in the plan: the value is left out too.
+  it('reads a value in a block left out as left out', () => {
+    const pip: Condition = {
+      kind: 'denyWhenTrue',
+      attrs: [AwsAttribute.AssignPublicIp],
+    }
+    const svc: string = AwsResource.EcsService
+    const at = (networkConfiguration: Value) => ({
+      network_configuration: networkConfiguration,
+    })
+    expect(valueVerdict(pip, svc, at([]))).toBe('?')
+    expect(valueVerdict(pip, svc, at([{ assign_public_ip: false }]))).toBe('P')
+    expect(valueVerdict(pip, svc, at([{ assign_public_ip: true }]))).toBe('V')
+    expect(valueVerdict({ ...pip, kind: 'mustBeTrue' }, svc, at([]))).toBe('V')
+    // No number of the vocabulary sits in a block: the path is what is read.
+    const least: Condition = {
+      kind: 'mustBeAtLeast',
+      attr: AwsAttribute.AssignPublicIp,
+      min: 1,
+    }
+    expect(valueVerdict(least, svc, at([]))).toBe('V')
   })
 
   it('mustBeAtLeast: below or left out violates, unless the rule says otherwise', () => {

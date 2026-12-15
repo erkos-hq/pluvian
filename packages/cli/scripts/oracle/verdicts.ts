@@ -108,9 +108,15 @@ function denyIngress(
   return '?'
 }
 
-/** The leaves of every attribute of a rule, on one instance. */
+/**
+ * The values at each path. A block left out is an empty list in the plan, so
+ * a path with no value reads as left out (`null`).
+ */
 const valuesOf = (attrs: readonly string[], v: Value): Value[] =>
-  attrs.flatMap((a) => leaves(v, a).map(([, leaf]) => leaf))
+  attrs.flatMap((a) => {
+    const found = leaves(v, a)
+    return found.length === 0 ? [null] : found.map(([, leaf]) => leaf)
+  })
 
 /** A condition other than `denyLiteral`, on one instance of the unknown run. */
 export function valueVerdict(
@@ -129,6 +135,8 @@ export function valueVerdict(
     case 'denyWhenTrue': {
       const values = valuesOf(c.attrs, v)
       if (values.includes(true)) return 'V'
+      // Left out, a provider's default decides it: the oracle models none.
+      if (values.includes(null)) return '?'
       return values.includes(UNKNOWN) ? 'C' : 'P'
     }
     case 'mustBeAtLeast': {

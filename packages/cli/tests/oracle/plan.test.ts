@@ -90,6 +90,13 @@ describe('pairKey', () => {
     for (const written of ['⟦2⟧', '2', '\u00002\u0000', '["pre-",2,"]'])
       expect(pairKey(at(written))).not.toBe(pairKey(at(sentinel(1, 2))))
   })
+
+  // A sentinel's number is not written text: digits before it stay apart.
+  it('keeps written digits apart from the number of the sentinel after them', () => {
+    expect(pairKey(at(`x${sentinel(1, 12)}`))).not.toBe(
+      pairKey(at(`x1${sentinel(1, 2)}`)),
+    )
+  })
 })
 
 describe('leaves', () => {
