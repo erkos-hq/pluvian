@@ -416,9 +416,9 @@ Note: `graphify-out/` (and `.codegraph/`, `.zcode/`) are untracked and NOT gitig
 - `docs/DECISIONS.md` and `docs/LESSONS.md` fail Prettier on `main` too; CI's Prettier check covers `packages/cli` only.
 
 **Deferred / open:**
-- `packages/cli/README.md` has local changes not made in these sessions (code samples in double quotes, a VS Code section): never staged; ask the user.
+- ~~`packages/cli/README.md` has local changes not made in these sessions (code samples in double quotes, a VS Code section): never staged; ask the user.~~ (restored with the user's OK, 2026-12-15: it was a copy of the root `README.md`, which `npm pack` makes through `prepack`)
 - Renovate #148 (eslint 10.17.0) is open.
-- Not done (a) to (g) in that DECISIONS entry ("the oracle gives no P from a plan …"); (a) is the second half of step 10 (Direction 2, `getExpressionAst`).
+- Not done (a) to (g) in that DECISIONS entry ("the oracle gives no P from a plan …"); (a) is the second half of step 10 (Direction 2, `getExpressionAst`). (~~(g)~~ done — #151, 2026-12-15)
 
 **Next resume step (ask the user first; STOP after each step for its gate and PR):**
 1. [Opus] Engine follow-ups, in the order agreed with the user (ask them), such as the open silent passes in `docs/ROADMAP.md` (the CIS GCP `ipv4_enabled` item).
@@ -427,5 +427,29 @@ Note: `graphify-out/` (and `.codegraph/`, `.zcode/`) are untracked and NOT gitig
 4. [Opus] Design the oracle refactor: split `labelCase` into screen, plan and judge stages in the engine's `Result` style, with the planner injected.
 5. [Sonnet] Build it, test-first; a byte-identical `labels.json` (19,884 labels) is the safety net. A static relabel then takes seconds instead of 5 minutes, and Not done (d) and (g) close.
 6. [Opus] The second half of step 10: prototype Direction 2 (`getExpressionAst`) against the corpus.
+
+Start with `npm run context` from `packages/cli/`.
+
+## Session N+14 — 2026-12-15 — the Azure security-rule fix, and 2.5.4 released with it
+
+**Goal:** the first engine follow-up of N+13's list, one step with its gate and PR; then, as the user decided, its release the same day.
+
+**Shipped:**
+- **#151 (`302cea9`):** a `denyIngress` rule on `azurerm_network_security_group` (`cisAzure`'s `nsg-no-public-ssh` among them) also judges each separate `azurerm_network_security_rule`: one entry in `CHILD_SCOPES` (`packages/cli/src/engine/scope.ts`). Tests take the rule from the preset (`src/presets/cis-azure.test.ts`).
+- **In #151 too:** `npm run test:corpus` also runs `tests/corpus/labels.corpus.ts`, which derives each of the 17,261 committed P labels again from the engine's tables, without OpenTofu, in about 5 s. It closes Not done (g) of the oracle's DECISIONS entry. Oracle run 27 changed no label.
+- **#152 (`bb25e3c`), tag `v2.5.4`:** released to npm (`latest`), the VS Code Marketplace and Open VSX (run 49556909353, all seven jobs passed), all three serving 2.5.4. Checked on the published package: the violating and clean fixtures, the CHANGELOG's example (a violation; on 2.5.3 it passed), the re-run on a pin both ways, and the refusal with `PLUVIAN_NO_REEXEC=1`. The user checked the installed extension in VS Code: the diagnostics appear in `demo/`.
+- **Dogfood on `302cea9`:** 455 violations, the same ones; 2,287 could-not-evaluate (2,280 on 2.5.3). The 7 more are two security rules of `terraform-azurerm-compute`.
+
+**Gotchas:**
+- `npm run check-docs` compares with Git's index: in a release it fails on README edits that are not staged yet. Stage them, then run it.
+- A change to `CHILD_SCOPES` or `PROJECT_KINDS` needs `npm run corpus:label` (about 5 minutes); `labels.corpus.ts` fails on a P that no longer holds.
+- `gate8c/c3/p09` now counts a pass that is wrong when its variable is true: its `direction` is a `%{if}`, read as text (ROADMAP, "Template directives and escapes", planned for 2.6.0). Expect that baseline line to move when the directive fix lands.
+
+**Deferred / open:**
+- Renovate #148 (eslint 10.17.0) was open at the last look (N+13).
+
+**Next resume step (ask the user for the order first; STOP after each step for its gate and PR):**
+1. [Opus] The next engine follow-up. In the list agreed on 2026-12-15 it is the CIS GCP `ipv4_enabled` item, OPEN in `docs/ROADMAP.md`.
+2. Then N+13's steps 2 to 6, unchanged: the tripwire question in `.claude/agents/security-scan.md`, the `.claude/skills/handoff` link, the oracle refactor (design, then build), and Direction 2.
 
 Start with `npm run context` from `packages/cli/`.

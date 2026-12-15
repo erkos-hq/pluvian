@@ -1348,3 +1348,29 @@ REST update verbs — the rulesets API is PUT-based.
   **KEEP:** for each form a resource can be written in, a test that takes the rule from the
   preset by its ID and runs it on literal Terraform that must fail, with passing cases beside
   them (`src/presets/cis-azure.test.ts`).
+
+## 2026-12-15 — release — probe each promise of a CHANGELOG with a case meant to break it
+
+- **AVOID:** checking release text only against what the change was built for. The draft of 2.5.4
+  said that a source, direction or access that is not known gives "could not evaluate". Each
+  example tried did; a `%{if}` directive passes, which `docs/ROADMAP.md` lists as OPEN ("Template
+  directives and escapes"). The security gate found it before the PR.
+  **KEEP:** for each promise in release text, run the case most likely to make it false on the
+  built CLI, starting from the ROADMAP's OPEN items that touch the same fields, and say in the
+  text what still passes.
+
+## 2026-12-15 — dogfood — one address in the findings may be several blocks
+
+- **AVOID:** reading findings that share an address as one block. Seven findings on
+  `azurerm_network_security_rule.vm` were written up as one rule; they were two, the module's own
+  and one in its example, with different reasons (a computed port, an unknown source).
+  **KEEP:** group findings by file and line (`dogfood/results/latest.json` has both) before saying
+  how many blocks they come from or why.
+
+## 2026-12-15 — ci — wait on the workflow run, not on a check's status
+
+- **AVOID:** waiting on `gh pr checks --watch` alone. On #151 the `audit` check stayed "pending"
+  after its run had ended: its job said `in_progress` with the conclusion `success` and every step
+  done, so the watch never returned.
+  **KEEP:** wait for the runs of the commit (`gh run list --commit <sha>`: each `completed`), then
+  read each check's conclusion. If a check and its run disagree, read the job's steps before merging.
