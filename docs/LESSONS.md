@@ -1040,7 +1040,8 @@ REST update verbs — the rulesets API is PUT-based.
   **KEEP:** read the engine's own scope (`PROJECT_KINDS` and `CHILD_SCOPES` in
   `src/engine/scope.ts`, which `evaluate.ts` and `scripts/oracle/scope.ts` both read), not a copy:
   a copy drifts when the engine gains a child. A case with a child the oracle does not read gets no
-  label.
+  label. (Amended 2026-12-15: the engine's table alone cannot question the engine; see "a check
+  that reads the engine's table cannot question the engine".)
 
 ## 2026-12-14 — corpus — a sentinel stands for an unknown value, and a provider's ID may be a name
 
@@ -1082,3 +1083,218 @@ REST update verbs — the rulesets API is PUT-based.
   **KEEP:** refuse a case with two paths, or two folders, one name under case and Unicode folding
   (`foldedTwice` in `scripts/oracle/run.ts`); folding more than the disk does only leaves a case
   out.
+
+## 2026-12-14 — corpus — where a label is worth keeping, list what is safe, not what is not
+
+- **AVOID:** a list of the functions that look at a value. `denyLiteral`'s (`coalesce`, `lookup`,
+  `length`…) missed `sort`, `merge`, `zipmap` and the set functions, which pick by what a value
+  says: `element(sort(["hunter2", var.pw]), 1)` gave P for the sentinel and the literal for `"a"`
+  (round 3 of #147's security gate; on `main` since the oracle began, in no corpus case).
+  **KEEP:** list what passes a value through (the scan of rounds 3 to 5 let seven functions
+  through; it was removed after round 5, below), read only the code of a text (`${…}`, `%{…}`),
+  and measure the cost on the labels before choosing: the list cost none of the 499 planned
+  `denyLiteral` P labels; the stricter reading the gate asked for in round 1 cost 13, and the
+  scan of the source that replaced it in round 3 cost 59, each a P its text alone cannot show
+  safe. (2026-12-15: the scan is gone and `denyLiteral` gets no P from its plans, so all 499 are
+  withheld; listing what is safe still holds for a reader that gives a P back, such as the parser
+  of DECISIONS' Not done (a).)
+
+## 2026-12-14 — corpus — the kinds tried are not every value a user can give either
+
+- **AVOID:** taking an untyped variable's text, number and bools as all it can be. A list or a
+  map is one too: `length(flatten([var.x])) == 1` is true for any text, and the oracle gave
+  P where a list of two opens the port (round 3 of #147's security gate).
+  ~~**KEEP:** check a P against each untyped variable as an unknown of any type (the check run in
+  `scripts/oracle/run.ts`), without letting that run make a label (the entry above on an unknown
+  of any type still holds).~~ (superseded 2026-12-15: the check run missed `list(any)` and the
+  functions that leave an unknown no type; no plan gives a value rule a P now, the entries of
+  2026-12-15 below.)
+
+## 2026-12-14 — corpus — the oracle's own file among the case's
+
+- **AVOID:** writing a file into the case's folders under a name the case may use. A case file
+  named `zzzz_pluvian_oracle_override.tf` was replaced by the oracle's override file, and the
+  written password it set vanished before the plan (round 3 of #147's security gate).
+  **KEEP:** refuse a case with a file or folder of that name under case and Unicode folding
+  (`unsupported` in `scripts/oracle/run.ts`).
+
+## 2026-12-14 — corpus — breaking the code on purpose, where no test ran, reads as caught
+
+- **AVOID:** taking a failed test run after a deliberate break of the code as the break caught. A
+  helper took the test files as `$T`, which zsh does not split: vitest got one path with spaces,
+  found no test file and exited 1, so every break read as caught, the uncaught ones too (two in
+  this branch, and `pairKey`'s boundary in round 3 of the one before, whose PR said all eleven
+  were caught).
+  **KEEP:** read the breaks from a file and apply them with no shell quoting; tell a run with no
+  test, and a file the break left unreadable, from a test that failed; and run one harmless change
+  first, which must come back as not caught.
+
+## 2026-12-14 — corpus — a second reader of HCL, written without the first one's lessons
+
+- **AVOID:** writing a new reader of HCL source without reading what the old one learned. The
+  oracle's first reader (round 1 of this branch) knew quotes and braces but not comments or
+  heredocs, the very lessons of the engine's `codeMask` above; a `"` or `}` in either threw it out
+  of step, and the security gate found six ways a comparison went unseen (`main`'s cruder pattern
+  had caught five of them).
+  **KEEP:** search LESSONS for `heredoc` and `comment` before any reader of HCL; follow HCL's own
+  rule (a heredoc ends only at the start of one of its lines, trimmed the way Go trims), read what
+  OpenTofu reads (the entry on a converter's rendering below), and stop where the scan cannot
+  follow: unsure is looking.
+
+## 2026-12-14 — corpus — a case with no input is given values too
+
+- **AVOID:** a shortcut for a case with no free variable ("both runs plan the same values").
+  `terraform.workspace == "default" ? null : "S3cret"` planned the same in both runs and gave P,
+  and a user in workspace `prod` gets the written password; `plantimestamp()` the same.
+  **KEEP:** ask what a run is given, not what the oracle replaced: the workspace and the time are
+  inputs no sentinel stands for.
+
+## 2026-12-14 — corpus — a scan that looks when unsure hides its own breaks
+
+- **AVOID:** testing a scan that looks when unsure only with cases that must look. A scan that
+  loses its place looks anyway, so breaking its escape rule, its trim set or its heredoc end on
+  purpose still passed every such test (no test caught those breaks until cases that must not
+  look were added). And a break that loops for ever hung the helper that runs the breaks, which
+  had no time limit.
+  **KEEP:** for each rule of the scan, a case that must not look and that the rule's absence makes
+  look; give the helper a time limit and read a hang as caught.
+
+## 2026-12-14 — corpus — characters no one can see
+
+- **AVOID:** writing a set of Unicode spaces as the characters themselves. One edit put the raw
+  spaces in `world.ts`, invisible in review and in a diff.
+  **KEEP:** write them as `\u` escapes, or build them from code points (`String.fromCodePoint`):
+  an edit tool turned `\u` escapes into the raw characters three times in this branch. Check a
+  change's added lines for non-ASCII before the gate (only typography, the sentinels' brackets and
+  test data should show).
+
+## 2026-12-14 — corpus — read what OpenTofu reads, not a converter's rendering of it
+
+- **AVOID:** judging what OpenTofu runs by hcl2json's JSON. hcl2json writes `"\u0024${var.p}"` as
+  `$${var.p}`, an escape, where OpenTofu runs the code after a `$`: the scan read written text,
+  and a key made by code went unseen (security gate round 2). The engine's lesson above (derive
+  the cases from hcl2json's real output) holds for the engine, which reads that output; the oracle
+  hands OpenTofu the source.
+  **KEEP:** read the `.tf` source as OpenTofu reads it, count what is not read (a `.tf.json`
+  file) as looking, and refuse a file OpenTofu skips (a
+  name that starts with a dot), which the oracle would read for the variables' types.
+
+## 2026-12-14 — corpus — list what is safe for syntax too
+
+- **AVOID:** listing the shapes that look, one round after choosing to list the functions that do
+  not. Round 2 caught a key made by code by its shapes (`(…)` or `"${…}"` before `=`) and an index
+  by what it was not; the gate found a key made by a bare conditional, `.0`, `["0"]` (OpenTofu
+  turns a text index into a number on a list) and a name that is not ASCII, each still P.
+  **KEEP:** a scan that knows only what it accepts: a written key is a name or a text at the
+  start of its element, an index one text with no digit, a step a name; anything else looks.
+  Give each rule that lets code through a case that must not look, and break the rule on purpose
+  to see that case fail.
+
+## 2026-12-14 — corpus — a null is an input too
+
+- **AVOID:** trying a variable's kinds and never null. `nullable = false`, or an attribute typed
+  `optional(string, "hunter2")`, turns a null given into the written default, which no run gave
+  (security gate round 2).
+  ~~**KEEP:** count either as looking (it cost no label), and take a setting as written
+  only when the scan reads all of it: `nullable = true ? false : true` is false (breaking that
+  check on purpose failed no test, which is how it was found).~~ (superseded 2026-12-15: the scan
+  is gone, and `denyLiteral` gets no P from its plans.)
+
+## 2026-12-14 — corpus — a scan that lets through only what it lists still makes choices
+
+- **AVOID:** trusting a scan because it lets through only the keys and indexes it lists as safe.
+  Where it decided what a piece of code was, two choices let code through unchecked: `=>` read as
+  a plain operator, so a `for` object's key went unread (`{for x in ["a"] : var.k => "hunter2"}`),
+  and a `[` after a text read as a new list, though `"${local.m}"` is the value itself
+  (`"${local.m}"[var.k]`). Both reviewers of gate round 3 found the same two.
+  **KEEP:** list every place the scan lets code through without a check (each operator, each
+  bracket, each kind of name) and say why each is safe; when one hole is found, check them all,
+  not only the one found.
+
+## 2026-12-14 — corpus — a line break does not mean the same everywhere in HCL
+
+- **AVOID:** deciding at a line break what comes next. In a block's body or a plain object a line
+  break ends an element, but OpenTofu reads none inside a `for` object, so `coalesce` with its `(`
+  on the next line is a call there: the scan stopped at the break and gave P where `main` had
+  withheld it (security gate round 4). And `digits`, a new kind of piece added for indexes, was
+  not added where the kinds also decide a block from an object, so a block whose label has a digit
+  (`variable "pw1"`) was read as an object and its `nullable = false` went unread (quality gate
+  round 4). Round 4's draft of the DECISIONS entry said it checked every such choice, but wrote
+  no reasons down, so no reviewer could check the claim.
+  **KEEP:** look for what follows a word past line breaks: for a scan that looks when unsure, it
+  can only mean looking more often; when a new kind of piece is added, search the code for every
+  place that reads the kinds; write the reason for each thing the scan lets through beside the
+  code, and check each one that rests on what OpenTofu refuses with the pinned OpenTofu.
+
+## 2026-12-14 — corpus — five rounds patching a reader, where the answer was to withhold the label
+
+- **AVOID:** patching a reader of HCL written by hand, round after round. Each of the five gate
+  rounds of this branch found code it let through that OpenTofu runs: comments and heredocs, keys
+  made by code, an escape hcl2json renders as another, line breaks in a `for` object, and in round
+  5 a `for` variable named `in` (`in[terraform.workspace]` read as a new list). Each fix was right
+  for what it fixed, and the next round found another. #147 had learned the answer for
+  associations (above: withhold the label that can be wrong in the direction the gate trusts,
+  before patching the reader), and the limit of three rounds was stretched to five.
+  **KEEP:** when a second review finds a hole of the same kind in a reader of a language, withhold
+  the label the reader guards and build the reader on the language's own parser (`@cdktf/hcl2json`'s
+  `getExpressionAst` gives the official tree of one expression, and it read the six cases tried
+  from rounds 2 to 5 as OpenTofu does); keep the reviewers' cases as the test set for it.
+
+## 2026-12-14 — corpus — a name a tool looks up matches in any case, and its own folders are not data
+
+- **AVOID:** refusing a `.tfvars` file by a lowercase ending only, and taking a case's dot
+  folders as the case's own. On a disk that ignores case, `terraform.TFVARS` is found by the name
+  OpenTofu looks up and sets the root's variables; and OpenTofu keeps its own working files in
+  `.terraform`, which the oracle does not model (security gate round 7).
+  **KEEP:** match a name a tool looks up as the disk does (in any case on macOS), and refuse a
+  case with a folder the tool keeps for itself, here any folder whose name starts with a dot,
+  rather than reading past it.
+
+## 2026-12-15 — corpus — the plan of an unknown is not the plan of every value
+
+- **AVOID:** taking a pass in a plan with an unknown input as a pass for every input. OpenTofu
+  converts a real value where it keeps an unknown as it is: `try`, `jsondecode` or a `for` over an
+  unknown can leave a value with no type, so a conditional keeps the other branch's type and a
+  comparison goes the other way for a real value. In round 8 of this branch's security gate, six
+  probes got P where a user's value opens SSH, past the check run (it skipped `list(any)`) and
+  with no variable at all (an attribute the provider computes).
+  ~~**KEEP:** withhold a P from any run with an unknown input, and ask OpenTofu what is unknown
+  rather than reading the source: the plan lists the resource attributes its changes read
+  (`relevant_attributes`, through locals, modules and functions), where a pattern on the source
+  missed a whole resource read. Measure the labels it costs before choosing.~~ (superseded
+  2026-12-15: the list does not follow a module call's `for_each`, and round 9 found other plans
+  the oracle's run is not; no plan gives a value rule P now, below.)
+
+## 2026-12-15 — corpus — a value left out is not the oracle's to decide
+
+- **AVOID:** labelling a value the case leaves out. The oracle models no provider's defaults,
+  and its `denyWhenTrue` verdict gave P for one (round 8). And a
+  block left out is an empty list in the plan, which a walk through its elements reads as no
+  value at all: `mustBeTrue` and `mustBeAtLeast` passed it, though they read an attribute left
+  out as a violation (or, where the rule gives a reason, as C).
+  **KEEP:** where the oracle does not know a default, give no label; read a path with no value as
+  left out, and test a block left out beside an attribute left out.
+
+## 2026-12-15 — corpus — the oracle's run is a model of a plan, not the plan
+
+- **AVOID:** patching what the oracle's run misses, one round at a time, after a second round
+  finds the same kind of gap. Round 8 withheld a P from a run with an unknown input; round 9
+  found three more ways the oracle's run is not a plan of the root itself: a value the provider
+  computes reached a rule through a module call's `for_each`, which OpenTofu's list of what a
+  plan reads does not follow, and a later plan knew it; `path.module` is `.` only in a root (the
+  oracle calls the root as a module); and `plantimestamp()` moves.
+  **KEEP:** when two rounds find a label wrong for the same reason, withhold that label and record
+  what giving it back would need (here a plan of the root itself, as a root, in each workspace,
+  and again after apply); a rule without a label is judged against the baseline, which is
+  stricter.
+
+## 2026-12-15 — corpus — a check that reads the engine's table cannot question the engine
+
+- **AVOID:** taking the engine's own scope as the only source for the oracle's "nothing to judge".
+  The 2026-12-14 lesson chose the engine's table of children (`CHILD_SCOPES`) so that the oracle
+  would not drift from the engine; but then the oracle cannot question that table, and its P
+  holds the engine's scope as the truth (round 11).
+  **KEEP:** read the engine's table to follow it, and add a sign that does not come from the engine:
+  here a type the case declares that is named as the rule's type is, all but its last word
+  (`namedLike`), withholds the P. Measure what such a sign costs before choosing it (133 of 17,394
+  P here; any other type of the provider would have withheld 13,797).

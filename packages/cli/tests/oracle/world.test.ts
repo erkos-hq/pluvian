@@ -4,7 +4,6 @@ import {
   UNKNOWN_ANY,
   UNKNOWN_NUMBER,
   UNKNOWN_STRING,
-  branchesOnValue,
   conditionVars,
   holdsForAnyValue,
   kindAttempts,
@@ -246,38 +245,6 @@ resource "aws_iam_user" "u" {
         1,
       ),
     ).toBe(`resource "aws_s3_bucket" "c" {\n  id = "${sentinel(1, 4)}"\n}\n`)
-  })
-})
-
-// A sentinel is one text of many: a P it gives holds for every text only if
-// the case passes the value along without looking at it.
-describe('branchesOnValue', () => {
-  it.each([
-    '${coalesce(var.pw, "S3cret")}',
-    '${var.env == "prod" ? "S3cret" : var.pw}',
-    '%{if var.a != ""}x%{endif}',
-    '${length(var.pw) > 0 ? var.pw : "x"}',
-    '${var.n < 3}',
-    '${var.n >= 3}',
-    '${try(local.m[var.e], var.pw)}',
-    '${lookup(local.m, var.e, var.pw)}',
-    '${contains(["a"], var.e) ? "x" : var.pw}',
-    '${replace(var.pw, "a", "S3cret")}',
-    '${can(regex("^a", var.pw))}',
-    '${startswith(var.pw, "a")}',
-  ])('finds a branch in %s', (text) => {
-    expect(branchesOnValue([text])).toBe(true)
-  })
-
-  it.each([
-    '${var.pw}',
-    '${var.c ? "S3cret" : var.pw}',
-    '${upper(var.pw)}',
-    'x-${random_password.p.result}',
-    '${{for k, v in var.m : k => v}}',
-    '${jsonencode({ a = var.pw })}',
-  ])('finds none in %s', (text) => {
-    expect(branchesOnValue([text])).toBe(false)
   })
 })
 

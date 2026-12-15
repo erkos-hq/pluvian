@@ -51,18 +51,37 @@ providers `dev_overrides` replaces), with `PATH=/usr/bin:/bin` and the
 workspace as `HOME`, so nothing from your shell reaches it. It runs offline,
 and reads only the case's own files (`unsupported` in `run.ts`):
 
-- a module source must be a plain local path, `./` or `../` with letters,
-  digits, `_`, `.`, `/` and `-`, that stays inside the case. OpenTofu
-  evaluates a source built from a local or a variable (`"./${local.p}"`),
-  which hcl2json leaves as written, so the oracle cannot tell where it leads;
+- a module source must be a plain local path, `./` or `../` with the letters
+  a to z in either case, the digits 0 to 9, `_`, `.`, `/` and `-`, that
+  stays inside the case. OpenTofu evaluates a source built from a local or a
+  variable (`"./${local.p}"`), which hcl2json leaves as written, so the
+  oracle cannot tell where it leads;
 - after each `tofu get`, every module OpenTofu installed must be in the
   case's folder, by the list it writes (`moduleOutside`): this checks what
   OpenTofu did, not how the sources are written;
 - a case that names a function that reads a file (`file`, `templatefile`,
   `abspath` and the like) anywhere, even in a comment, is not labelled,
   whatever path it is given: OpenTofu skips a comment before the `(`;
-- a case with `⟦`, `⟧`, `⟪` or `⟫` anywhere is not labelled: a sentinel's
-  brackets (below);
+- a case with `⟦`, `⟧`, `⟪` or `⟫` written anywhere is not labelled: a
+  sentinel's brackets (below). Written by an escape or a function instead,
+  the text is the same in both runs, so it reads as written text;
+- a case with a file or folder named as the oracle's own override file
+  (`zzzz_pluvian_oracle_override.tf`, in any case or Unicode form) is not
+  labelled: the oracle writes that file in the case's folders;
+- a case with a `.tf` or `.tf.json` file whose name starts with a dot is not
+  labelled: OpenTofu skips it, where the oracle would read it for the types
+  of the variables;
+- a case whose root or any file name is not a plain path (the letters a to
+  z in either case, the digits 0 to 9, `.`, `_` and `-`, in steps joined by
+  one `/`, none of them `.` or `..`) is not labelled: writing a file drops a
+  trailing `/` and resolves `.` and `..`, so `tf/main.tf/` lands on disk as
+  `tf/main.tf`, which OpenTofu reads and the oracle did not; and OpenTofu
+  applies override files in the order of their names' bytes, which
+  JavaScript's sort does not always follow outside ASCII (an emoji against a
+  full-width letter, for one);
+- a case with a folder whose name starts with a dot is not labelled:
+  OpenTofu keeps its own working files in `.terraform`, which the oracle
+  does not model;
 - a case with two files, or two folders, whose names differ only in case or
   Unicode form (`b.tf` and `B.tf`, a composed and a decomposed `é`) is not
   labelled: macOS's disk keeps one of them, where the gate's Linux reads both.
@@ -82,7 +101,7 @@ value a plain `terraform plan` takes.
   `mustBeAtLeast`) read the plan in which text and numbers from outside are
   unknown. A bool gets `true` and `false`; an untyped variable an unknown
   text, an unknown number, `true` and `false`. `verdicts.ts` reads the
-  planned value as the engine's rule would.
+  planned value by the rule's condition.
 - **`denyLiteral`** reads two plans. In each, a variable given as text, and
   every computed attribute another block reads (by an override file), holds
   a sentinel: random digits made for each labelling run, 15 between `⟦` and
@@ -132,14 +151,22 @@ value a plain `terraform plan` takes.
 A rule on resource types the case declares nowhere, in a block of its own or
 of a local module, passes without a plan: there is nothing for it to judge,
 and no input can add a block. That holds once the case parses and the oracle
-reads it, for a condition on resources, as the engine scopes it
-(`scope.ts`, which reads the engine's own `src/engine/scope.ts`). A
-condition on the project (outputs, variables, settings,
-module calls, a resource required anywhere) may fail without one. A rule on
-security groups or buckets judges the separate resources that replace their
-blocks too (`aws_vpc_security_group_ingress_rule`, `aws_s3_bucket_acl` and
-the like): a case that declares one leaves the rule without a label, since
-the oracle does not read them.
+reads it, for a condition on resources, as the engine scopes it (`scope.ts`,
+which reads the engine's own `src/engine/scope.ts`). A condition on the
+project (outputs, variables, settings, module calls, a resource required
+anywhere) may fail without one. A rule on security groups or buckets judges
+the separate resources that replace their blocks too
+(`aws_vpc_security_group_ingress_rule`, `aws_s3_bucket_acl` and the like): a
+case that declares one leaves the rule without a label, since the oracle
+does not read them. The oracle takes these children from the engine's own
+table, so it adds a sign of its own as well: a case that declares a type
+named as one of the rule's types is, all but its last word
+(`aws_s3_bucket_policy` like `aws_s3_bucket`, by `aws_s3_`), leaves the rule
+without a label too (`namedLike`). A type of two words, such as
+`aws_instance`, shares its first with every type of its provider. Nor does a
+rule whose id another rule of the spec shares get a label: the oracle reads
+a rule by its id, and two that share one would mix one's types with the
+other's condition.
 
 The worlds are first planned together. If OpenTofu refuses, each is planned
 alone, and a world it refuses is left out. Only a plan that ends with an
@@ -159,39 +186,59 @@ given), or cannot be read by the oracle (`?`). Across worlds and instances:
 | `V\|C` | fails in some worlds only: the engine may say either |
 
 One instance the oracle cannot read leaves the rule without a label: no
-label is better than a wrong one. Nor does a rule still unlabelled when its
-case reaches 100 plans (`PLAN_BUDGET`) or 60 s (`CASE_MS`), or when a plan
-writes more than 256 MB (a case with thousands of instances). With the worlds
-planned one by one for each kind tried, a case with many untyped variables
-could take thousands of plans, and one plan of a case with thousands of
-instances took up to 40 s here. The budget is a count, the time limit
-depends on the machine: a rule left without a label is compared with the
-baseline, so a slower machine only makes the gate stricter.
+label is better than a wrong one. A `denyWhenTrue` value left out, or in a
+block left out, is one: the oracle models no provider's defaults. A rule
+still unlabelled when its case reaches 100 plans (`PLAN_BUDGET`) or 60 s
+(`CASE_MS`), or when a plan writes more than 256 MB (a case with thousands
+of instances), gets no label either. With the worlds planned one by one for
+each kind tried, a case with many untyped variables could take thousands of
+plans, and one plan of a case with thousands of instances took up to 40 s
+here. The budget is a count, the time limit depends on the machine: a rule
+left without a label is compared with the baseline, so a slower machine only
+makes the gate stricter.
 
 ### When a P is given
 
 A world not tried could add a V or a C. A V, C or V|C already allows for
 that or is stricter than it, but a wrong P would let the gate accept a
-violation becoming a pass. So a rule gets P only when its runs stand for
-every input (`withholdPass`):
+violation becoming a pass. So for now the oracle gives P only to a rule with
+nothing to judge (above), which needs no plan, and withholds every P a plan
+gives (`withholdPass`), each kind for what a gate round found:
 
-- no world was refused for a reason a user could avoid. Only a missing
-  argument, an undeclared reference and `each.value` out of place count as
-  holding whatever is given (`holdsForAnyValue`). An invalid index, a
-  function error, unknown `for_each` keys or a validation rule come from the
-  value tried; `Unsupported attribute` or inconsistent conditional types may
-  come from the kind the oracle gave an untyped variable; and
-  `Unsupported argument` from its own schema.
-- for `denyLiteral`, the first kind tried planned: a kind given up on left
-  inputs untried.
-- for `denyLiteral`, the case does not look at a value it is given:
+- `denyLiteral`'s sentinel plans. A sentinel is one text of many, so a pass
+  for it holds only where the case does not pick by the text it is given:
   `coalesce(var.pw, "S3cret")` gives the sentinel, but `""` gives the
-  literal. A comparison, or a function such as `coalesce`, `try`, `lookup`,
-  `length` or `replace`, anywhere in the case means no P (`branchesOnValue`).
+  written password; `element(sort(["hunter2", var.pw]), 1)` gives it for
+  `"a"`; and with no input at all,
+  `terraform.workspace == "default" ? null : "S3cret"` gives it in any
+  other workspace. Whether a case picks by a value is a question of how
+  OpenTofu reads its source. A reader written by hand was tried for five
+  gate rounds, and each round found code it let through
+  (`docs/DECISIONS.md`); a later change may ask the official HCL parser
+  instead.
+- a value rule's unknown run. The oracle calls the root as a module and
+  leaves inputs unknown, and that is not a plan of the root itself:
+  OpenTofu converts a value once it is known, where it keeps an unknown as
+  it is (`try`, `jsondecode` or a `for` over an unknown can leave a value
+  with no type); a variable given text may be a list or a map
+  (`length(flatten([var.x])) == 1` is true for any text, and false for a
+  list of two); `path.module` is not the root's `.`; and
+  `plantimestamp()` moves. Three gate rounds found such plans, the last
+  past a rule that asked OpenTofu which resources a plan reads
+  (`docs/DECISIONS.md`).
+- an association's run (above).
 
-- never for an association (above).
+A V, C or V|C is given as before. A plan's P would also need every world
+OpenTofu refused to be refused whatever a user gives (`exact`): only a
+missing argument, an undeclared reference and `each.value` out of place
+count as holding whatever is given (`holdsForAnyValue`). An invalid index, a
+function error, unknown `for_each` keys or a validation rule come from the
+value tried; `Unsupported attribute` or inconsistent conditional types may
+come from the kind the oracle gave an untyped variable; and
+`Unsupported argument` from its own schema. That check decides no label for
+now, and is kept for a change that gives a P back.
 
-Otherwise the rule has no label, and the note says which.
+A rule left without a label gets a note that says why.
 
 ## What it does not label
 
@@ -203,7 +250,8 @@ provider or a region. Any other rule whose types the case declares has no
 label: graph reachability, `denyPlaintextEnvSecrets`, `denyValue`,
 `mustBeSet`, `mustHaveTags` and the rest. Nor has any rule of a case with a
 data source, an ephemeral resource, a `check` block (it may hold a data
-source), a `.tofu` file, a `.tfvars` file in the root, a file that does not
+source), a `.tofu` file, a `.tfvars` file in the root (in any case of its
+name: a disk that ignores case finds `terraform.TFVARS`), a file that does not
 parse (hcl2json reads a `.tf.json` file as native syntax, so the corpus's
 three are not labelled), or one that would reach outside it. Those need hand
 labels with a reason: `tests/corpus/fixtures/hand-labels.json`

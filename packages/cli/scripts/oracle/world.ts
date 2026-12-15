@@ -22,6 +22,7 @@ export interface Domain {
 }
 
 const BOOLS = ['true', 'false'] as const
+/** A variable whose type is the user's: a text, a number, a bool, a list… */
 const untyped = (v: RootVariable) => v.type === undefined || v.type === 'any'
 
 /** The unknown run: what the value rules are judged in. */
@@ -208,26 +209,13 @@ export function overrideHcl(
     .join('\n')
 }
 
-/** A comparison (not the `=>` of a `for`), or a function whose result depends on a value. */
-const BRANCH =
-  /==|!=|<=|>=|(?<![=<>-])[<>](?![=<>])|\b(?:coalesce|coalescelist|try|can|lookup|contains|length|startswith|endswith|strcontains|compact|one|index|replace|regex|regexall|alltrue|anytrue|matchkeys)\s*\(/
-
 /**
- * Whether the case looks at a value it is given, not only passes it along. A
- * sentinel is one text of many: where the case compares a text, or asks
- * whether it is empty, another text could take another branch.
- */
-export function branchesOnValue(texts: Iterable<string>): boolean {
-  for (const t of texts) if (BRANCH.test(t)) return true
-  return false
-}
-
-/**
- * Refusals Terraform makes whatever a user gives: a P may leave such a world
- * out. Not one that comes from a value or a kind the oracle chose for an
- * untyped variable (`Unsupported attribute` on a text an object would not
- * give, `Inconsistent conditional result types` from its bool), nor from its
- * own schema (`Unsupported argument`).
+ * Refusals Terraform makes whatever a user gives: a P could leave such a
+ * world out, though no plan gives one for now (`withholdPass`). Not one that
+ * comes from a value or a kind the oracle chose for an untyped variable
+ * (`Unsupported attribute` on a text an object would not give,
+ * `Inconsistent conditional result types` from its bool), nor from its own
+ * schema (`Unsupported argument`).
  */
 const ANY_VALUE = [
   'Missing required argument',
