@@ -6,18 +6,18 @@
 
 ## Status at a glance
 
-*(refreshed 2026-12-13 — 2.5.3)*
+*(refreshed 2026-12-15 — 2.5.4)*
 
 **145 rules across 8 presets** (`coreSecurity`, `cisAws`, `cisAzure`,
 `cisGcp`, `pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~1,100
 resource/data types** (1,106 measured 2026-12-04; the "~3,200" printed here
 until then was wrong — the README and resource index now generate it)
-recognized across AWS, Azure, and GCP · **2,677 unit + 603 integration
-tests** · **dogfood, measured 2026-12-13 on 2.5.3** (`coreSecurity` + the
+recognized across AWS, Azure, and GCP · **2,686 unit + 887 integration
+tests** · **dogfood, measured 2026-12-15 on 2.5.4** (`coreSecurity` + the
 cloud's CIS preset): 455 violations on 26 public Terraform repos pinned to a
 commit (344 roots), the same ones as on 2.5.0 (classified 2026-12-08) — 256
 real, 194 on resources the root never creates, 3 debatable, 2 false
-positives; 2,280 could-not-evaluate (2,866 on 2.5.0)
+positives; 2,287 could-not-evaluate (2,866 on 2.5.0)
 (the "0 false positives across 35+ repos" printed here until then was not
 reproducible: DECISIONS 2026-12-03 and 2026-12-08) · 3 output formats
 (terminal, JSON, SARIF 2.1.0) · a working **graph layer** for multi-hop
@@ -318,7 +318,9 @@ doc 02): each provider gets its own vocabulary module (`AzureResource` /
   `azurerm_network_security_group` judges its inline `security_rule` blocks
   and, through the engine's table of separate resources (`CHILD_SCOPES`,
   `src/engine/scope.ts`), each standalone `azurerm_network_security_rule`.
-  Both are tested with the rule as `cisAzure` ships it.
+  Both are tested with the rule as `cisAzure` ships it. DONE for the
+  standalone form in 2.5.4: this item said so before, but the preset's rule
+  did not reach it, a **silent false pass** up to 2.5.3 (see the CHANGELOG).
 - ✅ Storage: public blob (`allow_nested_items_to_be_public`, `mustBeFalse`),
   `min_tls_version` = TLS1_2 (`mustEqual`), public network access
   (`denyWhenTrue`, warn).

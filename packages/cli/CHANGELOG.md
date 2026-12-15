@@ -9,6 +9,54 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.5.4
+
+A correctness release of one fix: `cisAzure`'s rule against SSH and RDP open to the internet now
+judges the security rules written as resources of their own. Verdicts move only toward a violation
+or "could not evaluate": read **Before you upgrade** if you have Azure network security groups. No
+DSL vocabulary is added; the engine API, the report types and the `--format json` `schemaVersion`
+(1) are unchanged. On the 26 public repositories pluvian is measured on (`coreSecurity` and the
+cloud's CIS preset), no violation changed, and 7 more checks could not be evaluated.
+
+### Fixed — an Azure security rule written as its own resource passed "SSH/RDP must not be open to the internet"
+
+Azure takes the rules of a network security group in two ways: as `security_rule` blocks in the
+group, or each as an `azurerm_network_security_rule`. `cisAzure`'s `nsg-no-public-ssh` is on
+`azurerm_network_security_group`, and judged only the blocks. A rule of its own was not checked at
+all, so this passed, with nothing in the report to say so. It is a violation now:
+
+```hcl
+resource "azurerm_network_security_rule" "ssh" {
+  name                        = "ssh"
+  priority                    = 100
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "22"
+  source_address_prefix       = "*"
+  destination_address_prefix  = "*"
+  resource_group_name         = "app"
+  network_security_group_name = azurerm_network_security_group.app.name
+}
+```
+
+It reaches a rule of your own with `.denyIngress(…)` on `AzureResource.NetworkSecurityGroup` in the
+same way. It is how a rule on `AwsResource.SecurityGroup` already judges `aws_security_group_rule`
+and `aws_vpc_security_group_ingress_rule`. A rule that names both Azure types,
+`.resource(AzureResource.NetworkSecurityGroup, AzureResource.NetworkSecurityRule)`, found these
+before and gives the same result now.
+
+**Before you upgrade:** `nsg-no-public-ssh` blocks, so a project that passed may now fail, where an
+`azurerm_network_security_rule` opens port 22 or 3389 to everyone (a source of `*`, `Internet` or
+`0.0.0.0/0`, for example). Where it may open one, but its port, source, direction or access comes
+from a variable with no default, or from another value pluvian cannot resolve, the result is "could
+not evaluate". A `%{if}` directive in its source, direction or access is still read as text, as
+everywhere, and can pass (`docs/ROADMAP.md`, "Template directives and escapes"). Each
+`azurerm_network_security_rule` counts as one more check. To accept an open one, write
+`# pluvian:ignore nsg-no-public-ssh: <reason>` above that resource: a comment above the group does
+not cover it. Until you upgrade, a rule of your own that names both types finds the same.
+
 ## 2.5.3
 
 A fix release for the VS Code extension, and for a program that calls `check()` more than once
