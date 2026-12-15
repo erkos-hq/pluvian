@@ -2314,15 +2314,29 @@ How to read them on `main`:
   INFO (pre-existing; 7c quality gate round 14). It hides drift on every
   attribute, so `denyIgnoreChanges` could flag it. Fix: read `all` as
   naming every attribute.
-- **cis-gcp passes a Cloud SQL instance with no `ip_configuration`** —
-  OPEN, a possible **silent false pass** in a shipped preset, to confirm
-  (pre-existing; 7c security gate round 11; recommended soon). The preset's
-  rule "Cloud SQL instances must not have a public IPv4 address" (`rule-6`)
-  is `denyWhenTrue(Ipv4Enabled)`, under which an absent attribute passes;
-  Cloud SQL gives an instance a public IPv4 address unless
-  `ipv4_enabled = false`, as far as we know. The `ai-generated` example
-  spec uses `mustBeFalse` (absent is a violation).
-  Confirm the provider's default, then use `mustBeFalse` in the preset.
+- ✅ **cis-gcp passes a Cloud SQL instance with no `ip_configuration`** —
+  **DONE** (was a **silent false pass** in a shipped preset; 7c security gate
+  round 11). The preset's rule "Cloud SQL instances must not have a public
+  IPv4 address" (`rule-6`) was `denyWhenTrue(Ipv4Enabled)`, under which an
+  absent attribute passes, and the Google provider's default is `true`. It is
+  `mustBeFalse` now, as in the `ai-generated` example spec. An instance made
+  with `clone` or `point_in_time_restore_context` and no `ip_configuration`
+  can take the setting from its source, so it is could-not-evaluate
+  (`src/engine/copies.ts`). Still passed: `ipv4_enabled = false` in a `dynamic`
+  block that may not be there (see "An optional `dynamic` block is judged as if
+  it were there").
+- **A Cloud SQL clone that leaves out `ssl_mode` is a violation** — OPEN, LOW,
+  a possible **false violation** (pre-existing). cis-gcp's "Cloud SQL instances
+  must require SSL" flags a clone or a point-in-time restore with no
+  `ip_configuration`, though it can have its source's `ssl_mode`. Fix: an entry for
+  `SslMode` in `src/engine/copies.ts`, read by `mustBeOneOf` too.
+- **A `dynamic "clone"` that is surely not there can make an instance
+  could-not-evaluate** — OPEN, LOW, precision. With `for_each = var.source ==
+  null ? [] : [var.source]` and no source, a public instance is
+  could-not-evaluate, not a violation: for attributes and blocks, the normalizer
+  (`expandDynamicInto`) takes such a `for_each` as not known. Fix: an answer for
+  "surely has no element", which `hasElement` (used for firewall rules) does not
+  give, and a `holds` that accepts a `null` that is certain.
 - **An override file does not change a variable's type** — OPEN, LOW
   (7c security gate round 11). `buildScope` reads each `variable` block's
   `type` as found; Terraform merges `*_override.tf` files, so an override

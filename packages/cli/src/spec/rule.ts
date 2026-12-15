@@ -386,7 +386,9 @@ export class RuleBuilder {
   }
 
   /** AnyAttribute must be explicitly false; absent counts as a violation
-   *  (use for attributes whose insecure AWS default is `true`). */
+   *  (use for attributes whose insecure provider default is `true`), but is
+   *  could-not-evaluate where a copy can take it from its source
+   *  (`engine/copies.ts`). */
   mustBeFalse(...attrs: AnyAttribute[]): this {
     this._conditions.push({ kind: 'mustBeFalse', attrs })
     return this
