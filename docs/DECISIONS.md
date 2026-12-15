@@ -614,3 +614,12 @@ The other three `denyWhenTrue` rules of the presets are right: the default is `f
 Result: the dogfood run changes nothing (455 violations, 2,305 could-not-evaluate), but its five Cloud SQL instances all take the value from a variable. So the rule was also run on Google's public samples (`terraform-docs-samples` at `d280908`, 170 instances): 13 violations before, 141 now, and 11 could-not-evaluate. The 128 new ones are 117 ordinary instances and 11 replicas. No corpus case has the type, so no label changes.
 Rejected: `mustBeFalse` alone (a false violation on a clone of a private instance); could-not-evaluate for each one left out (a public instance would not block a merge); a modifier in the DSL for copies (new vocabulary, for a fact about the provider and not about the rule). Not done: `ssl_mode` on a copy, and a `dynamic "clone"` that is surely not there (both in the ROADMAP).
 Decided by the user (could-not-evaluate for copies only; the new violations accepted, replicas included; its own release).
+
+## 2026-12-15 — release — 2.5.6 ships the Cloud SQL public-address fix alone
+Choice: tag 2.5.6 with what is on `main` at `0fe51bc`: `cisGcp`'s rule "Cloud SQL instances must not have a public IPv4 address" flags an instance that leaves `ipv4_enabled` out, and a clone or a point-in-time restore with no `ip_configuration` is could-not-evaluate (#157).
+Why: up to 2.5.5 the rule passes an instance with the provider's default, which is public. The gap was OPEN in the ROADMAP and its fix is on `main`, so the release follows the same day, as with 2.5.4 and 2.5.5, and waits for no other change. It is a patch release: no vocabulary, and the rule does what its message says.
+Accepted: more new violations than 2.5.4 and 2.5.5 are likely, as leaving the attribute out is common (139 of 170 instances in Google's samples; 128 are new violations). The CHANGELOG says that new ones are likely, and that the fix takes the public address away from a running instance.
+Adds to the entry of #157: an override file works the other way round too. An instance that leaves the attribute out is a violation where its override says `false`, and it passed in 2.5.5.
+Dogfood: 455 violations and 2,305 could-not-evaluate, the same findings as on `08dc86d` (2.5.5's engine). The baseline is recorded on `0fe51bc`.
+Rejected: waiting for the access control list spelling, OPEN in the ROADMAP, which needs a branch and a gate of its own.
+Decided by the user (its own release; "merge it, then start the 2.5.6 release PR").
