@@ -592,12 +592,12 @@ export const spec = [
     .message('Azure Functions should have diagnostic logging configured'),
 
   rule()
-    .resource(AzureResource.PostgresqlServer, AzureResource.MysqlServer)
+    .resource(AzureResource.PostgresqlServer)
     .mustBeTrue(AzureAttribute.SslEnforcementEnabled)
     .message('Database servers must enforce SSL connections'),
 
   rule()
-    .resource(AzureResource.PostgresqlServer, AzureResource.MysqlServer)
+    .resource(AzureResource.PostgresqlServer)
     .denyWhenTrue(AzureAttribute.PublicNetworkAccessEnabled)
     .onViolation(Effect.Warn)
     .message('Database servers should disable public network access'),

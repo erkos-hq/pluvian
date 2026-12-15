@@ -38,7 +38,13 @@ The framework packs (`pciDss`, `soc2`, `nist80053`, `dataProtection`) **compose 
 A team on AWS handling cardholder data, with EU residency obligations:
 
 ```ts
-import { coreSecurity, cisAws, pciDss } from "@erkos/pluvian";
+import {
+  rule,
+  AwsResource,
+  coreSecurity,
+  cisAws,
+  pciDss,
+} from "@erkos/pluvian";
 
 enum OrgTag {
   Owner = "owner",
@@ -54,7 +60,11 @@ export const spec = [
   // org-specific, on top:
   rule()
     .resource(AwsResource.S3Bucket)
-    .mustHaveTags(OrgTag.Owner, OrgTag.CostCenter, DataClassification)
+    .mustHaveTags(
+      OrgTag.Owner,
+      OrgTag.CostCenter,
+      OrgTag.DataClassification,
+    )
     .message("Buckets must carry org + data-classification tags"),
   // …your other rules
 ];

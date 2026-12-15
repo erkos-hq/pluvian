@@ -34,11 +34,15 @@ describe('the names in denyFloatingProviderVersion', () => {
     '1password',
   ])('%j cannot', (name) => {
     expect(problemsOf('aws', name)).toEqual([
-      `.denyFloatingProviderVersion() needs names as in required_providers, such as "aws" (got "${name}")`,
+      `.denyFloatingProviderVersion(): argument 2 must be a name as in required_providers, such as "aws" (got "${name}")`,
     ])
   })
 
   it('each wrong one is a problem', () => {
     expect(problemsOf('AWS', 'Google')).toHaveLength(2)
+  })
+
+  it('nor can one with a misspelled member, though it looks like one', () => {
+    expect(problemsOf('aws', 'undefined', 'aws-undefined')).toHaveLength(2)
   })
 })

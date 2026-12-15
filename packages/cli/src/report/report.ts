@@ -387,7 +387,8 @@ export function renderError(error: EngineError): string {
       return [
         `✗ spec has invalid rules:`,
         ...error.errors.map(
-          (e) => `  rule ${e.ruleIndex + 1}: ${line(e.problem)}`,
+          (e) =>
+            `  rule ${e.ruleIndex + 1}${e.ruleId ? ` (${line(e.ruleId)})` : ''}: ${line(e.problem)}`,
         ),
       ].join('\n')
     case 'PathNotFound':

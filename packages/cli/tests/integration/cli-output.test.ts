@@ -71,6 +71,35 @@ describe('pluvian.json problems are reported, not thrown (end-to-end)', () => {
   })
 })
 
+describe('a spec with a misspelled enum member (end-to-end)', () => {
+  // As `npx` runs it: nothing checks the types of the spec before the engine.
+  it('is refused with exit code 2, naming the rule, the method and the argument', () => {
+    const dir = project({ spec: 'spec.ts', terraform: '.' })
+    fs.writeFileSync(
+      path.join(dir, 'main.tf'),
+      'resource "aws_db_instance" "a" {}\n',
+    )
+    fs.writeFileSync(
+      path.join(dir, 'spec.ts'),
+      "import { rule, AwsResource, AwsAttribute } from '@erkos/pluvian'\n" +
+        'export const spec = [\n' +
+        '  rule().resource(AwsResource.DbInstance)\n' +
+        '    .mustBeTrue(AwsAttribute.StorageEncrypted).message("encrypt it"),\n' +
+        '  rule().id("no-secrets").resource(AwsResource.DbInstance)\n' +
+        '    .denyLiteral(AwsAttribute.Pasword).message("no secrets"),\n' +
+        ']\n',
+    )
+    const r = run(dir, ['check'])
+    expect(r).toEqual({
+      code: 2,
+      stdout: '',
+      stderr:
+        '✗ spec has invalid rules:\n' +
+        '  rule 2 (no-secrets): .denyLiteral(): argument 1 is undefined. Is an enum member misspelled, or no longer there?\n',
+    })
+  })
+})
+
 describe('a hostile pin is printed as inert text and never as a command (end-to-end)', () => {
   const pinned = (version: string) =>
     run(project({ version, spec: 's.ts', terraform: 't' }), ['check'])

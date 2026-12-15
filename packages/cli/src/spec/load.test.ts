@@ -35,6 +35,34 @@ describe('loadSpec', () => {
       }
     }
   })
+
+  it('reports the arguments of every rule together, with the id of each', () => {
+    const r = loadSpec([
+      rule().id('first').allResources().denyWhenTrue().message('m'),
+      rule()
+        .resource(undefined as unknown as AwsResource)
+        .denyIngress(Port.SSH)
+        .message('m'),
+    ])
+    expect(r).toEqual({
+      ok: false,
+      error: {
+        kind: 'SpecInvalid',
+        errors: [
+          {
+            ruleIndex: 0,
+            ruleId: 'first',
+            problem: '.denyWhenTrue() needs at least one attribute',
+          },
+          {
+            ruleIndex: 1,
+            problem:
+              '.resource(): argument 1 is undefined. Is an enum member misspelled, or no longer there?',
+          },
+        ],
+      },
+    })
+  })
 })
 
 describe('importSpecModule', () => {
