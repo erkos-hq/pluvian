@@ -421,7 +421,7 @@ Note: `graphify-out/` (and `.codegraph/`, `.zcode/`) are untracked and NOT gitig
 - Not done (a) to (g) in that DECISIONS entry ("the oracle gives no P from a plan …"); (a) is the second half of step 10 (Direction 2, `getExpressionAst`). (~~(g)~~ done — #151, 2026-12-15)
 
 **Next resume step (ask the user first; STOP after each step for its gate and PR):**
-1. [Opus] Engine follow-ups, in the order agreed with the user (ask them), such as the open silent passes in `docs/ROADMAP.md` (the CIS GCP `ipv4_enabled` item).
+1. [Opus] Engine follow-ups, in the order agreed with the user (ask them), such as the open silent passes in `docs/ROADMAP.md` ~~(the CIS GCP `ipv4_enabled` item)~~ (done — #157, #158, 2026-12-15).
 2. [Sonnet] The tripwire question in `.claude/agents/security-scan.md`, its own branch.
 3. [Sonnet] Commit the `.claude/skills/handoff` link (to `.agents/skills/handoff`, so Claude Code finds `/handoff`; made locally 2026-12-15, untracked) and name `.claude/skills/` in AGENTS.md's `/handoff` section, its own branch.
 4. [Opus] Design the oracle refactor: split `labelCase` into screen, plan and judge stages in the engine's `Result` style, with the planner injected.
@@ -449,7 +449,7 @@ Start with `npm run context` from `packages/cli/`.
 - ~~Renovate #148 (eslint 10.17.0) was open at the last look (N+13).~~ (done — #148, `e4864fd`, 2026-12-15)
 
 **Next resume step (ask the user for the order first; STOP after each step for its gate and PR):**
-1. [Opus] The next engine follow-up. In the list agreed on 2026-12-15 it is the CIS GCP `ipv4_enabled` item, OPEN in `docs/ROADMAP.md`.
+1. [Opus] The next engine follow-up. ~~In the list agreed on 2026-12-15 it is the CIS GCP `ipv4_enabled` item, OPEN in `docs/ROADMAP.md`.~~ (done — #157, #158, 2026-12-15)
 2. Then N+13's steps 2 to 6, unchanged: the tripwire question in `.claude/agents/security-scan.md`, the `.claude/skills/handoff` link, the oracle refactor (design, then build), and Direction 2.
 
 Start with `npm run context` from `packages/cli/`.
@@ -473,8 +473,33 @@ Start with `npm run context` from `packages/cli/`.
 - After the release-text gate failed some sentences of the 2.5.5 CHANGELOG, they were corrected and not sent through the agents again (stated in #155).
 
 **Next resume step (ask the user for the order first; STOP after each step for its gate and PR):**
-1. [Opus] The CIS GCP `ipv4_enabled` item, OPEN in `docs/ROADMAP.md`, with its own branch and release.
+1. ~~[Opus] The CIS GCP `ipv4_enabled` item, OPEN in `docs/ROADMAP.md`, with its own branch and release.~~ (done — #157, #158, 2026-12-15)
 2. [Opus] The access control list spelling above: read these members in the form IAM has. Not placed in the order yet.
 3. Then N+13's steps 2 to 6, unchanged: the tripwire question in `.claude/agents/security-scan.md`, the `.claude/skills/handoff` link, the oracle refactor (design, then build), and Direction 2.
+
+Start with `npm run context` from `packages/cli/`.
+
+## Session N+16 — 2026-12-15 — the Cloud SQL public-address fix, and 2.5.6 released with it
+
+**Goal:** one engine follow-up, the CIS GCP `ipv4_enabled` item of the ROADMAP, with its gate and PR; then its release the same day, alone, as the user decided.
+
+**Shipped:**
+- **#157 (`0fe51bc`):** `cisGcp`'s rule "Cloud SQL instances must not have a public IPv4 address" is `mustBeFalse(Ipv4Enabled)`, so an instance that leaves the attribute out is a violation, a read replica too. A clone or a point-in-time restore with no `ip_configuration` is could-not-evaluate: the table is `COPIED` in `packages/cli/src/engine/copies.ts`, read by `evalMustBeFalse` in `src/engine/evaluate.ts`. Tests: `src/engine/copies.test.ts`, `src/presets/cis-gcp.test.ts` and the `cis-gcp-smoke` fixture (`bad_default_sql`). The reasons and the provider versions looked at are in `docs/DECISIONS.md`.
+- **#158 (`cc8f7fc`), tag `v2.5.6`:** released to npm (`latest`), the VS Code Marketplace and Open VSX (run 49615698290, all seven jobs passed), all three serving 2.5.6. Checked on the published package: the violating, clean and `cis-gcp-smoke` fixtures (same output as the local build), the CHANGELOG's example (the rule flags both instances; on 2.5.5 it flags neither), the re-run on a pin both ways, and the refusal with `PLUVIAN_NO_REEXEC=1`.
+- **Dogfood on `0fe51bc`:** the same findings as on 2.5.5 (455 violations, 2,305 could-not-evaluate). Its five Cloud SQL instances all take the value from a variable, so the rule was also run on Google's `terraform-docs-samples` (`d280908`, 170 instances): 13 violations before, 141 after, and 11 could-not-evaluate.
+- The other three `denyWhenTrue` rules of the presets (`enable_legacy_abac`, `can_ip_forward`, `admin_enabled`) were checked against the providers' sources and are right: the default is `false`.
+
+**Gotchas:**
+- With an empty npm cache, `npx` can print npm's update notice after pluvian's report, so `tail` shows the notice and not the result. Search the output for `violation(s)` or `passed (`.
+- `npm run check-docs` says STALE while edits to the READMEs are not staged. Stage them and run it again before regenerating anything.
+
+**Deferred / open:**
+- The extension 2.5.6 was not opened in VS Code; the workflow's smoke test ran its bundled engine. To check: install `erkos.pluvian-vscode@2.5.6` and open `demo/`.
+- Two LOW items found on the way, OPEN in `docs/ROADMAP.md`: the SSL rule flags a clone that leaves out `ssl_mode`, and a `dynamic "clone"` that is surely not there can make an instance could-not-evaluate.
+- In both PRs the last corrections to the text were made after the agents' last round and not sent through them again (stated in #157 and #158).
+
+**Next resume step (STOP after each step for its gate and PR):**
+1. [Opus] The access control list spelling (N+15's step 2), OPEN in the GCP public-IAM item of `docs/ROADMAP.md`: read the members of a bucket's access control list in the form IAM has. Its own branch and session. The user has placed it next.
+2. Then N+13's steps 2 to 6, unchanged; ask the user for the order first.
 
 Start with `npm run context` from `packages/cli/`.
