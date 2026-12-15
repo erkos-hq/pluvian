@@ -523,6 +523,31 @@ Start with `npm run context` from `packages/cli/`.
 - N+16's two LOW items (the SSL rule on a clone, and a `dynamic "clone"`) are still OPEN in `docs/ROADMAP.md`.
 
 **Next resume step (ask the user for the order first; STOP after each step for its gate and PR):**
+1. ~~[Opus] The next engine follow-up, in the order agreed with the user: ask them which.~~ (done — #164, #165, 2026-12-15)
+2. Then N+13's steps 2 to 6, unchanged.
+
+Start with `npm run context` from `packages/cli/`.
+
+## Session N+18 — 2026-12-15 — the check of a rule's arguments, and 2.5.8 released with it
+
+**Goal:** one engine follow-up, N+17's step 1: a misspelled enum member in a rule must stop the spec and not run as `undefined` (the `denyLiteral` item in `docs/ROADMAP.md`), with its gate and PR; then its release the same day, alone, as the user decided.
+
+**Shipped:**
+- **#164 (`2abb3e4`):** the builder checks the arguments of each of its methods against one table, `ARGUMENTS` in `packages/cli/src/spec/arguments.ts`, set around the methods once for the class in `src/spec/rule.ts`. `validate()` reports what is wrong as `SpecInvalid`, exit code 2. The VS Code extension counts the rules from 1, and both name the rule by its `.id()`. Tests: `src/spec/arguments.test.ts` (each argument of each method), `src/spec/examples.test.ts` (the `ai-generated` spec loads) and `tests/docs/vocabulary.test.ts` (the enum members that the user docs name). What is refused is in `docs/user/reference/dsl.md`, under "What the builder refuses"; the reasons are in `docs/DECISIONS.md`.
+- **#165 (`3f0ed79`), tag `v2.5.8`:** released to npm (`latest`), the VS Code Marketplace and Open VSX (run 49667971335, all seven jobs passed), all three serving 2.5.8. The CHANGELOG has what `undefined` did in each method up to 2.5.7. Checked on the published package: the violating and clean fixtures, the CHANGELOG's example (exit 2; on 2.5.7 it passed) and the same rule spelled right (exit 1), the re-run on a pin both ways, and the refusal with `PLUVIAN_NO_REEXEC=1`. The GitHub release and both stores serve the same VSIX. The user did the check of the installed extension in VS Code.
+- **Dogfood on `2abb3e4`:** the same findings as on 2.5.7 (455 violations, 2,305 could-not-evaluate). The presets have no such argument, so it shows that none of their rules is refused, not the fix.
+
+**Gotchas:**
+- A new method of `RuleBuilder` does not compile until it has a row in `ARGUMENTS`. Give a parameter that takes a few texts only (a direction, an effect) `oneOf(…)`: with `NAME` there, neither the compiler nor the tests see that any text is taken.
+- A removed enum member is a compile error in an editor only. A project that still names it stops with exit code 2 from 2.5.8 on, so the CHANGELOG entry of such a removal has to say so.
+
+**Deferred / open:**
+- Two pages say that the conditions of one rule "AND" and that all must fire (`docs/user/reference/dsl.md:40`, `docs/user/how-to/add-a-custom-rule.md:25`). The engine judges each condition on its own, and one that fires is a violation. A docs fix, its own branch.
+- `.mustHave()`, which the builder does not have, is still in code samples of `.claude/skills/pluvian-spec-authoring/SKILL.md` and `docs/specs/02-spec-dsl.md`.
+- Examples of what a spec that loads can still get wrong are in the 2.5.8 CHANGELOG, under "Before you upgrade".
+- N+16's two LOW items (the SSL rule on a clone, and a `dynamic "clone"`) are still OPEN in `docs/ROADMAP.md`.
+
+**Next resume step (ask the user for the order first; STOP after each step for its gate and PR):**
 1. [Opus] The next engine follow-up, in the order agreed with the user: ask them which.
 2. Then N+13's steps 2 to 6, unchanged.
 

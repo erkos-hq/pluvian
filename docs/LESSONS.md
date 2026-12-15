@@ -1482,3 +1482,12 @@ REST update verbs — the rulesets API is PUT-based.
 - **AVOID:** checking the arguments of a call inside the method. An argument that it does not declare
   never gets there. Both the security and the quality gate found that.
   **KEEP:** one check around all methods, from a table that does not compile without a new one.
+
+## 2026-12-15 — release — read what the old version printed, not only its exit code
+
+- **AVOID:** saying what a published version did from its exit code and one case. The draft of 2.5.8
+  said that a rule with a misspelled effect "reported its violations": exit 0 and a count of 1 fit
+  that, but the output did not say which. It also said that a rule without a port passed everything,
+  and that rule still flagged one for all traffic.
+  **KEEP:** for each row of such a table, install the published version, read its whole output in the
+  text and in JSON, and try more than one shape of Terraform, the broadest one too.
