@@ -1298,3 +1298,25 @@ REST update verbs — the rulesets API is PUT-based.
   here a type the case declares that is named as the rule's type is, all but its last word
   (`namedLike`), withholds the P. Measure what such a sign costs before choosing it (133 of 17,394
   P here; any other type of the provider would have withheld 13,797).
+
+## 2026-12-15 — process — a gate round reviews what changed, not the whole branch again
+
+- **AVOID:** running the full quality and security review on the whole branch in every round. On
+  #149 a round took about 48 minutes, and the gate alone about 14 (the security agent's median,
+  about 100 tool calls), though each round's change was small; every quality failure in rounds 8
+  to 11 was doc wording, read again each round.
+  **KEEP:** after the first full review, review only the change since the last round and whether
+  the last findings are fixed, time-boxed (round 12 took about 5 minutes); write the prose once
+  the code stops changing and review it once; run one full review of the whole branch before the
+  PR. The test agent always runs the whole suite. Measure where the time goes before changing a
+  process: each agent's own transcript gives its start and end.
+
+## 2026-12-15 — process — a disclosure check reads the added text beside what is public
+
+- **AVOID:** checking a change to a public repository for disclosure with keyword searches alone.
+  Delta reviews passed lines that, read beside files already public, said more than the change
+  meant to say; the full read before the PR found them.
+  **KEEP:** before the PR, read every added line as an outside reader would, beside what `main`
+  already shows, and rate each pointer: it names the item, a reader could infer it, or only
+  expert work beside public code finds it. Check what `main` already shows before deciding what a
+  change must not say.

@@ -4,7 +4,7 @@
 >
 > Read this + `docs/ROADMAP.md` + `docs/LESSONS.md` + `AGENTS.md` to resume.
 >
-> **Start here (2026-12-09):** go to "## Session N+11" near the end. 2.5.0 is RELEASED (step 9, 2026-12-09: npm, the VS Code Marketplace and Open VSX); the next step is the plan item beginning "10. [Opus] **NEXT — start here**", and it starts only when the user says so. Everything above Session N+11 is history and partly stale: `gh` IS installed and authenticated; direct pushes to `main` are declined (ruleset `require-ci-on-main`); every change, releases included, lands as a squash-merged PR. Some lines here are very long (one is about 58,000 characters): read this file by line range or with `grep -n`, not whole.
+> **Start here (2026-12-15):** go to "## Session N+13" at the end. ~~**Start here (2026-12-09):** go to "## Session N+11" near the end. 2.5.0 is RELEASED (step 9, 2026-12-09: npm, the VS Code Marketplace and Open VSX); the next step is the plan item beginning "10. [Opus] **NEXT — start here**", and it starts only when the user says so.~~ (superseded 2026-12-15: step 10's corpus labelling is done, #146, #147 and #149; see Session N+13.) Everything above Session N+11 is history and partly stale: `gh` IS installed and authenticated; direct pushes to `main` are declined (ruleset `require-ci-on-main`); every change, releases included, lands as a squash-merged PR. Some lines here are very long (one is about 58,000 characters): read this file by line range or with `grep -n`, not whole.
 
 ## Current state (v1.9.37, 2026-08-05)
 
@@ -351,7 +351,7 @@ Then read `docs/ROADMAP.md` (remaining items + dogfood log) + this file (session
    - **Staging:** stage files by name, never directories and never `git add -A`: `.opencode/`, `.agents/` and `packages/vscode/` each hold an untracked file next to tracked ones (`packages/vscode/icon-preview.html`). Never commit `.zcode/`, `graphify-out/`, `.codegraph/`, `.agents/`, `.opencode/`, `opencode.jsonc`, `skills-lock.json` or the root `erkos-*.html` files.
    - **Semgrep:** run it as `.claude/agents/security-scan.md` now says (explicit packs, metrics off), never `--config auto` locally.
    - **Around the release:** four Dependabot alerts stay open on purpose (`minimatch` 10.2.6 through Stryker and vsce, dev-only; DECISIONS 2026-12-08 — deps), and `npm audit --audit-level=high` exits 0. Renovate opens a "deps: Lock file maintenance" PR on Mondays (the first on 2026-12-14) and other PRs at any time: merge or hold them before the release PR, never inside it; if one bumps a production dependency (`@cdktf/hcl2json`, `jiti`), run the dogfood again. Open questions for the user (DECIDED 2026-12-09, all four done on `ci/supply-chain-hardening`; DECISIONS 2026-12-09 — ci): a Renovate `minimumReleaseAge` cooldown (the security gate's Low on #95); pinning `@vscode/vsce@4.1.1` exactly in `release.yml` and `publisher-verify.yml`, which run it through `npx --yes` with `VSCE_PAT` in scope while it floats within 4.x (as `ovsx` already is pinned); and `ci.yml`'s Semgrep comment (~lines 123–125), which still says CI is "byte-for-byte identical" to the local run (CI uses `--config auto` on `packages/cli/src`; the local gate uses explicit packs on both packages); and passing `--skip-duplicate` to the workflow's `vsce publish` (`packages/vscode/scripts/package.mjs`), so that re-running `publish-extension` after a failed Open VSX step does not fail at the Marketplace step. Decide these outside the release PR. Local branches besides `main`: `chore/audit-fix-oct2`, `docs/launch-posts-v2.4`, `feat/module-following-v0.3.0`, `fix/audit-cross-spawn`, `fix/vsce-warnings` (old), and `feat/2.5.0-candidates` (kept on purpose for 2.5.1); leave them unless the user says otherwise.
-10. [Opus] **NEXT — start here.** Do not start before the user says so. 2.6.0 groundwork: label the corpus with OpenTofu (pinned, checksum-verified, labelling only; hand labels with a reason where it cannot answer); then design Direction 2 on `getExpressionAst` (`docs/RETHINK-BRIEF.md`) and prototype it against the corpus before any gate round. P1, P2, n4 and the general 7d are fixed on it, and so are resources a root never creates (ROADMAP "Resources a root never creates are checked as if created": true/false logic in `count`/`for_each`, a root variable's default never decides, an undecided finding names its condition).
+10. [Opus] ~~**NEXT — start here.**~~ (superseded 2026-12-15: start at Session N+13.) Do not start before the user says so. 2.6.0 groundwork: label the corpus with OpenTofu (pinned, checksum-verified, labelling only; hand labels with a reason where it cannot answer); then design Direction 2 on `getExpressionAst` (`docs/RETHINK-BRIEF.md`) and prototype it against the corpus before any gate round. P1, P2, n4 and the general 7d are fixed on it, and so are resources a root never creates (ROADMAP "Resources a root never creates are checked as if created": true/false logic in `count`/`for_each`, a root variable's default never decides, an undecided finding names its condition). (2026-12-15: the corpus labelling is done, #146, #147 and #149; Direction 2 is not started. See Session N+13.)
 
 Every step: test-first, then the three gate subagents in parallel; commits, pushes, PRs and merges only when the user asks. PRs are squash-merged with the branch deleted (`gh pr merge N --squash --delete-branch`); their bodies use Summary / Evidence / Merge Danger (the `mattpocock-skills:pr` template) and end with the attribution line.
 
@@ -391,4 +391,41 @@ Note: `graphify-out/` (and `.codegraph/`, `.zcode/`) are untracked and NOT gitig
 - For the user to decide: the local branches `feat/2.5.0-candidates` (3 commits not on `main`) and `feat/module-following-v0.3.0` (2).
 
 **Next resume step:**
-- Ask the user what comes next: N+11's step 10 (2.6.0 groundwork, which waits for their word) or the open silent passes in `docs/ROADMAP.md`. Start with `npm run context` from `packages/cli/`.
+- ~~Ask the user what comes next: N+11's step 10 (2.6.0 groundwork, which waits for their word) or the open silent passes in `docs/ROADMAP.md`. Start with `npm run context` from `packages/cli/`.~~ (superseded 2026-12-15: Session N+13 did step 10's corpus labelling; start there.)
+
+## Session N+13 — 2026-12-14→15 — step 10: OpenTofu labels the corpus, and the oracle gives P only where nothing can make it wrong
+
+**Goal:** the first half of N+11's step 10: label the gate corpus with OpenTofu, so the corpus gate judges the engine against OpenTofu's own answer, and make sure no label lets an engine regression through (only a wrong P can).
+
+**Shipped:**
+- **#146 (`4c70e21`, 2026-12-14):** `npm run corpus:label` (in `packages/cli`) labels each corpus case with OpenTofu 1.13.11 and tfcoremock 0.6.0, pinned and checksum-verified, used for labelling only; the corpus gate reads `packages/cli/tests/corpus/fixtures/labels.json`. How it works: `packages/cli/scripts/oracle/README.md`.
+- **#147 (`f86115d`, 2026-12-14):** the oracle reads associations; a rule with nothing to judge passes; `hand-labels.json` labels what the oracle cannot read, each label with its reason.
+- **#149 (`aef4d96`, 2026-12-15):** the oracle gives P only to a rule with nothing to judge (decided before any plan, and withheld beside a type named like the rule's, `namedLike`); every P a plan would give is withheld (`withholdPass`); it refuses what it cannot read as OpenTofu does. `labels.json` (run 26): 19,884 labels, the labels before #149 less 709 P (499 `denyLiteral`, 77 value rules, 133 named like), none gained or changed. DECISIONS' entry "the oracle gives no P from a plan nor beside a type named like the rule's …" (dated 2026-12-14) holds the ten fixes and Not done (a) to (g); LESSONS has the corpus entries of 2026-12-14 and 2026-12-15.
+- **This handoff's PR:** the gate-round process below as a DECISIONS entry and two LESSONS entries (process, 2026-12-15).
+
+**How a gate round runs now (agreed with the user, 2026-12-15; the times were measured from the gate agents' own records):** #149 took 12 gate rounds and a final review; a round took about 48 minutes, mostly the security agent reviewing the whole branch again. From round 12 on (it took about 5 minutes):
+1. After the first full review, the quality and security agents review only the change since the last round, and whether the last findings are fixed, in about 5 minutes; one full review of the whole branch runs before the PR. The test agent always runs the whole suite.
+2. DECISIONS, LESSONS and README prose is written once the code stops changing, and reviewed once.
+3. The oracle run overlaps the gate.
+4. The Not done rule: a security finding fails the round only if it makes a committed label wrong or uses a construct a committed corpus case already has. A gap in shipped engine or preset code gets its own branch. A wrong label that only a construct no committed case has could get goes under Not done in DECISIONS. Tripwire: a PR that adds corpus cases or changes `labels.json` asks whether a new case uses a construct on the Not done list.
+
+**Gotchas:**
+- `npm run corpus:label` takes about 313 s (8 jobs; the machine's 10 cores are busy). Do not edit the oracle's source while it runs.
+- `packages/cli/tests/oracle/tools.test.ts` fails under `--pool=threads` (umask): run the suite the normal way. A helper that breaks code on purpose must pass the test files as separate arguments, or a run with no tests reads as a caught break.
+- CI's Semgrep scans no `tests/` folder, and Semgrep skips a `tests/` folder unless its files are named one by one.
+- `docs/DECISIONS.md` and `docs/LESSONS.md` fail Prettier on `main` too; CI's Prettier check covers `packages/cli` only.
+
+**Deferred / open:**
+- `packages/cli/README.md` has local changes not made in these sessions (code samples in double quotes, a VS Code section): never staged; ask the user.
+- Renovate #148 (eslint 10.17.0) is open.
+- Not done (a) to (g) in that DECISIONS entry ("the oracle gives no P from a plan …"); (a) is the second half of step 10 (Direction 2, `getExpressionAst`).
+
+**Next resume step (ask the user first; STOP after each step for its gate and PR):**
+1. [Opus] Engine follow-ups, in the order agreed with the user (ask them), such as the open silent passes in `docs/ROADMAP.md` (the CIS GCP `ipv4_enabled` item).
+2. [Sonnet] The tripwire question in `.claude/agents/security-scan.md`, its own branch.
+3. [Sonnet] Commit the `.claude/skills/handoff` link (to `.agents/skills/handoff`, so Claude Code finds `/handoff`; made locally 2026-12-15, untracked) and name `.claude/skills/` in AGENTS.md's `/handoff` section, its own branch.
+4. [Opus] Design the oracle refactor: split `labelCase` into screen, plan and judge stages in the engine's `Result` style, with the planner injected.
+5. [Sonnet] Build it, test-first; a byte-identical `labels.json` (19,884 labels) is the safety net. A static relabel then takes seconds instead of 5 minutes, and Not done (d) and (g) close.
+6. [Opus] The second half of step 10: prototype Direction 2 (`getExpressionAst`) against the corpus.
+
+Start with `npm run context` from `packages/cli/`.
