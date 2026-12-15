@@ -30,7 +30,10 @@ afterEach(() => {
 })
 
 /** What the four rules say of these files, or of one `main.tf`. */
-async function judge(files: string | Record<string, string>) {
+const judge = (files: string | Record<string, string>) =>
+  judgeBy(iamRules(), files)
+
+async function judgeBy(rules: Rule[], files: string | Record<string, string>) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-cis-gcp-'))
   made.push(dir)
   const all = typeof files === 'string' ? { 'main.tf': files } : files
@@ -40,7 +43,7 @@ async function judge(files: string | Record<string, string>) {
   }
   const parsed = await parseTf(dir, dir)
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.error))
-  const r = evaluate(iamRules(), parsed.value.resources)
+  const r = evaluate(rules, parsed.value.resources)
   return {
     violations: r.violations.map((v) => `${v.resource}: ${v.detail}`),
     couldNotEvaluate: r.couldNotEvaluate.map(
@@ -828,5 +831,262 @@ describe('cisGcp IAM rules on a binding with no members', () => {
       'google_project_iam_binding.app: role includes "roles/owner"',
     ])
     expect(r.couldNotEvaluate).toHaveLength(2)
+  })
+})
+
+/**
+ * CIS GCP §6.1, as the preset ships it. The provider's default for
+ * `ipv4_enabled` is `true`, and Cloud SQL gives an instance a public address
+ * unless it is told not to, so one that leaves it out is public.
+ */
+describe('cisGcp: no public IPv4 address on a Cloud SQL instance', () => {
+  const IPV4 = 'settings.ip_configuration.ipv4_enabled'
+
+  const sqlRule = (): Rule[] => {
+    const found = cisGcp
+      .map((b, i) => b.validate(i))
+      .flatMap((r) => (r.ok ? [r.value] : []))
+      .filter(
+        (r) =>
+          r.message ===
+          'Cloud SQL instances must not have a public IPv4 address',
+      )
+    if (found.length !== 1) throw new Error(`${found.length} rules, not 1`)
+    return found
+  }
+
+  /** What the rule says of an instance with this body. */
+  const judgeSql = (body: string, rest = '') =>
+    judgeBy(
+      sqlRule(),
+      `
+      resource "google_sql_database_instance" "db" {
+        name             = "orders"
+        database_version = "POSTGRES_16"
+        ${body}
+      }
+      ${rest}`,
+    )
+
+  const PUBLIC = {
+    violations: [`google_sql_database_instance.db: must be false: ${IPV4}`],
+    couldNotEvaluate: [],
+    passed: 0,
+  }
+
+  describe('is a violation', () => {
+    it.each([
+      [
+        'with no ip_configuration',
+        `settings {
+          tier = "db-f1-micro"
+        }`,
+      ],
+      [
+        'with an ip_configuration that leaves it out',
+        `settings {
+          tier = "db-f1-micro"
+          ip_configuration {
+            private_network = "projects/p/global/networks/n"
+            ssl_mode        = "ENCRYPTED_ONLY"
+          }
+        }`,
+      ],
+      [
+        'when it is null, which is left out',
+        `settings {
+          tier = "db-f1-micro"
+          ip_configuration {
+            ipv4_enabled    = null
+            private_network = "projects/p/global/networks/n"
+          }
+        }`,
+      ],
+      [
+        'when it is true',
+        `settings {
+          tier = "db-f1-micro"
+          ip_configuration {
+            ipv4_enabled = true
+          }
+        }`,
+      ],
+      [
+        'on a read replica with no ip_configuration',
+        `master_instance_name = "orders-primary"
+        settings {
+          tier = "db-f1-micro"
+        }`,
+      ],
+      [
+        // Made as any other, then the backup's data is put in it.
+        'on an instance restored from a backup run',
+        `settings {
+          tier = "db-f1-micro"
+        }
+        restore_backup_context {
+          backup_run_id = 1
+        }`,
+      ],
+      [
+        // The provider sends the block with its default after the copy.
+        'on a clone whose ip_configuration leaves it out',
+        `settings {
+          tier = "db-f1-micro"
+          ip_configuration {
+            private_network = "projects/p/global/networks/n"
+          }
+        }
+        clone {
+          source_instance_name = "orders-primary"
+        }`,
+      ],
+    ])('%s', async (_, body) => {
+      expect(await judgeSql(body)).toEqual(PUBLIC)
+    })
+  })
+
+  describe('passes', () => {
+    it.each([
+      ['an instance', ''],
+      ['a read replica', 'master_instance_name = "orders-primary"'],
+      ['a clone', 'clone {\n source_instance_name = "orders-primary"\n}'],
+    ])('%s that says false', async (_, body) => {
+      expect(
+        await judgeSql(`${body}
+        settings {
+          tier = "db-f1-micro"
+          ip_configuration {
+            ipv4_enabled    = false
+            private_network = "projects/p/global/networks/n"
+          }
+        }`),
+      ).toEqual(passes(1))
+    })
+  })
+
+  describe('is could-not-evaluate', () => {
+    const COPY = {
+      violations: [],
+      couldNotEvaluate: [
+        `google_sql_database_instance.db: ${IPV4} is left out: ` +
+          'a clone or a point-in-time restore can take it from its source',
+      ],
+      passed: 0,
+    }
+
+    it.each([
+      [
+        'on a clone with no settings',
+        `clone {
+          source_instance_name = "orders-primary"
+        }`,
+      ],
+      [
+        'on a clone with no ip_configuration in its settings',
+        `settings {
+          tier = "db-f1-micro"
+        }
+        clone {
+          source_instance_name = "orders-primary"
+        }`,
+      ],
+      [
+        'on a point-in-time restore with no ip_configuration',
+        `settings {
+          tier = "db-f1-micro"
+        }
+        point_in_time_restore_context {
+          datasource = "projects/p/locations/l/dataSources/d"
+        }`,
+      ],
+      [
+        'on one that may be a clone',
+        `settings {
+          tier = "db-f1-micro"
+        }
+        dynamic "clone" {
+          for_each = var.source
+          content {
+            source_instance_name = clone.value
+          }
+        }`,
+      ],
+      [
+        'on a clone that may have an ip_configuration',
+        `settings {
+          tier = "db-f1-micro"
+          dynamic "ip_configuration" {
+            for_each = var.networks
+            content {
+              private_network = ip_configuration.value
+            }
+          }
+        }
+        clone {
+          source_instance_name = "orders-primary"
+        }`,
+      ],
+      [
+        'on a clone that may have no settings, with an ip_configuration in them',
+        `dynamic "settings" {
+          for_each = var.networks
+          content {
+            tier = "db-f1-micro"
+            ip_configuration {
+              private_network = settings.value
+            }
+          }
+        }
+        clone {
+          source_instance_name = "orders-primary"
+        }`,
+      ],
+    ])('%s', async (_, body) => {
+      expect(
+        await judgeSql(
+          body,
+          `variable "source" {
+            type = list(string)
+          }
+          variable "networks" {
+            type = list(string)
+          }`,
+        ),
+      ).toEqual(COPY)
+    })
+
+    it('when a variable that is not known sets it', async () => {
+      const r = await judgeSql(
+        `settings {
+          tier = "db-f1-micro"
+          ip_configuration {
+            ipv4_enabled = var.public
+          }
+        }`,
+        'variable "public" {\n type = bool\n}',
+      )
+      expect(r).toEqual({
+        violations: [],
+        couldNotEvaluate: [
+          'google_sql_database_instance.db: attribute is an unresolved reference',
+        ],
+        passed: 0,
+      })
+    })
+  })
+
+  it('is not a clone where the block is made for no element', async () => {
+    expect(
+      await judgeSql(`settings {
+          tier = "db-f1-micro"
+        }
+        dynamic "clone" {
+          for_each = []
+          content {
+            source_instance_name = clone.value
+          }
+        }`),
+    ).toEqual(PUBLIC)
   })
 })

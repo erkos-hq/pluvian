@@ -26,6 +26,17 @@ resource "google_sql_database_instance" "bad_sql" {
   root_password = "hunter2"
 }
 
+# Cloud SQL: no ip_configuration, so a public IPv4 address by default
+resource "google_sql_database_instance" "bad_default_sql" {
+  name             = "bad-default-sql"
+  database_version = "POSTGRES_14"
+  region           = "us-central1"
+
+  settings {
+    tier = "db-f1-micro"
+  }
+}
+
 # GKE: no private nodes, legacy ABAC enabled
 resource "google_container_cluster" "bad_gke" {
   name               = "bad-gke"

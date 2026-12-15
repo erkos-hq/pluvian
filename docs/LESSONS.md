@@ -1418,3 +1418,27 @@ REST update verbs — the rulesets API is PUT-based.
   "every list", a policy "read whole or not at all", "a binding type".
   **KEEP:** mark the words in the text that claim all of something. For each, name what it covers (a
   list of types, one method), or look for the one case outside it and say so.
+
+## 2026-12-15 — dogfood — no change means nothing until the run has judged the shape that changed
+
+- **AVOID:** reading "0 changed" as "no effect on real code". After `cisGcp`'s public-address rule
+  began to flag a Cloud SQL instance that leaves the attribute out, the dogfood run was the same to
+  the last finding: its five instances all take the value from a variable.
+  **KEEP:** count the resources in the run that have the shape the change is about. If there are
+  none, look for public Terraform that has it (Google's own samples gave 128 new violations and the
+  11 copies that needed another verdict).
+
+## 2026-12-15 — cis — a provider's default is in how it makes the resource, not only in its schema
+
+- **AVOID:** taking `Default: true` in the schema as the value of every resource that leaves the
+  attribute out. It holds only where the block around it is written. Without the block the service
+  decides, and a clone takes what its source has.
+  **KEEP:** before a rule goes by a default, read the provider's create function for each way to
+  make the resource (new, replica, clone, restore), and the oldest versions still in use.
+
+## 2026-12-15 — tests — a case for one check must differ from the others in that check only
+
+- **AVOID:** a negative case that differs in two ways. "Another type is left as it was" used another
+  type and another attribute, so the test passed with the check on the type removed. The test gate
+  found it by taking out one check at a time.
+  **KEEP:** for each `&&` of a condition, a case that fails that part and no other.

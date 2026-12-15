@@ -469,7 +469,7 @@ Start with `npm run context` from `packages/cli/`.
 - Prettier reflows a code span broken over two lines in `packages/cli/CHANGELOG.md`, and `format:check` then fails: keep each on one line.
 
 **Deferred / open:**
-- The extension 2.5.5 was not opened in VS Code; the workflow's smoke test ran its bundled engine. To check: install `erkos.pluvian-vscode@2.5.5` and open `demo/`.
+- ~~The extension 2.5.5 was not opened in VS Code; the workflow's smoke test ran its bundled engine. To check: install `erkos.pluvian-vscode@2.5.5` and open `demo/`.~~ Done on 2026-12-15: it works.
 - After the release-text gate failed some sentences of the 2.5.5 CHANGELOG, they were corrected and not sent through the agents again (stated in #155).
 
 **Next resume step (ask the user for the order first; STOP after each step for its gate and PR):**

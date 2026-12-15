@@ -961,6 +961,15 @@ describe('check (end-to-end)', () => {
       // The violating resources must be flagged.
       expect(flagged.has('google_storage_bucket.bad_bucket')).toBe(true)
       expect(flagged.has('google_sql_database_instance.bad_sql')).toBe(true)
+      // Other rules flag them too, so this one by its message.
+      expect(
+        r.value.violations
+          .filter((v) => /must not have a public IPv4/.test(v.message))
+          .map((v) => v.resource),
+      ).toEqual([
+        'google_sql_database_instance.bad_default_sql',
+        'google_sql_database_instance.bad_sql',
+      ])
       expect(flagged.has('google_container_cluster.bad_gke')).toBe(true)
       expect(flagged.has('google_kms_crypto_key.bad_key')).toBe(true)
       expect(flagged.has('google_compute_instance.bad_vm')).toBe(true)

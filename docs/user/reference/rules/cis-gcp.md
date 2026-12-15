@@ -70,7 +70,7 @@ export const spec = [...coreSecurity, ...cisGcp]
 - **Severity:** ✗ block
 - **Resources:** `google_sql_database_instance`
 - **Conditions:**
-  - Deny = true: settings.ip_configuration.ipv4_enabled
+  - Require = false: settings.ip_configuration.ipv4_enabled (absent is the violation)
 - **Message:** Cloud SQL instances must not have a public IPv4 address
 - **Rationale:** CIS GCP §6.1 — no public IP
 - **Framework mapping (derived):** CIS GCP §6.1 — no public IP

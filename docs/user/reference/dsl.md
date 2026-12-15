@@ -85,6 +85,11 @@ a `.tfvars` file is never a violation
 `true`, and `"30"` is `30`. `.mustEqual`, `.mustBeOneOf` and `.denyValue` compare the text: for
 them `"1"` is not `true`.
 
+With `.mustBeFalse(GcpAttribute.Ipv4Enabled)`, a Cloud SQL instance made with a `clone` or a
+`point_in_time_restore_context` block is could-not-evaluate if it has no `ip_configuration` block: it
+can take the setting from its source, which pluvian does not look up. To get a verdict, set
+`ipv4_enabled` on the copy.
+
 With `.denyValue(…)` on `GcpAttribute.Member` or `GcpAttribute.Role`, a rule on `GcpResource.StorageBucketIamMember` or `GcpResource.ProjectIamMember` also judges the same grant written as a binding (`…_iam_binding`) or a policy (`…_iam_policy`). On the member of a bucket, it judges the access control lists too: `google_storage_bucket_access_control`, `google_storage_bucket_acl` and `google_storage_default_object_acl`. These write a member in a form of their own (`group-all@example.com` for `group:all@example.com`), and only `allUsers` and `allAuthenticatedUsers` are the same in both: to deny another member there, name both forms.
 
 `.couldNotEvaluateWhenLeftOut('reason')` applies to the last condition

@@ -33,6 +33,7 @@ import {
 import { canBe, expressionIn, mayBeWritten } from '../hcl/expression'
 import { toBool, toNumber } from '../hcl/scalar'
 import { traceRoot } from '../hcl/trace'
+import { copiedReason } from './copies'
 import { CHILD_SCOPES, PROJECT_KINDS } from './scope'
 import { Effect, AwsResource, Port, Cidr } from '../vocabulary'
 
@@ -792,30 +793,31 @@ const isLiteralFalse = (v: NormalizedValue | undefined): boolean =>
 
 /**
  * Boolean attribute must be explicitly false. Absent counts as a
- * violation — use for attributes whose insecure AWS default is `true`
- * (e.g. EKS `vpc_config.endpoint_public_access`). Unresolved => cannot evaluate.
+ * violation — use for attributes whose insecure provider default is `true`
+ * (e.g. EKS `vpc_config.endpoint_public_access`). Unresolved, or absent where
+ * a copy can take it from its source (`copies.ts`) => cannot evaluate.
  */
 function evalMustBeFalse(
   c: MustBeFalse,
   r: NormalizedResource,
 ): ConditionOutcome {
-  let sawUnknown = false
+  let unknown: string | undefined
   const failing: string[] = []
   for (const attr of c.attrs) {
     const v = r.attributes[attr]
-    if (v?.kind === 'unresolved') {
-      sawUnknown = true
-      continue
-    }
-    if (!isLiteralFalse(v)) failing.push(attr)
+    if (isLiteralFalse(v)) continue
+    const reason =
+      v === undefined
+        ? copiedReason(r, attr)
+        : v.kind === 'unresolved'
+          ? 'attribute is an unresolved reference'
+          : undefined
+    if (reason === undefined) failing.push(attr)
+    else unknown ??= reason
   }
   if (failing.length > 0)
     return { kind: 'violation', detail: `must be false: ${failing.join(', ')}` }
-  if (sawUnknown)
-    return {
-      kind: 'cannotEvaluate',
-      reason: 'attribute is an unresolved reference',
-    }
+  if (unknown !== undefined) return { kind: 'cannotEvaluate', reason: unknown }
   return { kind: 'pass' }
 }
 

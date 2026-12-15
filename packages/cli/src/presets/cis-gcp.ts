@@ -70,7 +70,8 @@ export const cisGcp = [
 
   rule()
     .resource(GcpResource.SqlDatabaseInstance)
-    .denyWhenTrue(GcpAttribute.Ipv4Enabled)
+    // Absent = the provider's default, true: a public address.
+    .mustBeFalse(GcpAttribute.Ipv4Enabled)
     .message('Cloud SQL instances must not have a public IPv4 address')
     .rationale('CIS GCP §6.1 — no public IP'),
 
