@@ -633,3 +633,10 @@ Accepted: `user-…` matches a `user:` and a `serviceAccount:` rule alike, whate
 Not covered: an `entity` that is an email with nothing before it, which 3 of the public directories have and no document lists, or a bare ID: it is compared as it is written. The teams of a project in a canned list (`projectPrivate`): the DSL reference says so. A new bucket has that list by default, also with no resource for it, so a rule on these resources cannot tell whether a team has access. A rule that names a project by its number (`projectOwner:123456`): Google documents the ID only. Such a rule finds that number, is could-not-evaluate on another one, and passes a list that has the project's ID.
 Rejected: IAM's form only (a rule that names the list's form goes silent, or fails to load in a patch release); a pass for a number or an ID (a silent pass of what may be the denied member); an ID only where it has 64 hexadecimal digits.
 Decided by the user (either form; could-not-evaluate for a number and for an ID; the file's text, then IAM's; its own release).
+
+## 2026-12-15 — release — 2.5.7 ships the access control list spelling alone
+Choice: tag 2.5.7 with what is on `main` at `850f1e6`: a `denyValue` of one's own on the member of a bucket finds it as an access control list spells it, and is could-not-evaluate where the list does not show whom it lets in (#160).
+Why: the gap has been public since 2.5.5, with its workaround (name both forms), and its fix is on `main`. It is a patch release: no vocabulary, and a rule does what the DSL reference says.
+Accepted: new could-not-evaluate results, most of all for a rule that denies a team of a project, on each list that has a project's number for that team. The CHANGELOG has the counts, and says that an ignore comment settles one and silences the rule for the whole list. It also lists what can still pass, as the entry of #160 does.
+Dogfood: 455 violations and 2,305 could-not-evaluate, the same findings as on `0fe51bc` (2.5.6's engine). None of the 26 repositories has one of these lists. The baseline is recorded on `850f1e6`.
+Decided by the user (its own release; "merge #160 and start the 2.5.7 release PR").
