@@ -11,35 +11,13 @@
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { importSpecModule, loadSpec } from '../src/spec/load'
-import type { Rule } from '../src/spec/rule'
-import { CORPUS_DIR, LABELS, loadCorpus, specSource } from './corpus-lib'
+import { CORPUS_DIR, LABELS, loadCorpus, rulesBySpec } from './corpus-lib'
 import { labelArgs } from './oracle/args'
 import { eachStep, stopAll } from './oracle/proc'
 import { labelCase, type CaseLabel } from './oracle/run'
 import { ensureTools, removeDownload } from './oracle/tools'
 
 const OUT = path.join(CORPUS_DIR, 'oracle-out')
-
-/** Each spec's validated rules, through the engine's own loader. */
-async function rulesOf(
-  imports: readonly string[],
-  specs: Record<string, string>,
-  work: string,
-): Promise<Map<string, Rule[]>> {
-  const out = new Map<string, Rule[]>()
-  for (const [key, body] of Object.entries(specs)) {
-    if (!/^\w+$/.test(key)) throw new Error(`refusing spec key: ${key}`)
-    const file = path.join(work, `${key}.ts`)
-    fs.writeFileSync(file, specSource(imports, body))
-    const builders = await importSpecModule(file)
-    if (!builders.ok) throw new Error(`spec ${key} does not load`)
-    const rules = loadSpec(builders.value)
-    if (!rules.ok) throw new Error(`spec ${key} is not valid`)
-    out.set(key, rules.value)
-  }
-  return out
-}
 
 /** One case per line, sorted: a change reads as a list of cases. */
 const oneCasePerLine = (entries: ReadonlyMap<string, unknown>): string =>
@@ -82,7 +60,7 @@ async function main(): Promise<number> {
   const results = new Map<string, CaseLabel>()
   const started = Date.now()
   try {
-    const rules = await rulesOf(corpus.imports, corpus.specs, work)
+    const rules = await rulesBySpec(corpus, work)
     let next = 0
     const worker = async () => {
       while (next < cases.length) {

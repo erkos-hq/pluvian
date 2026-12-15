@@ -6,6 +6,8 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { check } from '../src/cli/check'
+import { importSpecModule, loadSpec } from '../src/spec/load'
+import type { Rule } from '../src/spec/rule'
 import {
   checksRun,
   diffVerdicts,
@@ -58,6 +60,28 @@ export function specSource(imports: readonly string[], body: string): string {
   const bad = imports.find((name) => !/^\w+$/.test(name))
   if (bad !== undefined) throw new Error(`refusing import name: ${bad}`)
   return `import { ${imports.join(', ')} } from '@erkos/pluvian'\n${body}`
+}
+
+/**
+ * Each spec's validated rules, by the spec's key, through the engine's own
+ * loader. The spec files are written to `work`.
+ */
+export async function rulesBySpec(
+  { imports, specs }: Pick<Corpus, 'imports' | 'specs'>,
+  work: string,
+): Promise<Map<string, Rule[]>> {
+  const out = new Map<string, Rule[]>()
+  for (const [key, body] of Object.entries(specs)) {
+    if (!/^\w+$/.test(key)) throw new Error(`refusing spec key: ${key}`)
+    const file = path.join(work, `${key}.ts`)
+    fs.writeFileSync(file, specSource(imports, body))
+    const builders = await importSpecModule(file)
+    if (!builders.ok) throw new Error(`spec ${key} does not load`)
+    const rules = loadSpec(builders.value)
+    if (!rules.ok) throw new Error(`spec ${key} is not valid`)
+    out.set(key, rules.value)
+  }
+  return out
 }
 
 /** A case file's full path; the runner's own config is not the case's to set. */

@@ -2,7 +2,14 @@ import { describe, it, expect } from 'vitest'
 import { evaluate } from './evaluate'
 import { Rule } from '../spec/rule'
 import { NormalizedResource } from '../hcl/model'
-import { AwsResource, Port, Cidr, Effect, Tag } from '../vocabulary'
+import {
+  AwsResource,
+  AzureResource,
+  Port,
+  Cidr,
+  Effect,
+  Tag,
+} from '../vocabulary'
 
 const denySsh: Rule = {
   id: 'no-public-ssh',
@@ -72,6 +79,57 @@ describe('evaluate — which rules judge a child resource', () => {
     tags: { kind: 'resolved', keys: [] },
     attributes: {},
   }
+
+  // The separate form of a group's `security_rule` block.
+  const azureRule: NormalizedResource = {
+    ...openSsh,
+    type: AzureResource.NetworkSecurityRule,
+  }
+  const onAzureGroups: Rule = {
+    ...denySsh,
+    target: {
+      kind: 'resource',
+      types: [AzureResource.NetworkSecurityGroup],
+    },
+  }
+
+  it('judges a separate rule of an Azure group by denyIngress', () => {
+    const report = evaluate([onAzureGroups], [azureRule])
+    expect(report.violations.map((v) => v.resource)).toEqual([
+      'azurerm_network_security_rule.ssh',
+    ])
+  })
+
+  it('judges it once in a rule that names both types', () => {
+    const onBoth: Rule = {
+      ...denySsh,
+      target: {
+        kind: 'resource',
+        types: [
+          AzureResource.NetworkSecurityGroup,
+          AzureResource.NetworkSecurityRule,
+        ],
+      },
+    }
+    expect(evaluate([onBoth], [azureRule]).violations).toHaveLength(1)
+  })
+
+  // The engine reads no egress of an Azure rule: a pass here would be one
+  // nothing was checked for.
+  it('does not judge it by denyEgress, nor in a rule on AWS groups', () => {
+    const outbound: Rule = {
+      ...onAzureGroups,
+      conditions: [
+        { kind: 'denyEgress', ports: [Port.SSH], from: [Cidr.Internet] },
+      ],
+    }
+    for (const r of [outbound, denySsh]) {
+      const report = evaluate([r], [azureRule])
+      expect(report.violations).toHaveLength(0)
+      expect(report.couldNotEvaluate).toHaveLength(0)
+      expect(report.passed).toBe(0)
+    }
+  })
 
   it('does not judge it by another condition of a rule on its parent', () => {
     const tagged: Rule = {
