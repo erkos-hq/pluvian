@@ -143,6 +143,66 @@ describe('evaluate (denyValue — compound interpolation with literal text)', ()
     expect(report.couldNotEvaluate).toHaveLength(1)
   })
 
+  // A `%{if …}` is no text of the value: with the condition false, this is
+  // the member alone.
+  it('stays couldNotEvaluate beside a directive', () => {
+    const r = iamMember(
+      unresolved('%{ if var.ana }user:ana%{ endif }${var.member}'),
+    )
+    const report = evaluate([noPublicMember], [r])
+    expect(report.violations).toHaveLength(0)
+    expect(report.couldNotEvaluate).toHaveLength(1)
+    expect(report.passed).toBe(0)
+  })
+
+  // `trimsuffix` gives `Users` here: the first `}` is in a quoted text.
+  it('stays couldNotEvaluate when a quote in the interpolation is escaped', () => {
+    const r = iamMember(unresolved('all${trimsuffix("Users\\"}", "\\"}")}'))
+    const report = evaluate([noPublicMember], [r])
+    expect(report.couldNotEvaluate).toHaveLength(1)
+    expect(report.passed).toBe(0)
+  })
+
+  // Nor is the first `}` the end in a text, a map, a heredoc or a comment.
+  it.each([
+    'all${trimsuffix("Users}", "}")}',
+    'all${{ a = "Users" }.a}',
+    'all${trimsuffix(<<-E\nUsers}\nE\n, var.x)}',
+    'all${/* } */ var.x}',
+    'all${var.x # }\n}',
+    'all${var.x // }\n}',
+  ])('stays couldNotEvaluate for %j', (expr) => {
+    const report = evaluate([noPublicMember], [iamMember(unresolved(expr))])
+    expect(report.couldNotEvaluate).toHaveLength(1)
+    expect(report.passed).toBe(0)
+  })
+
+  // What is not text is kept as its JSON: no text around the `${…}` of one.
+  it('stays couldNotEvaluate for a list or a map', () => {
+    for (const expr of ['["allUsers","${var.a}"]', '{"a":"${var.a}"}']) {
+      const report = evaluate([noPublicMember], [iamMember(unresolved(expr))])
+      expect(report.couldNotEvaluate).toHaveLength(1)
+      expect(report.passed).toBe(0)
+    }
+  })
+
+  it('reads each item of a list in the same way', () => {
+    const list = (...items: NormalizedValue[]): NormalizedResource => ({
+      ...iamMember(lit('')),
+      attributes: {},
+      lists: { member: { kind: 'resolved', items } },
+    })
+    const ruledOut = unresolved('serviceAccount:${var.email}')
+    const all = [
+      list(lit('user:a'), ruledOut),
+      list(lit('user:a'), ruledOut, unresolved('${var.member}')),
+    ]
+    const report = evaluate([noPublicMember], all)
+    expect(report.violations).toHaveLength(0)
+    expect(report.couldNotEvaluate).toHaveLength(1)
+    expect(report.passed).toBe(1)
+  })
+
   it('still flags a literal denylist value (regression)', () => {
     const r = iamMember(lit(IamMember.AllUsers))
     const report = evaluate([noPublicMember], [r])

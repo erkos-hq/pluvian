@@ -41,6 +41,7 @@ import {
   providerRegions,
   mergeProviderRegions,
   buildDataPolicies,
+  buildGcpPolicies,
   buildModuleOutputPolicies,
   ProviderDefaults,
   ProviderRegionMap,
@@ -688,6 +689,10 @@ async function followModules(
             moduleScope,
             grandchildPolicies,
           )
+          const childGcpPolicies = buildGcpPolicies(
+            overridesLast(parsedModule.value),
+            moduleScope,
+          )
 
           // Index the child's `output`s (keyed `<label>.<output>`) so a PARENT
           // resource's `policy = module.<label>.<output>` resolves. Resolves a
@@ -730,6 +735,7 @@ async function followModules(
                 childRegions,
                 childDataPolicies,
                 grandchildPolicies,
+                childGcpPolicies,
               ),
             )
             // Outputs declared in the followed module — normalize with the
@@ -853,6 +859,7 @@ export async function parseTf(
     scope,
     followed.value.moduleOutputPolicies,
   )
+  const gcpPolicies = buildGcpPolicies(overridesLast(parsedFiles.value), scope)
 
   const resources: NormalizedResource[] = []
   const outputs: NormalizedOutput[] = []
@@ -894,6 +901,7 @@ export async function parseTf(
         regions,
         dataPolicies,
         followed.value.moduleOutputPolicies,
+        gcpPolicies,
       ),
     )
     // Ungoverned resources in this root file (type not in vocabulary).

@@ -3,6 +3,7 @@ import {
   AwsResource,
   AzureResource,
   GcpResource,
+  IamMember,
   DataResource,
   AnyResource,
 } from '../vocabulary'
@@ -701,7 +702,7 @@ function resolveValue(
  * own elements are refs) are followed. Used by every ingress extraction site
  * so `cidr_blocks = concat(var.pub, var.priv)` produces one NormalizedValue
  * per cidr (not a single array-valued literal), and for the lists of an
- * `aws_iam_policy_document` (`textsIn`).
+ * `aws_iam_policy_document` and of a GCP grant (`textsIn`).
  */
 function resolveCidrList(
   raws: unknown[],
@@ -2738,7 +2739,7 @@ const policyText = (v: NormalizedValue): PolicyText => {
     : NOT_KNOWN
 }
 
-/** The texts in an argument of a document that is a list. */
+/** The texts in an argument: those of a list, or the one that it is. */
 const textsIn = (
   block: Record<string, unknown>,
   name: string,
@@ -2899,22 +2900,26 @@ const withoutCallersText = (scope: Scope): Scope =>
 const hasBlock = (v: unknown): boolean =>
   Array.isArray(v) ? v.length > 0 : !!v && typeof v === 'object'
 
-/** A `data "aws_iam_policy_document"` block as an override file changes it. */
+/**
+ * The block of a policy document as an override file changes it. `part` is the
+ * name of its blocks: `statement`, or `binding` for a GCP one.
+ */
 function overridden(
   block: Record<string, unknown>,
   by: Record<string, unknown>,
+  part: string,
 ): Record<string, unknown> {
-  const { statement, dynamic, ...rest } = block
-  const { statement: written, dynamic: made, ...given } = by
-  // Its statements, written or made by a `dynamic` block, replace all there
-  // are. In JSON, `"statement": []` is none.
-  const replaces = hasBlock(written) || hasBlock(asObject(made).statement)
+  const { [part]: parts, dynamic, ...rest } = block
+  const { [part]: written, dynamic: made, ...given } = by
+  // Its blocks, written or made by a `dynamic` one, replace all there are. In
+  // JSON, `"statement": []` is none.
+  const replaces = hasBlock(written) || hasBlock(asObject(made)[part])
   return {
     ...rest,
     ...given,
     ...(replaces
-      ? { statement: written, dynamic: made }
-      : { statement, dynamic }),
+      ? { [part]: written, dynamic: made }
+      : { [part]: parts, dynamic }),
   }
 }
 
@@ -2922,6 +2927,28 @@ function overridden(
 export interface ConfigFile {
   readonly parsed: Hcl2JsonRoot
   readonly override: boolean
+}
+
+/**
+ * Each `data` block of this type by its name, as the override files change it,
+ * and the names written twice, which Terraform has an error for, if not in an
+ * override file. `files` has the override files last.
+ */
+function writtenDocuments(
+  files: readonly ConfigFile[],
+  type: string,
+  part: string,
+): { written: Map<string, Record<string, unknown>>; twice: Set<string> } {
+  const written = new Map<string, Record<string, unknown>>()
+  const twice = new Set<string>()
+  for (const { parsed, override } of files)
+    for (const [name, blocks] of Object.entries(parsed.data?.[type] ?? {}))
+      for (const block of blocks.map(asObject)) {
+        const before = written.get(name)
+        if (before && !override) twice.add(name)
+        written.set(name, before ? overridden(before, block, part) : block)
+      }
+  return { written, twice }
 }
 
 /**
@@ -2987,18 +3014,11 @@ export function buildDataPolicies(
   scope: Scope,
   moduleOutputPolicies?: Map<string, PolicyInfo>,
 ): Map<string, PolicyInfo> {
-  const written = new Map<string, Record<string, unknown>>()
-  // Terraform has an error for one written twice, not in an override file.
-  const twice = new Set<string>()
-  for (const { parsed, override } of files)
-    for (const [name, blocks] of Object.entries(
-      parsed.data?.aws_iam_policy_document ?? {},
-    ))
-      for (const block of blocks.map(asObject)) {
-        const before = written.get(name)
-        if (before && !override) twice.add(name)
-        written.set(name, before ? overridden(before, block) : block)
-      }
+  const { written, twice } = writtenDocuments(
+    files,
+    'aws_iam_policy_document',
+    'statement',
+  )
   const idx = new Map<string, PolicyInfo>()
   if (written.size === 0) return idx
   const own = withoutCallersText(scope)
@@ -3077,6 +3097,28 @@ export function buildModuleOutputPolicies(
 }
 
 /**
+ * The JSON object that a text is: written out (a heredoc, an inline string), or
+ * a `jsonencode(<HCL literal>)`. Undefined for any other, as a `var.x`, and for
+ * `null`, a number or a list, which are no policy.
+ */
+function objectFromText(raw: string): object | undefined {
+  let doc: unknown
+  if (raw.includes('${')) {
+    const inner = jsonencodeInner(raw)
+    doc = inner === null ? UNRESOLVED : parseHclValue(inner)
+  } else {
+    if (!hasWholeDirectives(raw)) return undefined
+    try {
+      doc = JSON.parse(raw)
+    } catch {
+      return undefined
+    }
+    if (hasNameTwice(raw)) return undefined
+  }
+  return doc && typeof doc === 'object' && !Array.isArray(doc) ? doc : undefined
+}
+
+/**
  * The policy that a text is. A literal JSON document (heredoc/inline string) OR
  * a `jsonencode(<HCL literal>)` expression is parsed into statements. So is a
  * reference to a `data "aws_iam_policy_document"` of the same module, or to an
@@ -3102,28 +3144,8 @@ function policyFromText(
       }
     )
 
-  let doc: unknown
-  if (raw.includes('${')) {
-    // Try jsonencode(<HCL literal>); fall back to unresolved for var/local/other.
-    const inner = jsonencodeInner(raw)
-    if (inner === null) return { kind: 'unresolved' }
-    const parsed = parseHclValue(inner)
-    if (parsed === UNRESOLVED) return { kind: 'unresolved' }
-    doc = parsed
-  } else {
-    // Literal JSON (heredoc / inline string).
-    if (!hasWholeDirectives(raw)) return { kind: 'unresolved' }
-    try {
-      doc = JSON.parse(raw)
-    } catch {
-      return { kind: 'unresolved' }
-    }
-    if (hasNameTwice(raw)) return { kind: 'unresolved' }
-  }
-  // `null`, a number or a list is no policy.
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc))
-    return { kind: 'unresolved' }
-
+  const doc = objectFromText(raw)
+  if (!doc) return { kind: 'unresolved' }
   const [list, ...more] = under(doc, 'statement')
   if (more.length > 0) return { kind: 'unresolved' }
   // One statement, a list of them, or none.
@@ -3135,6 +3157,203 @@ function policyFromText(
         statements: statements.map((s) => jsonStatement(s, reread)),
       }
 }
+
+/** Whom a GCP policy lets in, and with which role. */
+export type Grants = Readonly<Record<'member' | 'role', PolicyText[]>>
+
+const UNKNOWN_GRANTS: Grants = { member: [NOT_KNOWN], role: [NOT_KNOWN] }
+
+/**
+ * What bindings grant. Each says who all the members of its role are, so one
+ * with none gives the role to no one: it takes it away.
+ */
+const grantsOfBindings = (
+  bindings: readonly { members: PolicyText[]; role: PolicyText[] }[],
+): Grants => ({
+  member: bindings.flatMap((b) => b.members),
+  role: bindings.flatMap((b) => (b.members.length > 0 ? b.role : [])),
+})
+
+/**
+ * The texts in an argument of a grant. Each is the whole of a member, a role or
+ * a list's name, or not known: whoever reads one goes by the text around its
+ * `${…}`, and for what is no text (a list in a list, a map) that is JSON.
+ *
+ * As `textsIn`, and it reads the list that an element of a `for_each` has too
+ * (`each.value.members`). In a module, that list may be of the caller, who has
+ * other variables: a `${…}` in it stays as it is written.
+ */
+function grantTexts(
+  block: Record<string, unknown>,
+  name: string,
+  scope: Scope,
+): PolicyText[] {
+  const field = EACH_VALUE_FIELD.exec(String(block[name]))?.[1]
+  const held = field && asObject(scope.get('each.value'))[field]
+  const texts = Array.isArray(held)
+    ? held.map((item) =>
+        policyText(
+          scope.has(ROOT_SCOPE) ? strictly(item, scope) : toValue(item),
+        ),
+      )
+    : textsIn(block, name, scope)
+  return texts.map((text) =>
+    typeof text !== 'string' && /^[[{]/.test(text.expr) ? NOT_KNOWN : text,
+  )
+}
+
+/** The same for an argument that has to be there: not known if it is not. */
+const textsGiven = (
+  block: Record<string, unknown>,
+  name: string,
+  scope: Scope,
+): PolicyText[] =>
+  Object.hasOwn(block, name) && block[name] !== null
+    ? grantTexts(block, name, scope)
+    : [NOT_KNOWN]
+
+/**
+ * The cross-file index of `data "google_iam_policy"` documents, as
+ * `buildDataPolicies` is of those of AWS: the name of each → what it grants.
+ */
+export function buildGcpPolicies(
+  files: readonly ConfigFile[],
+  outer: Scope,
+): Map<string, Grants> {
+  const { written, twice } = writtenDocuments(
+    files,
+    'google_iam_policy',
+    'binding',
+  )
+  const grantsIn = (block: Record<string, unknown>): Grants => {
+    // The elements of its own `for_each` are not those of a module call around it.
+    const scope = block.for_each === undefined ? outer : withoutIteration(outer)
+    return grantsOfBindings(
+      ruleBlocks(block, 'binding', scope, () => true).map(
+        ({ content, maybe }) => {
+          const texts = (name: string) => {
+            const given = textsGiven(content, name, scope)
+            return maybe ? given.map(perhaps) : given
+          }
+          return { members: texts('members'), role: texts('role') }
+        },
+      ),
+    )
+  }
+  return new Map(
+    [...written].map(([name, block]) => [
+      name,
+      twice.has(name) ? UNKNOWN_GRANTS : grantsIn(block),
+    ]),
+  )
+}
+
+/** A reference to a `data "google_iam_policy"`, or to an instance of one. */
+const GCP_POLICY_REF =
+  /^\$\{data\.google_iam_policy\.([A-Za-z0-9_-]+)(?:\[[^\]*]+\])?\.policy_data\}$/
+
+const isListOfObjects = (v: unknown): v is object[] =>
+  Array.isArray(v) &&
+  v.every((o) => !!o && typeof o === 'object' && !Array.isArray(o))
+
+/** What a `policy_data` grants: a document's, or that of JSON. */
+function gcpPolicyGrants(
+  raw: unknown,
+  documents: Map<string, Grants> | undefined,
+): Grants {
+  if (typeof raw !== 'string') return UNKNOWN_GRANTS
+  const name = GCP_POLICY_REF.exec(raw)?.[1]
+  if (name) return documents?.get(name) ?? UNKNOWN_GRANTS
+  const policy = objectFromText(raw)
+  const [bindings = [], ...more] = under(policy, 'bindings')
+  // Of two names that differ only in capital letters, it is not known which counts.
+  if (!policy || more.length > 0 || !isListOfObjects(bindings))
+    return UNKNOWN_GRANTS
+  if ([policy, ...bindings].some(hasUnknownName)) return UNKNOWN_GRANTS
+  return grantsOfBindings(
+    bindings.map((binding) => {
+      const texts = (name: string) => {
+        const [value, ...others] = under(binding, name)
+        const given: unknown[] = [value ?? []].flat()
+        return others.length > 0 || given.some((v) => typeof v === 'object')
+          ? [NOT_KNOWN]
+          : textsOf(given)
+      }
+      return { members: texts('members'), role: texts('role') }
+    }),
+  )
+}
+
+/** Which of the public members each canned list of Cloud Storage lets in. */
+const CANNED_ACL = new Map<string, readonly PolicyText[]>([
+  ['', []], // as if it was left out
+  ['private', []],
+  ['projectPrivate', []],
+  ['bucketOwnerRead', []],
+  ['bucketOwnerFullControl', []],
+  ['authenticatedRead', [IamMember.AllAuthenticatedUsers]],
+  ['publicRead', [IamMember.AllUsers]],
+  ['publicReadWrite', [IamMember.AllUsers]],
+])
+
+/** The entity of a `ROLE:entity` text. */
+function entityIn(pair: PolicyText): PolicyText {
+  if (typeof pair === 'string') return pair.slice(pair.indexOf(':') + 1)
+  // Only a `:` outside of a `${…}` is known to be that one.
+  const after = /^[^:$%{}]*:([^]*)$/.exec(pair.expr)?.[1]
+  if (after !== undefined) return { kind: 'unresolved', expr: after }
+  return /\}:([^:$%{}]*)$/.exec(pair.expr)?.[1] ?? NOT_KNOWN
+}
+
+/**
+ * What a GCP resource grants (`NormalizedResource.grants`), if it is one that
+ * says it in other words than an `_iam_member` does.
+ */
+function grantsOf(
+  type: string,
+  block: Record<string, unknown>,
+  scope: Scope,
+  documents: Map<string, Grants> | undefined,
+): Partial<Grants> | undefined {
+  const entities = () => grantTexts(block, 'role_entity', scope).map(entityIn)
+  const canned = (name: string) =>
+    grantTexts(block, name, scope).flatMap((acl): readonly PolicyText[] =>
+      // The text of one that is not known is part of its name, not of a member.
+      typeof acl === 'string'
+        ? (CANNED_ACL.get(acl) ?? [NOT_KNOWN])
+        : [NOT_KNOWN],
+    )
+  switch (type) {
+    case GcpResource.StorageBucketIamBinding:
+    case GcpResource.ProjectIamBinding:
+      return grantsOfBindings([
+        {
+          members: textsGiven(block, 'members', scope),
+          role: textsGiven(block, 'role', scope),
+        },
+      ])
+    case GcpResource.StorageBucketIamPolicy:
+    case GcpResource.ProjectIamPolicy:
+      return gcpPolicyGrants(block.policy_data, documents)
+    case GcpResource.StorageBucketAccessControl:
+      return { member: textsGiven(block, 'entity', scope) }
+    case GcpResource.StorageBucketAcl:
+      return {
+        member: [
+          ...entities(),
+          ...canned('predefined_acl'),
+          ...canned('default_acl'),
+        ],
+      }
+    case GcpResource.StorageDefaultObjectAcl:
+      return { member: entities() }
+    default:
+      return undefined
+  }
+}
+
+const textValue = (text: PolicyText): NormalizedValue =>
+  typeof text === 'string' ? { kind: 'literal', value: text } : text
 
 /** A policy that is there, and not known. */
 const UNKNOWN_POLICY: PolicyInfo = { kind: 'unresolved' }
@@ -3577,8 +3796,10 @@ function normalizeOne(
   providerRegion?: NormalizedValue,
   dataPolicies?: Map<string, PolicyInfo>,
   moduleOutputPolicies?: Map<string, PolicyInfo>,
+  gcpPolicies?: Map<string, Grants>,
 ): NormalizedResource {
   const extracted = extractAttrs(block, scope)
+  const grants = block && grantsOf(type, block, scope, gcpPolicies)
   const without = withoutFiles(scope)
   return {
     type: type as AnyResource,
@@ -3597,6 +3818,14 @@ function normalizeOne(
     tags: tagsOf(type, block, scope, pd),
     attributes: extracted.attributes,
     lists: extracted.lists,
+    ...(grants && {
+      grants: Object.fromEntries(
+        Object.entries(grants).map(([name, texts]) => [
+          name,
+          texts.map(textValue),
+        ]),
+      ),
+    }),
     ...(without && {
       withoutFiles: leftWithout(extracted, extractAttrs(block, without)),
     }),
@@ -3671,6 +3900,9 @@ export function normalize(
    *  child's parsed statements. Built by `followModules` (direct-child outputs
    *  only). */
   moduleOutputPolicies?: Map<string, PolicyInfo>,
+  /** What each `data.google_iam_policy.<name>` of the directory grants
+   *  (`buildGcpPolicies`), for the resources that use one. */
+  gcpPolicies?: Map<string, Grants>,
 ): NormalizedResource[] {
   const out: NormalizedResource[] = []
   const lineOf = lineFinder(source)
@@ -3752,6 +3984,7 @@ export function normalize(
                   regionFor(aliasFor(type, block)),
                   dataPolicies,
                   moduleOutputPolicies,
+                  gcpPolicies,
                 ),
               )
             }
@@ -3775,6 +4008,7 @@ export function normalize(
             regionFor(aliasFor(type, block)),
             dataPolicies,
             moduleOutputPolicies,
+            gcpPolicies,
           ),
         )
         continue
@@ -3821,6 +4055,7 @@ export function normalize(
             regionFor(aliasFor(type, block)),
             dataPolicies,
             moduleOutputPolicies,
+            gcpPolicies,
           ),
         )
       }
@@ -3859,6 +4094,7 @@ export function normalize(
           regionFor(aliasFor(dataType, block)),
           dataPolicies,
           moduleOutputPolicies,
+          gcpPolicies,
         ),
       )
     }

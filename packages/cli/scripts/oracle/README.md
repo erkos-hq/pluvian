@@ -159,9 +159,10 @@ which reads the engine's own `src/engine/scope.ts`). A condition on the
 project (outputs, variables, settings, module calls, a resource required
 anywhere) may fail without one. A rule on security groups or buckets judges
 the separate resources that replace their blocks too
-(`aws_vpc_security_group_ingress_rule`, `aws_s3_bucket_acl` and the like): a
-case that declares one leaves the rule without a label, since the oracle
-does not read them. The oracle takes these children from the engine's own
+(`aws_vpc_security_group_ingress_rule`, `aws_s3_bucket_acl` and the like), and
+one on a GCP `_iam_member` the other ways to write the same grant
+(`google_project_iam_binding` and the like): a case that declares one leaves
+the rule without a label, since the oracle does not read them. The oracle takes these children from the engine's own
 table, so it adds a sign of its own as well: a case that declares a type
 named as one of the rule's types is, all but its last word
 (`aws_s3_bucket_policy` like `aws_s3_bucket`, by `aws_s3_`), leaves the rule

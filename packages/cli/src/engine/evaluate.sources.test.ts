@@ -1,10 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import { evaluate } from './evaluate'
-import { Rule } from '../spec/rule'
+import { Condition, Rule } from '../spec/rule'
 import { NormalizedResource } from '../hcl/model'
 import {
   AwsResource,
   AzureResource,
+  GcpAttribute,
+  GcpResource,
+  IamMember,
   Port,
   Cidr,
   Effect,
@@ -154,5 +157,88 @@ describe('evaluate — which rules judge a child resource', () => {
     expect(report.violations).toHaveLength(0)
     expect(report.couldNotEvaluate).toHaveLength(0)
     expect(report.passed).toBe(0)
+  })
+})
+
+// Ways to write a GCP grant: an `_iam_member` and the resources that say the
+// same in other words.
+describe('evaluate — which rules judge another way to write a grant', () => {
+  const made = (
+    type: GcpResource,
+    said: Partial<NormalizedResource>,
+  ): NormalizedResource => ({
+    type,
+    name: 'x',
+    file: 'main.tf',
+    line: 1,
+    ingress: [],
+    tags: { kind: 'resolved', keys: [] },
+    attributes: {},
+    ...said,
+  })
+  const lit = (value: string) => ({ kind: 'literal' as const, value })
+  const binding = made(GcpResource.StorageBucketIamBinding, {
+    grants: { member: [lit(IamMember.AllUsers)], role: [lit('roles/owner')] },
+  })
+  const bucketAcl = made(GcpResource.StorageBucketAccessControl, {
+    attributes: { role: lit('OWNER') },
+    grants: { member: [lit(IamMember.AllUsers)] },
+  })
+  const onMembers = (condition: Condition, ...types: GcpResource[]): Rule => ({
+    id: 'r',
+    target: {
+      kind: 'resource',
+      types: [GcpResource.StorageBucketIamMember, ...types],
+    },
+    conditions: [condition],
+    effect: Effect.Block,
+    message: 'm',
+  })
+  const deny = (attr: GcpAttribute, value: string): Condition => ({
+    kind: 'denyValue',
+    attr,
+    values: [value],
+  })
+  const said = (r: Rule, resource: NormalizedResource) => {
+    const report = evaluate([r], [resource])
+    return [
+      report.violations.length,
+      report.couldNotEvaluate.length,
+      report.passed,
+    ]
+  }
+
+  it('judges its member and its role by denyValue', () => {
+    const everyone = deny(GcpAttribute.Member, IamMember.AllUsers)
+    expect(said(onMembers(everyone), binding)).toEqual([1, 0, 0])
+    expect(said(onMembers(everyone), bucketAcl)).toEqual([1, 0, 0])
+    expect(
+      said(onMembers(deny(GcpAttribute.Role, 'roles/owner')), binding),
+    ).toEqual([1, 0, 0])
+  })
+
+  it('judges it once in a rule that names both types', () => {
+    const both = onMembers(
+      deny(GcpAttribute.Member, IamMember.AllUsers),
+      GcpResource.StorageBucketIamBinding,
+    )
+    expect(said(both, binding)).toEqual([1, 0, 0])
+  })
+
+  // A pass here would be one nothing was checked for.
+  it('does not judge it by what it does not say', () => {
+    const notJudged: [Rule, NormalizedResource][] = [
+      // The roles of an access control list are others.
+      [onMembers(deny(GcpAttribute.Role, 'OWNER')), bucketAcl],
+      [onMembers(deny(GcpAttribute.SpecialGroup, 'allUsers')), binding],
+      [onMembers({ kind: 'mustBeSet', attrs: [GcpAttribute.Member] }), binding],
+      // A grant on a project is none on a bucket.
+      [
+        onMembers(deny(GcpAttribute.Member, IamMember.AllUsers)),
+        { ...binding, type: GcpResource.ProjectIamBinding },
+      ],
+    ]
+    for (const [r, resource] of notJudged)
+      expect(said(r, resource)).toEqual([0, 0, 0])
   })
 })
