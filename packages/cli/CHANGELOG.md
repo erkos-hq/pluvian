@@ -9,6 +9,111 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.5.5
+
+A correctness release of one fix: `cisGcp`'s four IAM rules, against public members and the Owner
+and Editor roles, now also judge such a grant on a bucket or a project written as a binding or a
+policy, and a bucket's access control lists (the seven resources listed below). No violation of a
+shipped preset goes away, and new ones may appear: read **Before you upgrade** if you have any of
+these. No DSL vocabulary is added; the engine API, the report types and the `--format json`
+`schemaVersion` (1) are unchanged. On the 26 public repositories pluvian is measured on
+(`coreSecurity` and the cloud's CIS preset), no violation changed, and 18 more checks could not be
+evaluated.
+
+### Fixed — a GCP grant written as a binding, a policy or an access control list was not checked
+
+`cisGcp`'s IAM rules are on `google_storage_bucket_iam_member` and `google_project_iam_member`, and
+judged only those two. The resources listed below, which can grant the same access, were not checked
+at all, so both of these passed, with no violation and no "could not evaluate". Each is a violation
+now:
+
+```hcl
+resource "google_storage_bucket_iam_binding" "site" {
+  bucket  = "site"
+  role    = "roles/storage.objectViewer"
+  members = ["allUsers"]
+}
+
+resource "google_project_iam_policy" "app" {
+  project     = "app"
+  policy_data = data.google_iam_policy.app.policy_data
+}
+
+data "google_iam_policy" "app" {
+  binding {
+    role    = "roles/owner"
+    members = ["user:ana@example.com"]
+  }
+}
+```
+
+The rules on who the member is (`allUsers`, `allAuthenticatedUsers`) and those on the role (Owner,
+Editor) now also judge:
+
+- `google_storage_bucket_iam_binding` and `google_project_iam_binding`;
+- `google_storage_bucket_iam_policy` and `google_project_iam_policy`, whose policy is read from a
+  `data "google_iam_policy"` of the same module, or from JSON.
+
+Those on who the member is also judge a bucket's access control lists, whose roles are not IAM roles:
+
+- `google_storage_bucket_access_control`;
+- `google_storage_bucket_acl`, with its canned lists (`predefined_acl = "publicRead"` lets in
+  `allUsers`);
+- `google_storage_default_object_acl`.
+
+It reaches a rule of your own with `.denyValue(GcpAttribute.Member, …)` or
+`.denyValue(GcpAttribute.Role, …)` on `GcpResource.StorageBucketIamMember` or
+`GcpResource.ProjectIamMember` too. An access control list writes a member in a form of its own,
+though: `group-all@example.com` for `group:all@example.com`, and `user-…` and `domain-…` in the same
+way. Only `allUsers` and `allAuthenticatedUsers` are the same in both. To deny another member there,
+name both forms, or the list passes:
+`.denyValue(GcpAttribute.Member, 'group:all@example.com', 'group-all@example.com')`.
+
+A finding names the resource that grants the access, and reads `member includes "allUsers"`. A
+`data "google_iam_policy"` is still listed as not governed: the finding is on the resource that uses
+it.
+
+### Changed — `.denyValue(…)` reads the text around a `${…}` with more care, and in lists too
+
+- In a list, an item that cannot be one of the denied values because of the text around its `${…}`
+  now passes, as a single value already did: `"serviceAccount:${var.name}"` cannot be `allUsers`. It
+  was "could not evaluate". This holds for every list that `.denyValue(…)` reads, such as the `access`
+  blocks of a BigQuery dataset. An item with more than one `${…}` is still "could not evaluate".
+- A value with a `${…}` is "could not evaluate", and no longer passes, where the text around it may
+  not be the value's own: with a `%{…}` directive in the same text, or where the first `}` may not be
+  the end of the `${…}`.
+
+**Before you upgrade:**
+
+- **New violations.** The four rules block, so a project that passed may now fail. An Owner or Editor
+  role in a binding, or in a `binding` block of a `data "google_iam_policy"`, is a violation also
+  where its members are not known.
+- **New "could not evaluate".** Members, a role, a policy or a list that comes from a variable with no
+  default, or from another value pluvian cannot resolve, is "could not evaluate". In a policy written
+  as JSON, one `${…}` or reference makes all of it so, also the bindings that are written out. In a
+  `dynamic "binding"` that may not be there, a member or a role written out is "could not evaluate"
+  even if it is harmless.
+- **More checks.** With `cisGcp`, each binding and policy counts as four more checks, and each access
+  control list as two (for each instance, with `count` or `for_each`).
+- **No members, no grant.** A binding with `members = []` gives its role to no one, so it passes.
+- **What can still pass, and should not.** In the `member` or `role` of an `_iam_member`, a `%{…}`
+  directive in a text with no `${…}`, or a `? :` inside a longer text, is still read as plain text. In
+  any of these resources, a text that a module's caller builds from a variable may be read with the
+  module's own variable of that name. Both are open in `docs/ROADMAP.md` ("Template directives and
+  escapes" and "Compound module-call arguments in the caller's scope").
+- **A rule of your own on a binding itself**, `GcpResource.ProjectIamBinding` or
+  `GcpResource.StorageBucketIamBinding` with `.denyValue(GcpAttribute.Role, PrimitiveRole.Owner)`, now
+  goes by what the binding grants. Its finding reads `role includes "roles/owner"`, where it read
+  `role is "roles/owner"`. It passes with `members = []`, or with a variable whose default is `[]`,
+  where it was a violation: pluvian does not read `-var`, `-var-file` or `TF_VAR_*`, so a list given
+  only there is not seen.
+- **To accept a grant**, write `# pluvian:ignore <ruleId>: <reason>` above the resource the finding
+  names, with the `ruleId` that `--format json` shows. For a policy, that is the resource with the
+  `policy_data`, not the `data` block. These rules have no id of their own, so it is `rule-<N>`, their
+  place in your spec: it changes if you add or move rules before them.
+- **Until you upgrade**, a rule of your own like that one finds the role of a binding. Nothing in
+  2.5.4 finds the members of a binding, or what a policy or an access control list grants.
+
 ## 2.5.4
 
 A correctness release of one fix: `cisAzure`'s rule against SSH and RDP open to the internet now
