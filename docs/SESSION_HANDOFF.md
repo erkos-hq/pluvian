@@ -518,7 +518,7 @@ Start with `npm run context` from `packages/cli/`.
 - A new kind of member goes in `KINDS` (`entities.ts`) with its spelling in a list; the table in `dsl.md` is written by hand and needs the same line.
 
 **Deferred / open:**
-- The extension 2.5.7 was not opened in VS Code; the workflow's smoke test ran its bundled engine. To check: install `erkos.pluvian-vscode@2.5.7` and open `demo/`.
+- ~~The extension 2.5.7 was not opened in VS Code; the workflow's smoke test ran its bundled engine. To check: install `erkos.pluvian-vscode@2.5.7` and open `demo/`.~~ Done on 2026-12-15: it works.
 - What a rule on a bucket's member can still pass is listed in the 2.5.7 CHANGELOG, under "What can still pass, and should not": a canned list such as `projectPrivate`, an email or ID with nothing before it, and a rule that names a project by its number.
 - N+16's two LOW items (the SSL rule on a clone, and a `dynamic "clone"`) are still OPEN in `docs/ROADMAP.md`.
 
