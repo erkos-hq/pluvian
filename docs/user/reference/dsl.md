@@ -37,7 +37,7 @@ export const spec = [
 | `.region(r1, r2, …)`                       | Scope to provider regions.                                                  | optional                     |
 | `.approvers(a1, a2, …)`                    | Who signs off (for `require_approval`).                                     | optional                     |
 
-Multiple conditions on one rule **AND** — all must fire to violate.
+A rule can have several conditions. Each one is judged on its own, and **one that fires is enough** for a violation: `.mustBeTrue(A).denyWhenTrue(B)` reports a resource that fails either of them, and one that fails both is reported twice. A rule cannot say "only if both".
 
 ### What the builder refuses
 
