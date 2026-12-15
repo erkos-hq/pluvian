@@ -316,7 +316,10 @@ function loadSpec(rules: RuleBuilder[]): RuleBuilder[] {
 > first, and `loadSpec` folds those with `combineWithAllErrors` so an
 > invalid spec reports every bad rule at once. The throwing version above
 > is illustrative; see `/docs/specs/06-engine-architecture.md` §"Spec
-> loading" and the ROP rules for the actual contract.
+> loading" and the ROP rules for the actual contract. It also checks what
+> every method was given, as jiti strips the types: the table is
+> `packages/cli/src/spec/arguments.ts`, and a new method does not compile
+> until it is there.
 
 ## Worked example: a realistic starter spec
 

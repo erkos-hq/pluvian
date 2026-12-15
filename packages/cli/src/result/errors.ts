@@ -1,7 +1,11 @@
 /** The failure track: operational failures only (doc 06, Rule 1). */
 
 export interface RuleValidationError {
+  /** Counted from 0; a message for a person counts from 1. */
   readonly ruleIndex: number
+  /** The rule's own `.id()`, if it has a valid one. The problem of an id that
+   *  two rules have goes without it, as it names the id itself. */
+  readonly ruleId?: string
   readonly problem: string
 }
 

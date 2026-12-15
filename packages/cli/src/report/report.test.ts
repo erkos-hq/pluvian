@@ -248,6 +248,10 @@ describe('renderError — text from pluvian.json is data, not a command or a ter
       { kind: 'ConfigNotFound', path: evil },
       { kind: 'ConfigInvalid', path: evil, detail: evil },
       { kind: 'SpecLoadFailed', path: evil, detail: evil },
+      {
+        kind: 'SpecInvalid',
+        errors: [{ ruleIndex: 0, ruleId: evil, problem: 'p' }],
+      },
       { kind: 'SpecInvalid', errors: [{ ruleIndex: 0, problem: evil }] },
       { kind: 'PathNotFound', path: evil },
       { kind: 'NoTerraformFiles', path: evil, subfolders: ['s'], more: false },

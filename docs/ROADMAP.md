@@ -2549,15 +2549,16 @@ How to read them on `main`:
   `toset(local.cidrs)` over references names its instance
   `m[${var.admin_cidr}]`, where Terraform's key is `0.0.0.0/0` — the
   verdict is right (security gate round 20, a07–a08).
-- **A spec attribute that is `undefined` passes `denyLiteral` silently** —
-  OPEN, MEDIUM (pre-existing on `main`; outside 7c, found by the 7c quality
-  gate round 20). jiti strips the spec's types without checking them, so a
-  misspelled enum member (`AwsAttribute.Pasword`) loads as `undefined`, and
-  `denyLiteral(undefined)` passes every resource; `mustBeTrue(undefined)`
-  flags instead. `validate()` (spec 06, the runtime backstop) checks that a
-  rule is complete, not that each condition's attribute is a member of the
-  vocabulary. Fix: reject a condition whose attribute is not a string in
-  `validate()`, as an invalid spec.
+- ✅ **A spec attribute that is `undefined` passes `denyLiteral` silently** —
+  DONE (outside 7c, found by the 7c quality gate round 20). jiti strips the
+  spec's types without checking them, so a misspelled enum member
+  (`AwsAttribute.Pasword`) loaded as `undefined`, and `denyLiteral(undefined)`
+  passed every resource; `mustBeTrue(undefined)` flagged instead. The builder
+  now checks the arguments of each of its methods
+  (`packages/cli/src/spec/arguments.ts`), and `validate()` refuses the rule as
+  an invalid spec (exit code 2). What it refuses is in
+  `docs/user/reference/dsl.md`. A name that is not in the vocabulary is still
+  taken as it is, as a spec may name a type that pluvian does not know.
 - **A value of an object, tuple or `any` type is compared as written** — OPEN,
   MEDIUM (pre-existing on `main`; 7c gates round 21, a01–a17). pluvian applies
   a declared type's conversion for `string`, `number`, `bool` and a list, set

@@ -1469,3 +1469,16 @@ REST update verbs — the rulesets API is PUT-based.
   security gate did.
   **KEEP:** read a rule's values through `String(…)`, as `denyValue` did before, and test a new reader
   with `undefined` in the list.
+
+## 2026-12-15 — spec — a name in our own examples that the vocabulary does not have
+
+- **AVOID:** counting on the compiler for a file it does not read. Release 1.5.2 removed
+  `AzureResource.MysqlServer` and called it a compile error for a spec that names it. `npx` compiles
+  no spec, and neither `npm run typecheck` nor a test read the one in
+  `packages/cli/examples/ai-generated`, which named it until now. Two examples in the user docs named
+  members that do not exist.
+  **KEEP:** load each spec we ship in a test (`src/spec/examples.test.ts`), and check the members that
+  the user docs name (`tests/docs/vocabulary.test.ts`).
+- **AVOID:** checking the arguments of a call inside the method. An argument that it does not declare
+  never gets there. Both the security and the quality gate found that.
+  **KEEP:** one check around all methods, from a table that does not compile without a new one.

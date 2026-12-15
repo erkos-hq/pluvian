@@ -13,6 +13,7 @@ import {
 } from '../vocabulary'
 import { Result, ok, err } from '../result/result'
 import { RuleValidationError } from '../result/errors'
+import { ARGUMENTS, Method, argumentProblems } from './arguments'
 
 export type ResourceTarget =
   | { readonly kind: 'resource'; readonly types: AnyResource[] }
@@ -292,6 +293,21 @@ export class RuleBuilder {
   private _approvers: Approver[] = []
   /** Misuse found while building, reported by `validate()`. */
   private _problems: string[] = []
+
+  // Every method but `validate()` has its arguments checked before it runs, in
+  // one place: none can be without it, and an argument that a method does not
+  // declare is seen.
+  static {
+    for (const name of Object.keys(ARGUMENTS) as Method[]) {
+      const method = this.prototype[name] as (...args: unknown[]) => RuleBuilder
+      Object.defineProperty(this.prototype, name, {
+        value: function (this: RuleBuilder, ...args: unknown[]) {
+          this._problems.push(...argumentProblems(name, args))
+          return method.apply(this, args)
+        },
+      })
+    }
+  }
 
   resource(...types: AnyResource[]): this {
     this._target = { kind: 'resource', types }
@@ -646,14 +662,6 @@ export class RuleBuilder {
    * under `required_providers`.
    */
   denyFloatingProviderVersion(...names: (string & {})[]): this {
-    // One that no provider can have is never in use: the rule would always pass.
-    for (const name of names) {
-      if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(name)) {
-        this._problems.push(
-          `.denyFloatingProviderVersion() needs names as in required_providers, such as "aws" (got "${name}")`,
-        )
-      }
-    }
     this._conditions.push({ kind: 'denyFloatingProviderVersion', names })
     return this
   }
@@ -823,9 +831,13 @@ export class RuleBuilder {
   }
 
   validate(index: number): Result<Rule, RuleValidationError[]> {
+    const STABLE_ID_RE = /^[a-z][a-z0-9-]*$/
+    const authorId = typeof this._id === 'string' ? this._id : undefined
+    const ruleId =
+      authorId && STABLE_ID_RE.test(authorId) ? authorId : undefined
     const problems: RuleValidationError[] = []
     const fail = (problem: string) =>
-      problems.push({ ruleIndex: index, problem })
+      problems.push({ ruleIndex: index, ruleId, problem })
 
     const hasTarget =
       this._target &&
@@ -836,9 +848,7 @@ export class RuleBuilder {
     for (const problem of this._problems) fail(problem)
 
     // Validate author-chosen ID format if set.
-    const STABLE_ID_RE = /^[a-z][a-z0-9-]*$/
-    const authorId = this._id
-    if (authorId && !STABLE_ID_RE.test(authorId))
+    if (authorId && !ruleId)
       fail(`.id() must match [a-z][a-z0-9-]* (got "${authorId}")`)
 
     if (problems.length > 0) return err(problems)

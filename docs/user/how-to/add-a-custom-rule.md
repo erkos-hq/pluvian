@@ -88,9 +88,9 @@ rule()
 rule()
   .resource(GcpResource.SqlDatabaseInstance)
   .mustBeOneOf(
-    GcpAttribute.SqlSslMode,
-    "ENCRYPTED_ONLY",
-    "TRUSTED_CLIENT_CERTIFICATES_ONLY",
+    GcpAttribute.SslMode,
+    SqlSslMode.EncryptedOnly,
+    SqlSslMode.TrustedClientCertRequired,
   )
   .message("Cloud SQL must require encrypted connections");
 ```
@@ -179,7 +179,7 @@ rule()
 // Require a resource to EXIST somewhere in the project (not per-resource — project-wide).
 rule()
   .allResources()
-  .requireResource(AwsResource.AccessAnalyzerAnalyzer)
+  .requireResource(AwsResource.AccessAnalyzer)
   .message("An IAM Access Analyzer must be declared in the project");
 ```
 

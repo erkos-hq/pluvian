@@ -57,7 +57,10 @@ export function describeError(e: EngineError, ctx?: ErrorContext): string {
       return `pluvian: could not load spec (${e.path}): ${e.detail}`
     case 'SpecInvalid':
       return `pluvian: spec is invalid:\n${e.errors
-        .map((x) => `  rule #${x.ruleIndex}: ${x.problem}`)
+        .map(
+          (x) =>
+            `  rule ${x.ruleIndex + 1}${x.ruleId ? ` (${x.ruleId})` : ''}: ${x.problem}`,
+        )
         .join('\n')}`
     case 'PathNotFound':
       return `pluvian: path not found: ${e.path}`

@@ -39,6 +39,26 @@ export const spec = [
 
 Multiple conditions on one rule **AND** — all must fire to violate.
 
+### What the builder refuses
+
+`npx` runs a spec without checking its types, so an error in your editor does not stop it. The builder checks what each method is given instead. If something is wrong, pluvian judges nothing and ends with exit code 2, and the output says what is wrong in each rule:
+
+```text
+✗ spec has invalid rules:
+  rule 2 (no-secrets): .denyLiteral(): argument 1 is undefined. Is an enum member misspelled, or no longer there?
+```
+
+It refuses:
+
+- **`undefined` and `null`.** An enum member that is misspelled, or that a release removed, is `undefined`. Only the direction of `.denyIfReachable(…)` may be `undefined`, which is the same as leaving it out.
+- **A value of another type:** a number where the method takes text, text where it takes a number, or a list as one argument. Write `.resource(A, B)`, not `.resource([A, B])`.
+- **No value where the method takes a list**, as in `.denyIngress()` or `.region()`. Only `.approvers()` may be empty, which is the same as leaving it out.
+- **More arguments than the method has.**
+- **An effect or a direction that does not exist.**
+- **A name that cannot be one:** empty text, or text with the word `undefined` in it, which is what a misspelled member leaves in `` `aws_db_instance.${…}` ``. This goes for types, attributes, tags, regions and the like. An id may have the word in it, but may not be empty. The same goes for a message and for the reason of `.couldNotEvaluateWhenLeftOut(…)`. The values that a condition compares and the text of `.rationale(…)` may be any text.
+
+It does **not** refuse a name that pluvian does not know, as a provider may have a type that the vocabulary does not have yet. So a typo in plain text (`.resource("aws_secuirty_groop")`) matches nothing, and nothing says so. Use the enums.
+
 ## Conditions
 
 Grouped by what they check. The first argument is often a typed enum (`Port`, `AwsAttribute`, `Block`, …) — autocomplete + typo-proof.
@@ -281,7 +301,7 @@ Resource types, attributes, ports, tags, blocks live in typed enums under `@erko
 - `AwsAttribute`, `AzureAttribute`, `GcpAttribute`, `DataAttribute` — the flattened attribute paths.
 - `Port`, `Cidr`, `Tag`, `Acl`, `Block`, `Provisioner`, `LifecycleAttribute`, `Environment`, `Effect`, `Approver`.
 
-A value not in the enum resolves to `undefined` at runtime → the rule fails `validate()` with a clear error. Adding a resource type is an enum member in one place.
+A member that its enum does not have is `undefined` when the spec runs, and a method that is given it refuses it: see [What the builder refuses](#what-the-builder-refuses). Adding a resource type is an enum member in one place.
 
 ## See also
 

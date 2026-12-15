@@ -145,14 +145,18 @@ export const spec = [
         kind: 'SpecInvalid',
         errors: [
           { ruleIndex: 0, problem: 'no message' },
-          { ruleIndex: 3, problem: 'no rationale' },
+          { ruleIndex: 3, ruleId: 'no-ssh', problem: 'no rationale' },
         ],
       },
       ctx,
     )
     expect(item.file).toBe(SPEC)
-    expect(item.message).toContain('no message')
-    expect(item.message).toContain('no rationale')
+    // Counted from 1, as the CLI does, and as `rule-1` is.
+    expect(item.message).toBe(
+      'pluvian: spec is invalid:\n' +
+        '  rule 1: no message\n' +
+        '  rule 4 (no-ssh): no rationale',
+    )
   })
 
   it('invalid rules fall back to pluvian.json when the spec path is unknown', () => {

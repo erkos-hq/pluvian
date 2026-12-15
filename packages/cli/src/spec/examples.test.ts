@@ -20,6 +20,28 @@ const exampleSpec = (name: string) =>
     'spec.ts',
   )
 
+// The AI-generated corpus has its own, which `npm run typecheck` does not cover.
+describe('the ai-generated example — load + validate', () => {
+  it('has only rules the builder takes', async () => {
+    const imported = await importSpecModule(
+      path.join(
+        __dirname,
+        '..',
+        '..',
+        'examples',
+        'ai-generated',
+        '.pluvian',
+        'spec.ts',
+      ),
+    )
+    expect(imported.ok).toBe(true)
+    if (!imported.ok) return
+    expect(imported.value.length).toBeGreaterThan(70)
+    const loaded = loadSpec(imported.value)
+    expect(loaded.ok ? [] : loaded.error).toEqual([])
+  })
+})
+
 describe('example org-profile specs — load + validate', () => {
   it('startup spec loads and validates (coreSecurity + ownership tag)', async () => {
     const imported = await importSpecModule(exampleSpec('startup'))

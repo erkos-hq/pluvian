@@ -261,9 +261,10 @@ Caveats to carry into implementation:
   `tsc --noEmit` on the spec in CI as belt-and-suspenders for a
   governance tool. **Layer 6 `validate()` is the runtime backstop** — a
   bad enum member resolves to `undefined` at runtime rather than a
-  compile error, and `validate()` catches the structural fallout
-  (missing target/message/conditions). This is part of why Layer 6 is
-  non-negotiable even with a loader.
+  compile error, and `validate()` refuses the rule for it, as for a
+  missing target, message or condition
+  (`packages/cli/src/spec/arguments.ts` has what each method takes). This
+  is part of why Layer 6 is non-negotiable even with a loader.
 - **Executing the spec = running the org's own code**, authored in the
   org's own private repo — the same trust model that lets v1 defer WASM
   sandboxing (see `05-future-cloud-layer.md`). No sandbox needed for v1.
@@ -390,7 +391,11 @@ export interface Rule {
   readonly approvers?:   string[]
 }
 
-export interface RuleValidationError { readonly ruleIndex: number; readonly problem: string }
+export interface RuleValidationError {
+  readonly ruleIndex: number     // from 0
+  readonly ruleId?:   string     // the rule's own .id(), if it has a valid one
+  readonly problem:   string
+}
 
 // Refines 02's validate() into ROP form (no throwing across boundaries):
 // on success yields the normalized Rule; on failure ACCUMULATES problems.
