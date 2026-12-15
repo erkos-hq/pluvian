@@ -503,3 +503,27 @@ Start with `npm run context` from `packages/cli/`.
 2. Then N+13's steps 2 to 6, unchanged; ask the user for the order first.
 
 Start with `npm run context` from `packages/cli/`.
+
+## Session N+17 — 2026-12-15 — the access control list spelling, and 2.5.7 released with it
+
+**Goal:** one engine follow-up, N+16's step 1: a rule of one's own that denies a member of a bucket in IAM's form (`group:all@example.com`) must also find it in the bucket's access control lists (`group-all@example.com`), with its gate and PR; then its release the same day, alone, as the user decided.
+
+**Shipped:**
+- **#160 (`850f1e6`):** `denyValue(GcpAttribute.Member, …)` compares each member of a list with the rule's member as written and as a list spells it. The spellings are `KINDS` in `packages/cli/src/engine/entities.ts`; `evalDenyValue` in `src/engine/evaluate.ts` gets them through `entitiesOf`. A project's number, and a user or group by an ID, are could-not-evaluate against the rules they may match. Tests: `src/engine/entities.test.ts` and `src/presets/cis-gcp.test.ts`. The reasons, the sources and what is not covered are in `docs/DECISIONS.md`; the spellings for a spec author are in `docs/user/reference/dsl.md`.
+- **#161 (`50a735b`), tag `v2.5.7`:** released to npm (`latest`), the VS Code Marketplace and Open VSX (run 49634299773, all seven jobs passed), all three serving 2.5.7. Checked on the published package: the violating, clean and `cis-gcp-smoke` fixtures (same output as the local build), the CHANGELOG's example (a violation; on 2.5.6 it passed), the CHANGELOG's workaround for 2.5.6 (it finds what the text says, and passes an ID as the text says), the re-run on a pin both ways, and the refusal with `PLUVIAN_NO_REEXEC=1`.
+- **Dogfood on `850f1e6`:** the same findings as on 2.5.6 (455 violations, 2,305 could-not-evaluate). None of the 26 repositories has one of the three list types, so rules of one's own were also run on 292 directories of public Terraform found by a code search, which have 426 of these resources. The counts per kind of member are in DECISIONS and in the CHANGELOG.
+
+**Gotchas:**
+- `npm run corpus:label` was not run again for this change: `CHILD_SCOPES` is as it was, and no corpus case has one of the three list types. A corpus case that adds one needs it.
+- A new kind of member goes in `KINDS` (`entities.ts`) with its spelling in a list; the table in `dsl.md` is written by hand and needs the same line.
+
+**Deferred / open:**
+- The extension 2.5.7 was not opened in VS Code; the workflow's smoke test ran its bundled engine. To check: install `erkos.pluvian-vscode@2.5.7` and open `demo/`.
+- What a rule on a bucket's member can still pass is listed in the 2.5.7 CHANGELOG, under "What can still pass, and should not": a canned list such as `projectPrivate`, an email or ID with nothing before it, and a rule that names a project by its number.
+- N+16's two LOW items (the SSL rule on a clone, and a `dynamic "clone"`) are still OPEN in `docs/ROADMAP.md`.
+
+**Next resume step (ask the user for the order first; STOP after each step for its gate and PR):**
+1. [Opus] The next engine follow-up, in the order agreed with the user: ask them which.
+2. Then N+13's steps 2 to 6, unchanged.
+
+Start with `npm run context` from `packages/cli/`.
