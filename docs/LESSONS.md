@@ -1399,3 +1399,13 @@ REST update verbs — the rulesets API is PUT-based.
   violation that no fixture had: `terraform-example-foundation` removes the Editor role from a
   project with a binding whose `members` is `[]`. A fixture says what its author thought of; a
   public module says what people write.
+
+## 2026-12-15 — engine — a resource judged under another's names must have its values in the same form too
+
+- **AVOID:** giving a new resource the names an existing rule uses and taking its values as they are.
+  The access control lists of a bucket were read as `member`, and tested with the shipped rules,
+  whose two members are written the same everywhere. IAM writes any other as `group:…`, these lists as
+  `group-…`, so a rule of one's own that denies one counts a pass on the other. Two agents on the
+  release text found it; the three rounds and the full review of the code had not.
+  **KEEP:** when a rule on one resource starts to judge another, test it with a value of each kind the
+  attribute takes, in a rule of one's own, beside the preset's.
