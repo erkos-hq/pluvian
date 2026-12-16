@@ -1563,3 +1563,30 @@ REST update verbs — the rulesets API is PUT-based.
 - **KEEP:** go by where the file is, not by where the program runs. Two drafts of this rule went by the working
   directory: the first missed a job that does `cd terraform`, the second one that runs beside the repository, and
   it also took `/dev/stdout` for a file of the project in a container that starts in `/`.
+
+## 2026-12-16 — tests — a limit that looks too high may be there for CI
+
+- **AVOID:** taking out a raised test limit because the tests are quick on your machine. #176 did, and the `test`
+  job in CI failed at Vitest's 5 seconds: each end-to-end test starts a process that compiles the engine's
+  TypeScript, and a CI runner is slower.
+  **KEEP:** before lowering a limit, look at how long the tests take in the CI log, and write next to the limit why
+  it is there.
+
+## 2026-12-16 — engine — measure a cache where it is used most, and on what users have
+
+- **AVOID:** judging the cost of a cache by one run of the CLI. Without jiti's cache one check took 0.1 seconds
+  more, but the corpus test, with more than 3,000 checks in one process, took over 15 minutes (80 seconds now, with
+  a copy in memory).
+  **KEEP:** before turning a cache off, find the process that uses it most (the corpus test, the editor) and time
+  that one too.
+- **AVOID:** measuring on an example of this repository without looking at what it loads. The spec of
+  `examples/ai-generated` made the engine's TypeScript compile as well, which no user's project does, so the first
+  numbers were too high.
+  **KEEP:** measure the built package on a project as `init` makes it.
+
+## 2026-12-16 — shell — a command that is not there, before a pipe, looks like an answer
+
+- **AVOID:** `timeout 900 gh pr checks … | tail`. macOS has no `timeout`, the pipe gave the exit code of `tail`, and
+  CI was reported as finished while it still ran.
+  **KEEP:** no pipe behind a command whose exit code counts (or `set -o pipefail`), and read the conclusion of each
+  check before saying that CI is green.
