@@ -384,7 +384,7 @@ Note: `graphify-out/` (and `.codegraph/`, `.zcode/`) are untracked and NOT gitig
 **Deferred / blocked:**
 - ~~The user has not yet confirmed 2.5.3 in the editor: `code --install-extension erkos.pluvian-vscode@2.5.3 --force`, open `demo/`, edit a rule's message in `.pluvian/spec.ts`, save; the new message should show without a reload.~~ (done 2026-12-14: the user added and removed approvers in the rules, and the diagnostics on the Terraform code followed each save)
 - `ovsx` 1.5.0 has not published anything yet: the next release's `publish-open-vsx` job is its first run, so read that job's log.
-- The two extension gaps found with #139 (`docs/ROADMAP.md`, OPEN, LOW): "The extension finds projects only when it starts" and "The spec runs inside the extension's process" (stale JSON/CJS/`.mjs` imports, side effects that pile up, jiti's cache in the shared temp folder). jiti's `nativeModules` for the engine is a recorded follow-up (DECISIONS 2026-12-13) that needs a test, for example in `packages/vscode/scripts/smoke.mjs`.
+- The two extension gaps found with #139 (`docs/ROADMAP.md`, OPEN, LOW): "The extension finds projects only when it starts" and "The spec runs inside the extension's process" (stale JSON/CJS/`.mjs` imports, side effects that pile up, ~~jiti's cache in the shared temp folder~~ (done — #176, 2026-12-16)). jiti's `nativeModules` for the engine is a recorded follow-up (DECISIONS 2026-12-13) that needs a test, for example in `packages/vscode/scripts/smoke.mjs`.
 - `coreSecurity`'s IAM wildcard rule on `aws_iam_role` waits for a release that says it adds violations (DECISIONS 2026-12-12).
 - The open silent passes in `docs/ROADMAP.md` (template directives, compound module-call arguments, one `for_each` instance associating every instance, OpenTofu's own files, …): not started.
 - Other test files still leave the odd temp folder (`pluvian-cli-out-*`, `pluvian-iso-test-*`, `pluvian-corpus-*`, `pluvian-documents-*`: about 300 over many runs). Not taken from #142's review: Vitest's `onTestFinished` instead of the list and `afterEach`; one failed delete skips the rest of that test's folders.
@@ -579,5 +579,37 @@ Start with `npm run context` from `packages/cli/`.
 1. ~~[Opus] Show in the report what an ignore comment waived, where and why. Start when the user says so, with the design: it changes the output in the terminal, JSON and SARIF, and the extension.~~ (done, 2026-12-16)
 2. Then the next engine follow-ups, in the order agreed with the user: ask them which.
 3. Then N+13's steps 2 to 6, unchanged.
+
+Start with `npm run context` from `packages/cli/`.
+
+## Session N+20 — 2026-12-16 — the list of waived findings, three security fixes, and 2.6.0 and 2.6.1 released with them
+
+**Goal:** N+19's step 1: the report shows what an ignore comment waived. Then, as the user decided on the way, the follow-ups that its gates found, in a security release of their own.
+
+**Shipped:**
+- **#172 (`ae1d052`):** the report lists what an ignore comment waived, with the reason: in the terminal, in JSON (`waived`) and in SARIF (`runs[].properties.waived`). The exit code does not change. The VS Code extension shows the number in its tooltip and the list in its output channel. The code is in `packages/cli/src/cli/ignores.ts`, `src/report/report.ts` and `packages/vscode/src/project-state.ts`.
+- **#173 (`0ef37cb`), tag `v2.6.0`:** released to npm, the VS Code Marketplace and Open VSX (run 49783684212, all seven jobs passed).
+- **#174 (`97ddd0d`):** text from the repository is no command for a CI runner (`packages/cli/src/report/sanitize.ts`; `tests/integration/printed-text.test.ts` fails if the CLI prints in another way).
+- **#175 (`adb7039`):** the approval file replaces a link that is in its place, and `init` leaves a link alone (`packages/cli/src/cli/approval.ts`, `scaffold.ts`).
+- **#176 (`fcfcb03`):** jiti keeps no copy of the spec on disk (`packages/cli/src/spec/load.ts`); what it made of a file is kept in memory, for one process (`transpile.ts`).
+- **#177 (`0fe6a4a`), tag `v2.6.1`:** released to the same three places (run 49813592545, all seven jobs passed), all three serving 2.6.1, npm as `latest`. Checked on the published package: the violating and clean fixtures, the three fixes, the re-run on a pin both ways, and the refusal with `PLUVIAN_NO_REEXEC=1`. Its `dist/` and the extension's engine are the same as a build of the tag, and the GitHub release and Open VSX serve the same VSIX.
+- **Dogfood on `ae1d052` and `fcfcb03`:** the same findings as on 2.5.9 (455 violations, 2,305 could-not-evaluate).
+
+The reasons for each choice are in `docs/DECISIONS.md`, and what each fix let through before is in the CHANGELOG.
+
+**Gotchas:**
+- A project whose `pluvian.json` pins an older version runs that version, without the three fixes.
+- The test limit in `packages/cli/vitest.config.ts` is 30 seconds because of the end-to-end tests: each starts a process that compiles the engine's TypeScript, which takes longer in CI than on a laptop.
+- `npm run check-docs` compares with the Git index. After an edit of a README, stage it first, or it says STALE.
+
+**Deferred / open:**
+- The check in VS Code of what 2.6.0 and 2.6.1 changed is not done yet; the workflow's smoke test ran the bundled engine. To do it: install `erkos.pluvian-vscode@2.6.1`, open `demo/` and see the diagnostics. Then put a `# pluvian:ignore` comment with a reason on a finding: the tooltip of the status bar counts it, and the `pluvian` output channel lists it.
+- No real CI runner was used for #174: GitHub's parser was compiled and run, the one of Azure was read, and TeamCity's form is from its documentation.
+- `packages/cli/src/hcl/outside.ts` says "planned for 2.6.0" in a comment, and 2.6.0 is out without it. The ROADMAP says the same of several open items, with a note that they have no version number yet.
+
+**Next resume step (STOP after each step for its gate and PR):**
+1. [Opus] The next engine follow-up, agreed with the user: ask them which. It starts with the design decisions, before any code.
+2. [Opus] 2.7.0, agreed with the user: a command `update` that raises the pin in `pluvian.json`, and a note in VS Code that stays while the pin and the extension differ. Design decisions first.
+3. Then the other engine follow-ups, in the order agreed with the user, and N+13's steps 2 to 6, unchanged.
 
 Start with `npm run context` from `packages/cli/`.
