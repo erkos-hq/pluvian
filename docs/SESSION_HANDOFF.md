@@ -605,11 +605,40 @@ The reasons for each choice are in `docs/DECISIONS.md`, and what each fix let th
 **Deferred / open:**
 - The check in VS Code of what 2.6.0 and 2.6.1 changed is not done yet; the workflow's smoke test ran the bundled engine. To do it: install `erkos.pluvian-vscode@2.6.1`, open `demo/` and see the diagnostics. Then put a `# pluvian:ignore` comment with a reason on a finding: the tooltip of the status bar counts it, and the `pluvian` output channel lists it.
 - No real CI runner was used for #174: GitHub's parser was compiled and run, the one of Azure was read, and TeamCity's form is from its documentation.
-- `packages/cli/src/hcl/outside.ts` says "planned for 2.6.0" in a comment, and 2.6.0 is out without it. The ROADMAP says the same of several open items, with a note that they have no version number yet.
+- ~~`packages/cli/src/hcl/outside.ts` says "planned for 2.6.0" in a comment, and 2.6.0 is out without it.~~ (done — #179, 2026-12-16) The ROADMAP says the same of several open items, with a note that they have no version number yet.
 
 **Next resume step (STOP after each step for its gate and PR):**
-1. [Opus] The next engine follow-up, agreed with the user: ask them which. It starts with the design decisions, before any code.
+1. ~~[Opus] The next engine follow-up, agreed with the user: ask them which. It starts with the design decisions, before any code.~~ (done — #179, released in 2.6.2, 2026-12-16)
 2. [Opus] 2.7.0, agreed with the user: a command `update` that raises the pin in `pluvian.json`, and a note in VS Code that stays while the pin and the extension differ. Design decisions first.
 3. Then the other engine follow-ups, in the order agreed with the user, and N+13's steps 2 to 6, unchanged.
+
+Start with `npm run context` from `packages/cli/`.
+
+## Session N+21 — 2026-12-16 — which rules run, and 2.6.2 released with it
+
+**Goal:** N+20's step 1, the next engine follow-up: the rules that run are the ones that were reviewed. A release of its own, before the features of 2.7.0.
+
+**Shipped:**
+- **#179 (`e3e933f`):** an import of the spec means one file. Before any of the spec runs, `unclearImports` (`packages/cli/src/spec/imports.ts`) asks jiti, and Node for what Node runs itself, which file each relative path leads to. If that is not the only file that the path plainly names, the check stops with exit code 2. It also stops if both `pluvian.json` and `.pluvian/pluvian.json` are there (`src/version/config.ts`), and `init` adds no second one (`src/cli/scaffold.ts`).
+- **A new page in the user docs:** `docs/user/how-to/protect-the-rules.md`, on the files that decide what the check does, with `CODEOWNERS` examples for GitHub and GitLab.
+- **#180 (`467be1d`), tag `v2.6.2`:** released to npm, the VS Code Marketplace and Open VSX (run 49895672414, all seven jobs passed), all three serving 2.6.2, npm as `latest`. Checked on the published package: the violating and clean fixtures, both fixes, the re-run on a pin both ways, the refusal with `PLUVIAN_NO_REEXEC=1`, and the provenance.
+- **Dogfood on `e3e933f`:** the same findings as on 2.6.1 (455 violations, 2,305 could-not-evaluate).
+
+The reasons for each choice are in `docs/DECISIONS.md` (two entries of 2026-12-16), and what each fix let through before is in the CHANGELOG.
+
+**Gotchas:**
+- Some projects that passed on 2.6.1 stop on 2.6.2 with exit code 2. "Before you upgrade" in the CHANGELOG lists the cases, and what to do in each. The most likely ones are a compiled `.js` file beside its `.ts` file, and a second `pluvian.json` that an older `init` made.
+- A project whose `pluvian.json` pins an older version loads its spec with that version, without the fix for imports.
+- After a version bump, a byte comparison with the previous release shows the version number in SARIF and in the refusal on a pin. Replace it in both outputs before comparing.
+- The Marketplace served 2.6.2 about 6 minutes after the release workflow ended, later than npm and Open VSX.
+
+**Deferred / open:**
+- The check in VS Code is still not done, for 2.6.2 now: N+20's steps, with `erkos.pluvian-vscode@2.6.2`.
+- `CODEOWNERS` as in the new page was checked against the documentation of GitHub and GitLab, not on a real project.
+- Windows was not tested.
+
+**Next resume step (STOP after each step for its gate and PR):**
+1. [Opus] 2.7.0, agreed with the user: a command `update` that raises the pin in `pluvian.json`; `init --presets` in a project that has a spec says that the preset was not added, and prints the lines to add; and a note in VS Code that stays while the pin and the extension differ. Design decisions first, before any code.
+2. Then the other engine follow-ups, in the order agreed with the user, and N+13's steps 2 to 6, unchanged.
 
 Start with `npm run context` from `packages/cli/`.
