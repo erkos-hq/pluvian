@@ -1543,3 +1543,15 @@ REST update verbs — the rulesets API is PUT-based.
 - **AVOID:** taking a format's own property as the place for a thing before reading what its readers do with
   it. SARIF has `suppressions`, and GitHub's page on SARIF does not list it and makes an alert of each result.
   **KEEP:** read the page of each tool that takes the file, and say what was not tried.
+
+## 2026-12-16 — report — who reads the output
+
+- **KEEP:** for each place that text goes to (terminal, CI log, JSON, a dashboard), ask what reads it there, and
+  look in the source of that reader for what it looks for.
+- **AVOID:** a guard that wants the whole form before it acts. The first draft of the fix broke `::name::` only with both
+  pairs of colons in the line. The reader has its own idea of the second pair (.NET compares by culture, and ignores
+  about 490 characters there). All three reviews found that, by running the runner's parser or its calls.
+  **KEEP:** act on the first part that the reader cannot do without, and judge the result with the reader's own
+  code, not with a pattern written from reading it: the test had the same blind spot as the fix.
+- **KEEP:** one way out for all that is printed, and a test that finds a second one. There were 18 calls that
+  print, and a rule for each of them is one that the next call forgets.

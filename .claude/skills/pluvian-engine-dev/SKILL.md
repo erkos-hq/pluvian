@@ -185,6 +185,10 @@ present — CI tooling and future audit/reporting work
 (`/docs/specs/05-future-cloud-layer.md`) will depend on this shape being
 stable.
 
+Print only with `print` / `printError` (`src/cli/main.ts`): they break the text
+that a CI runner would take as a command. Text from the repository goes through
+`sanitizeForTerminal` before that, piece by piece.
+
 ## Before touching distribution/packaging code
 
 Read `/docs/specs/03-distribution-and-cli.md` in full, specifically the

@@ -1983,6 +1983,17 @@ How to read them on `main`:
   - **A root with such files takes more memory** — OPEN, LOW. Its scopes are
     built twice, so up to about twice as much for the values. A very large root
     that just fitted may not fit any more.
+- ✅ **Text from the repository is no command for the CI runner** — DONE
+  (`breakJobCommands`, `report/sanitize.ts`): `##name[` anywhere and `::` at the
+  start of a line are broken with an escape in what the CLI prints. What is left,
+  by design:
+  - **A pinned version prints by its own rules.** The pin decides which engine runs:
+    protect `pluvian.json` as you do the spec (doc 03).
+  - **What the spec itself prints** (`console.log` in `spec.ts`) is printed by it, not
+    by pluvian. The spec is code that `check` runs.
+  - **Problem matchers** of other steps (regular expressions that `setup-node`, for
+    example, adds to a GitHub job) can still find their pattern in the output. They
+    make annotations, and run nothing.
 - ✅ **Waived findings are in the report** — DONE in 2.6.0 (`applyWaivers`,
   `cli/ignores.ts`; `CheckReport.waived`). Each finding that an ignore comment
   waived is listed with its place and reason: in the terminal, in JSON, in the

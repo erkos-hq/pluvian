@@ -10,7 +10,7 @@ import {
   reportExitCode,
   requiresApproval,
 } from '../report/report'
-import { sanitizeForTerminal } from '../report/sanitize'
+import { breakJobCommands, sanitizeForTerminal } from '../report/sanitize'
 import { CheckReport } from '../engine/evaluate'
 import { initProject } from './scaffold'
 import {
@@ -32,6 +32,14 @@ import {
  *  interchange format for CI security dashboards (GitHub Code Scanning,
  *  GitLab security report artifacts, Azure DevOps, VS Code). */
 type Format = 'terminal' | 'json' | 'sarif'
+
+// All that this version prints goes through here (a test looks for another way
+// out). JSON and SARIF were done with their own escape, so they do not change.
+const write = (to: NodeJS.WriteStream, text: string): void => {
+  to.write(breakJobCommands(text))
+}
+const print = (text: string): void => write(process.stdout, text)
+const printError = (text: string): void => write(process.stderr, text)
 
 /**
  * Emit the approval signal for CI (doc 04), so a later manual-approval job
@@ -123,14 +131,14 @@ function runInit(
 ): number {
   // Validate --profile / --presets before writing anything.
   if (opts.profile !== undefined && !isValidProfile(opts.profile)) {
-    process.stderr.write(
+    printError(
       `✗ unknown --profile "${sanitizeForTerminal(opts.profile)}". Valid: ${PROFILE_NAMES.join(', ')}\n`,
     )
     return 2
   }
   const badPreset = opts.presets?.find((p) => !isValidPreset(p))
   if (badPreset !== undefined) {
-    process.stderr.write(
+    printError(
       `✗ unknown --presets entry "${sanitizeForTerminal(badPreset)}". Valid: ${PRESET_NAMES.join(', ')}\n`,
     )
     return 2
@@ -140,11 +148,10 @@ function runInit(
     profile: opts.profile as ProfileName | undefined,
     presets: opts.presets,
   })
-  for (const c of res.created) process.stdout.write(`  created  ${c}\n`)
-  for (const s of res.skipped)
-    process.stdout.write(`  skipped  ${s} (already exists)\n`)
+  for (const c of res.created) print(`  created  ${c}\n`)
+  for (const s of res.skipped) print(`  skipped  ${s} (already exists)\n`)
 
-  process.stdout.write(
+  print(
     '\nFor editor autocomplete + type-checking of .pluvian/spec.ts, install the\n' +
       'types locally:  npm i -D @erkos/pluvian   (and add node_modules/ to\n' +
       '.gitignore). Running `check` via npx needs no local install.\n',
@@ -160,17 +167,17 @@ function runInit(
       roots.length > 1
         ? `${roots.length} Terraform roots: ${roots.map(fmt).join(', ')}`
         : `existing Terraform at ${fmt(roots[0]!)}`
-    process.stdout.write(
+    print(
       `\nUsing ${label} (from pluvian.json).\n` +
         `If that's not right, edit "terraform" in pluvian.json (or re-run with --terraform <path>).\n` +
         `Then run: ${CHECK_COMMAND}\n`,
     )
   } else {
-    process.stdout.write(
+    print(
       `\nNext: add .tf files directly in terraform/, then run: ${CHECK_COMMAND}\n`,
     )
   }
-  process.stdout.write(CI_TEMPLATE_HINT)
+  print(CI_TEMPLATE_HINT)
   return 0
 }
 
@@ -180,7 +187,7 @@ export async function run(argv: string[]): Promise<number> {
   if (command === 'init') return runInit(root, { terraform, profile, presets })
 
   if (command !== 'check') {
-    process.stderr.write(
+    printError(
       'usage: pluvian <check|init> [projectRoot] [--format json|sarif]\n' +
         '       pluvian init [projectRoot] [--profile startup|enterprise|regulated]\n' +
         '                                  [--presets coreSecurity,cisAws,...]\n',
@@ -207,33 +214,33 @@ export async function run(argv: string[]): Promise<number> {
         cwd: process.cwd(),
         execPath: process.execPath,
         platform: process.platform,
-        stderr: (text) => process.stderr.write(text),
+        stderr: printError,
       })
       if (out.ran) return out.code
-      process.stderr.write(renderError(result.error) + '\n')
+      printError(renderError(result.error) + '\n')
       // `why` can quote the pin, which is repository content: print it inert.
       if (out.skip !== 'opted-out')
-        process.stderr.write(`  note: ${sanitizeForTerminal(out.why)}\n`)
+        printError(`  note: ${sanitizeForTerminal(out.why)}\n`)
       return 2
     }
-    process.stderr.write(renderError(result.error) + '\n')
+    printError(renderError(result.error) + '\n')
     return 2
   }
 
   // SARIF and JSON are machine output: never color. SARIF writes no approval
   // signal (a CI sarif upload reads stdout); JSON and terminal runs do.
   if (format === 'sarif') {
-    process.stdout.write(renderSarif(result.value, info) + '\n')
+    print(renderSarif(result.value, info) + '\n')
     return reportExitCode(result.value)
   }
   if (format === 'json') {
-    process.stdout.write(renderJson(result.value) + '\n')
+    print(renderJson(result.value) + '\n')
     emitApprovalSignal(result.value)
     return reportExitCode(result.value)
   }
   // Color only a real terminal; honor NO_COLOR.
   const color = process.stdout.isTTY === true && !process.env.NO_COLOR
-  process.stdout.write(renderTerminal(result.value, { color }) + '\n')
+  print(renderTerminal(result.value, { color }) + '\n')
   emitApprovalSignal(result.value)
   return reportExitCode(result.value)
 }
@@ -242,7 +249,7 @@ export async function run(argv: string[]): Promise<number> {
 // middle of a check: a parser that stopped working never answers. That must not
 // read as a pass. Never reached otherwise: the calls below end the process.
 process.once('beforeExit', () => {
-  process.stderr.write(
+  printError(
     renderUnexpected(new Error('it stopped before it was done')) + '\n',
   )
   process.exit(2)
@@ -251,6 +258,6 @@ process.once('beforeExit', () => {
 run(process.argv.slice(2))
   .then((code) => process.exit(code))
   .catch((e) => {
-    process.stderr.write(renderUnexpected(e) + '\n')
+    printError(renderUnexpected(e) + '\n')
     process.exit(2)
   })

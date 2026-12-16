@@ -5,24 +5,49 @@
 const UNSAFE =
   /\r\n|[\p{Cc}\p{Cf}\u2028\u2029\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/gu
 
+const escapeForTerminal = (ch: string): string => {
+  const cp = ch.codePointAt(0) ?? 0
+  if (cp < 0x100) return `\\x${cp.toString(16).padStart(2, '0')}`
+  if (cp <= 0xffff) return `\\u${cp.toString(16).padStart(4, '0')}`
+  return `\\u{${cp.toString(16)}}`
+}
+
+/** JSON's own escape. A character of two UTF-16 units takes two. */
+export const escapeInJson = (ch: string): string =>
+  ch
+    .split('')
+    .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`)
+    .join('')
+
 /**
  * Make the hidden characters in a JSON text visible. `JSON.stringify` escapes
  * only those below U+0020, so the others would be in the file as they are, where
  * a viewer may act on them. Written as JSON's own escapes they can be seen, and
- * whoever parses the file gets the same values. (A character of two UTF-16 units
- * takes two escapes. A line break here is one of the layout, not of a value.)
+ * whoever parses the file gets the same values. (A line break here is one of the
+ * layout, not of a value.)
  */
 export const showHiddenInJson = (json: string): string =>
-  json.replace(UNSAFE, (ch) =>
-    ch === '\n'
-      ? ch
-      : ch
-          .split('')
-          .map(
-            (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`,
-          )
-          .join(''),
-  )
+  json.replace(UNSAFE, (ch) => (ch === '\n' ? ch : escapeInJson(ch)))
+
+// `##name[` anywhere (GitHub Actions without a name, Azure Pipelines with `vso`,
+// TeamCity with its own), and GitHub's `::name::` at the start of a line. Of that
+// one, the first `::` is enough: the runner also takes a second one with a character
+// between the colons that its comparison ignores. It trims U+0085, which \s is not.
+const JOB_COMMAND = /##(?=[\w.-]*\[)|(?<=^[\s\u0085]*)::/gm
+
+/**
+ * Make text that is printed no command for a CI runner. A runner reads what a
+ * job prints, and takes lines of these forms as commands for itself, such as one
+ * that sets a variable for the next step. pluvian prints text from the repository
+ * and gives no such command, so it breaks each of them, on every machine: the
+ * first character is written as an escape, `\x23#vso[`. It is for the whole output
+ * and not for a part of it, as only there can be seen where a line starts.
+ */
+export const breakJobCommands = (
+  text: string,
+  escape: (ch: string) => string = escapeForTerminal,
+): string =>
+  text.replace(JOB_COMMAND, (found) => escape(found[0]!) + found.slice(1))
 
 /**
  * Make text that came from a repository file safe to print to a terminal.
@@ -54,9 +79,6 @@ export function sanitizeForTerminal(
       if (ch === '\r\n') return '\n'
     }
     if (ch === '\r\n') return '\\x0d\\x0a'
-    const cp = ch.codePointAt(0) ?? 0
-    if (cp < 0x100) return `\\x${cp.toString(16).padStart(2, '0')}`
-    if (cp <= 0xffff) return `\\u${cp.toString(16).padStart(4, '0')}`
-    return `\\u{${cp.toString(16)}}`
+    return escapeForTerminal(ch)
   })
 }

@@ -30,6 +30,8 @@ Color when on a TTY (honors `NO_COLOR`), grouped by severity. Under a violation'
 
 If an [ignore comment](./handle-exceptions.md) waived a finding, there is a `WAIVED` section too, and the line with the verdict ends with the number: `✓ passed (12 checks), 1 waived` (up to 2.5.9, waived findings were in no report). They change neither the exit code nor the approval signal. A reason of more than 500 characters is cut here; JSON has all of it.
 
+CI runners take some of what a job prints as commands: GitHub Actions `::name::` at the start of a line and `##[name]`, Azure Pipelines `##vso[…]`, TeamCity `##teamcity[…]`. If text from your files has one of these forms, or starts a line with `::` at all, pluvian prints its first character as an escape, as in `\x23#vso[…]`, so that it is no command. In JSON and SARIF it is `\u0023#vso[…]`, and parsing gives the text as it is in your file: a step that prints values from the parsed JSON has to see to that itself. If `pluvian.json` pins an older version, that version prints, by its own rules.
+
 Use it for: local runs, pre-commit, human review.
 
 ### JSON
