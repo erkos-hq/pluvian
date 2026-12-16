@@ -548,7 +548,36 @@ Start with `npm run context` from `packages/cli/`.
 - N+16's two LOW items (the SSL rule on a clone, and a `dynamic "clone"`) are still OPEN in `docs/ROADMAP.md`.
 
 **Next resume step (ask the user for the order first; STOP after each step for its gate and PR):**
-1. [Opus] The next engine follow-up, in the order agreed with the user: ask them which.
+1. ~~[Opus] The next engine follow-up, in the order agreed with the user: ask them which.~~ (done — #169, #170, 2026-12-16)
 2. Then N+13's steps 2 to 6, unchanged.
+
+Start with `npm run context` from `packages/cli/`.
+
+## Session N+19 — 2026-12-16 — the folder of a local module, and 2.5.9 released with it
+
+**Goal:** one engine follow-up, N+18's step 1: what pluvian checks for a local module is what Terraform and OpenTofu plan, with its gate and PR; then its release the same day, alone, as the user decided. Two docs fixes landed before it.
+
+**Shipped:**
+- **#167 (`d465777`):** the docs say that one condition that fires is a violation, and the rule samples call methods that the builder has.
+- **#168 (`52223f1`):** the docs say that an exception is a `# pluvian:ignore` comment. The list of exceptions in the spec (`exception(…)`) is marked as not built.
+- `packages/cli/tests/docs/vocabulary.test.ts` got tests for the samples in both.
+- **#169 (`c98d168`):** the check stops with exit code 2 and an error of its own, `DataFolderInvalid`, where `.terraform` can make the tools plan another folder than the one that is read (`packages/cli/src/hcl/installed-modules.ts`, `data-folder.ts`). The path of a module starts in the real folder of its caller, and `\` in it is `/` (`module-folder.ts`, `paths.ts`). The VS Code extension shows the error and watches `.terraform` (`packages/vscode/src/errors.ts`, `extension.ts`). The rules are in `docs/specs/08-module-following.md`, under "Which folder is planned"; the reasons are in `docs/DECISIONS.md`.
+- **#170 (`84c5acc`), tag `v2.5.9`:** released to npm (`latest`), the VS Code Marketplace and Open VSX (run 49761051366, all seven jobs passed), all three serving 2.5.9. The CHANGELOG has what 2.5.8 did in each case. Checked on the published package: the violating and clean fixtures, six cases of the CHANGELOG and a normal `.terraform` (these seven on 2.5.8 too), the re-run on a pin both ways, and the refusal with `PLUVIAN_NO_REEXEC=1`. Its `dist/` is the same as the local build, and the GitHub release and both stores serve the same VSIX.
+- **Dogfood on `c98d168`:** the same findings as on 2.5.8 (455 violations, 2,305 could-not-evaluate). The run checks fresh copies of the repositories, on which `init` has not run, so it shows that no other verdict moved, not the fix.
+
+**Gotchas:**
+- What the tools do with `.terraform` was tried by hand, with Terraform 1.17.3 and OpenTofu 1.13.11. No test runs either of them for this, so a later version that reads or writes `modules.json` in another way shows up in no test.
+- In `hcl/`, only `ENOENT` and `ENOTDIR` mean that a file is not there. Any other error of a lookup stops the check, unless the tools would meet it too (`docs/LESSONS.md`, 2026-12-16).
+
+**Deferred / open:**
+- The extension 2.5.9 was not opened in VS Code yet; the workflow's smoke test ran its bundled engine. To check: install `erkos.pluvian-vscode@2.5.9` and open a copy of `demo/` with a `terraform/.terraform/modules/modules.json` that has only `{` in it. It should show the error on that file, and check again by itself when `.terraform` is deleted. No test covers that second part.
+- A waived finding is in no report (`docs/specs/04-governance-model.md`, since #168 also in the how-to): the next step below.
+- Override files are not merged, which can be a silent pass (OPEN in `docs/ROADMAP.md`). They have a place in the order agreed with the user.
+- N+16's two LOW items (the SSL rule on a clone, and a `dynamic "clone"`) are still OPEN in `docs/ROADMAP.md`.
+
+**Next resume step (STOP after each step for its gate and PR):**
+1. [Opus] Show in the report what an ignore comment waived, where and why. Start when the user says so, with the design: it changes the output in the terminal, JSON and SARIF, and the extension.
+2. Then the next engine follow-ups, in the order agreed with the user: ask them which.
+3. Then N+13's steps 2 to 6, unchanged.
 
 Start with `npm run context` from `packages/cli/`.
