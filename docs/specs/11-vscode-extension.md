@@ -114,10 +114,11 @@ not committed is not there in CI, and then the two can differ.
 | `require_approval` | Information (+ approvers in message) |
 | couldNotEvaluate | Hint (`?` — visibility discipline preserved) |
 | ungoverned | Hint, behind an off-by-default toggle |
+| waived by an ignore comment | none: the number is in the status bar's tooltip, and the output channel lists each with its reason |
 
 Status bar item: `✓ n · ✗ n · ? n` (passed / violations / could-not-evaluate),
-clicking opens the full report in an output channel — the terminal renderer's
-information model, one click deeper. `⚠ n` is appended (on a warning
+clicking checks the project again. The report of each project goes to an output
+channel — the terminal renderer's information model. `⚠ n` is appended (on a warning
 background) when `n` projects failed to run — see the next section.
 
 ### When a check cannot run

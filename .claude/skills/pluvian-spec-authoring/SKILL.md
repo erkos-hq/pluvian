@@ -164,7 +164,8 @@ resource "aws_security_group" "legacy_migration" {
   say), or left behind when the block is deleted, it silences the next block
   in the file instead.
 - **Let a person decide.** Propose the comment and its reason. Do not add one
-  on your own to make a check pass.
+  on your own to make a check pass. The report lists each waived finding with
+  the reason, so write one that its reader understands.
 - **It does not end by itself.** pluvian reads no expiry date and no approver
   in the comment. If the user asks for either, say so, and put the ticket in
   the reason.

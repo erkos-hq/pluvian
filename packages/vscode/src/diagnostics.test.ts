@@ -23,6 +23,7 @@ const report = (over: Partial<CheckReport> = {}): CheckReport => ({
   passed: 0,
   couldNotEvaluate: [],
   ungoverned: [],
+  waived: [],
   ...over,
 })
 

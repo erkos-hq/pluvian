@@ -1511,12 +1511,14 @@ own-the-WASM future mitigation.
   an override that closes its trust policy or an `inline_policy` leaves a false
   violation on the original (an open one is still found, on one of the two).
   Fix: merge override blocks into their originals before normalizing.
-- **SARIF and JSON output keep control characters** — OPEN, pre-existing
-  (step 8e2's security gate). `JSON.stringify` escapes only C0 characters;
-  C1, DEL, bidirectional controls, U+2028 and tag characters in a resource
-  address, a reason or a detail reach the `.sarif` file and the
-  `--format json` output raw, where a viewer may show them. Fix: escape
-  them as the terminal report does (`sanitize.ts`).
+- **SARIF and JSON give control characters to a viewer that reads the values** —
+  OPEN, LOW, what is left of an item of step 8e2's security gate. Since the
+  version after 2.5.9 the files themselves have them as JSON escapes
+  (`showHiddenInJson`, `sanitize.ts`): C1, DEL, bidirectional controls, U+2028
+  and tag characters in a resource address, a reason or a detail can be seen in
+  the raw text. A parser gives the same values as before, so a dashboard that
+  shows one may still act on it. To escape the value too, as the terminal report
+  does, would change what a script compares.
 - **A value held as a list always fails `mustEqual`, `mustBeOneOf`,
   `mustBeAtLeast` and `mustBeAtMost`** — OPEN, pre-existing (step 8e2's
   quality gate). These checks read only `attributes`; a key in repeated
@@ -1981,6 +1983,14 @@ How to read them on `main`:
   - **A root with such files takes more memory** — OPEN, LOW. Its scopes are
     built twice, so up to about twice as much for the values. A very large root
     that just fitted may not fit any more.
+- ✅ **Waived findings are in the report** — DONE after 2.5.9 (`applyWaivers`,
+  `cli/ignores.ts`; `CheckReport.waived`). Each finding that an ignore comment
+  waived is listed with its place and reason: in the terminal, in JSON, in the
+  properties of the SARIF run, and in the output channel of the extension. No exit
+  code changes. What is left:
+  - **A comment that waives nothing is not reported** — by design: the finding that
+    it was meant for is in the report.
+  - **An end date and an approver** — not planned; spec 04 leaves them to the team.
 - ✅ **A local module is the folder that is planned** — DONE in 2.5.9
   (`module-folder.ts`, `installed-modules.ts`, `data-folder.ts`; spec 08, "Which
   folder is planned"). Where the `.terraform` folder can make Terraform or OpenTofu

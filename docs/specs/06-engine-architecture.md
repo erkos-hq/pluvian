@@ -77,6 +77,17 @@ CheckReport {
 }
 ```
 
+Two more lists are for the reader, and change no verdict: `ungoverned` (types
+that no rule can check) and `waived` (findings that an ignore comment took off
+the lists above, each with its comment):
+
+```
+CheckReport {
+  ungoverned: { type, name, file, line }[]
+  waived:     Waived[]                 // the finding + kind + waiver
+}
+```
+
 `couldNotEvaluate` exists because static analysis deliberately does not
 resolve everything (unresolved `var`/`local`, values that would need a
 `terraform plan`). A rule that silently never fires because its input
@@ -467,11 +478,15 @@ export interface Violation {
   readonly resource:   string   // aws_security_group.web
   readonly file:       string
   readonly line:       number
+  readonly approvers?: string[]
+  readonly detail?:    string   // port 22 open to 0.0.0.0/0
 }
 
 export interface Unevaluable {
   readonly ruleId:   string
   readonly resource: string
+  readonly file:     string
+  readonly line:     number
   readonly reason:   string     // "ingress cidr is an unresolved var reference"
 }
 
@@ -486,7 +501,14 @@ export interface CheckReport {
   readonly passed:           number
   readonly couldNotEvaluate: Unevaluable[]
   readonly ungoverned:       { type: string; name: string; file: string; line: number }[]
+  // `evaluate` leaves it empty: `check` fills it (`applyWaivers`, cli/ignores.ts).
+  readonly waived:           Waived[]
 }
+
+export interface Waiver { readonly ruleId?: string; readonly reason?: string }
+export type Waived =
+  | (Violation   & { readonly kind: 'violation';        readonly waiver: Waiver })
+  | (Unevaluable & { readonly kind: 'couldNotEvaluate'; readonly waiver: Waiver })
 
 // Per-condition, three-way — folded up into CheckReport
 export type ConditionOutcome =

@@ -24,6 +24,7 @@ const counts = (violations: number, passed: number, couldNotEvaluate = 0) => ({
   violations,
   passed,
   couldNotEvaluate,
+  waived: 0,
 })
 const err = (message = 'cannot parse', file = '/p/a.tf') => ({
   file,
@@ -88,6 +89,40 @@ describe('statusModel — the status bar and its tooltip', () => {
     expect(m.text).toBe('pluvian ✓ 7 · ✗ 1 · ? 3')
     expect(m.tooltip).toBe('pluvian — 2 project(s) · click to re-check')
     expect(m.warning).toBe(false)
+  })
+
+  it('the tooltip has the number of waived findings, the bar does not', () => {
+    const m = statusModel(
+      states({
+        '/w/a': succeeded(mapped(), { ...counts(1, 3), waived: 2 }),
+        '/w/b': succeeded(mapped(), { ...counts(0, 4), waived: 1 }),
+      }),
+      label,
+    )
+    expect(m.text).toBe('pluvian ✓ 7 · ✗ 1 · ? 0')
+    expect(m.tooltip).toBe(
+      'pluvian — 2 project(s) · click to re-check\n' +
+        '3 finding(s) waived by an ignore comment: see the pluvian output',
+    )
+    expect(m.warning).toBe(false)
+  })
+
+  it('the tooltip has it beside a project that failed, for its last good result', () => {
+    const m = statusModel(
+      states({
+        '/w/a': failed(
+          succeeded(mapped(), { ...counts(0, 4), waived: 2 }),
+          err('Invalid expression'),
+        ),
+      }),
+      label,
+    )
+    expect(m.tooltip.split('\n')).toEqual([
+      'pluvian — 1 project(s) · click to re-check',
+      '2 finding(s) waived by an ignore comment: see the pluvian output',
+      '⚠ 1 project(s) failed to run:',
+      '  a: Invalid expression — showing the last successful results',
+    ])
   })
 
   it('a failing project adds ⚠ n, turns on the warning and names the failure in the tooltip', () => {

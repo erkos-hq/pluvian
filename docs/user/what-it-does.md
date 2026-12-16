@@ -36,7 +36,7 @@ Three design commitments shape everything below:
   Editor autocomplete + a compile-time check catch typos in resource types, attributes, and ports.
 
 - **Three severities** — `block` (fails the build, exit 1), `warn` (visible but non-blocking), `require_approval` (pauses CI for a manual sign-off gate).
-- **Inline ignore directives** — suppress a finding on a specific block with a documented reason: `# pluvian:ignore: bastion host — SSH is intentional behind a CIDR allowlist`. Auditable, not silent.
+- **Inline ignore directives** — suppress a finding on a specific block with a documented reason: `# pluvian:ignore: bastion host — SSH is intentional behind a CIDR allowlist`. Auditable, not silent: the report lists each waived finding with its reason.
 - **Module-aware** — follows local `module {}` calls (threads caller inputs into the module's `var.*`), so a module's findings reflect how it's actually instantiated, not its defaults.
 - **Ungoverned-coverage telemetry** — resource types pluvian recognizes but that have no rule surface as `ungoverned`, so you can see your coverage gaps rather than assume "no finding = compliant".
 

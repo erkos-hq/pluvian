@@ -774,6 +774,55 @@ describe('check (end-to-end)', () => {
     }
   })
 
+  it('lists each finding that an ignore comment waived, with the comment', async () => {
+    const r = await check(fixture('waived-findings'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.violations).toEqual([])
+    expect(r.value.couldNotEvaluate).toEqual([])
+    expect(
+      r.value.waived.map((w) => [
+        `${w.kind} ${w.ruleId} ${w.resource} ${w.file}:${w.line}`,
+        w.waiver,
+      ]),
+    ).toEqual([
+      [
+        'violation no-ssh aws_security_group.generated terraform/generated.tf.json:4',
+        { ruleId: 'no-ssh', reason: 'written by a tool' },
+      ],
+      [
+        'violation no-ssh aws_security_group.bastion terraform/main.tf:5',
+        { ruleId: 'no-ssh', reason: 'bastion host, OPS-12' },
+      ],
+      // Once per call of the module, as the violations are.
+      [
+        'violation no-ssh aws_security_group.inner terraform › terraform/modules/web/main.tf (a):2',
+        { ruleId: 'no-ssh', reason: 'shared module, OPS-14' },
+      ],
+      [
+        'violation no-ssh aws_security_group.inner terraform › terraform/modules/web/main.tf (b):2',
+        { ruleId: 'no-ssh', reason: 'shared module, OPS-14' },
+      ],
+      [
+        'violation encrypted-db aws_db_instance.legacy terraform/main.tf:15',
+        { ruleId: 'encrypted-db', reason: 'legacy, OPS-13' },
+      ],
+      [
+        'couldNotEvaluate pluvian.module-following module.remote terraform/main.tf:32',
+        { ruleId: 'pluvian.module-following', reason: 'reviewed by hand' },
+      ],
+      [
+        'couldNotEvaluate no-ssh aws_security_group.unknown terraform/main.tf:22',
+        {},
+      ],
+    ])
+  })
+
+  it('a project without ignore comments has an empty list of waived findings', async () => {
+    const r = await check(fixture('violating-project'), '0.0.1')
+    expect(r.ok && r.value.waived).toEqual([])
+  })
+
   it('the ignore examples in the user docs do what the docs say', async () => {
     // The fixture holds the examples of docs/user/tutorial.md §8 and
     // docs/user/how-to/handle-exceptions.md as printed there. Above the block,

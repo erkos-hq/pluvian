@@ -59,7 +59,13 @@ export { dataProtection } from './presets/data-protection'
 // by construction: one `check()`, two surfaces.
 export { check } from './cli/check'
 export type { CheckOptions } from './cli/check'
-export type { CheckReport, Violation, Unevaluable } from './engine/evaluate'
+export type {
+  CheckReport,
+  Violation,
+  Unevaluable,
+  Waived,
+  Waiver,
+} from './engine/evaluate'
 export type { EngineError, RuleValidationError } from './result/errors'
 export type { Result } from './result/result'
 export { readEngineConfig } from './version/config'

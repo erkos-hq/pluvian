@@ -224,11 +224,13 @@ Such an exception is:
   later and what could not be evaluated. In the file of a local module, it
   holds for every call of the module.
 - **Reviewed** — it goes through the MR review of the Terraform code.
-- **Auditable** — the code can be searched for them
-  (`git grep -i "pluvian:ignore"`, from the top of the repository), and Git
-  history keeps the ones that were removed.
+- **Auditable** — the report lists each waived finding, with its place and
+  the reason in the comment, and counts them beside the verdict
+  (`✓ passed (12 checks), 2 waived`). Up to 2.5.9 no report had them. The code
+  can also be searched for the comments (`git grep -i "pluvian:ignore"`, from
+  the top of the repository), and Git history keeps the ones that were removed.
 
-Three things are left to the team's process, as the engine does not do them:
+Two things are left to the team's process, as the engine does not do them:
 
 - **An end date.** pluvian reads no date in the reason, so the exception does
   not end by itself. Put a ticket in the reason, and go through the comments
@@ -238,7 +240,6 @@ Three things are left to the team's process, as the engine does not do them:
   waived finding does not ask for approval. If the security architect has to
   agree, have the MR ask for their review when a diff adds or changes an
   ignore comment, or changes or removes a block that has one.
-- **A list.** A waived finding is left out of the report, in every format.
 
 The syntax, with several rules on one block and `.tf.json` files, is in
 [handle exceptions](../user/how-to/handle-exceptions.md).

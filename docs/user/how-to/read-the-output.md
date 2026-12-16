@@ -20,21 +20,39 @@ Color when on a TTY (honors `NO_COLOR`), grouped by severity. Under a violation'
     SSH and RDP must not be open to the internet
     port 22 open to 0.0.0.0/0
     ↳ CIS AWS Foundations Benchmark v1.4, control 5.2
-
 ── COULD NOT EVALUATE ──
-? aws_s3_bucket.data  (terraform/main.tf:10): tags is an unresolved reference (require-org-tags)
-
+? aws_s3_bucket.data  (terraform/main.tf:10): tags are an unresolved reference (require-org-tags)
 ── NOT GOVERNED (vocabulary gap) ──
 • aws_widget.g  (terraform/x.tf:1)
 
-✗ 1 violation(s), 3 passed, 2 could not be evaluated
+✗ 1 violation(s), 3 passed, 1 could not be evaluated
 ```
+
+If an [ignore comment](./handle-exceptions.md) waived a finding, there is a `WAIVED` section too, and the line with the verdict ends with the number: `✓ passed (12 checks), 1 waived` (up to 2.5.9, waived findings were in no report). They change neither the exit code nor the approval signal. A reason of more than 500 characters is cut here; JSON has all of it.
 
 Use it for: local runs, pre-commit, human review.
 
 ### JSON
 
-Stable schema (`schemaVersion: 1`) for CI artifacts, custom dashboards, wrapping tools. Top-level fields: `schemaVersion`, `violations`, `passed`, `couldNotEvaluate`, `ungoverned`, `requiresApproval`. Each violation carries `ruleId`, `message`, `rationale`, `effect`, `resource`, `file`, `line`, and optional `approvers` and `detail`. See `report/report.ts` for the frozen shape.
+Stable schema (`schemaVersion: 1`) for CI artifacts, custom dashboards, wrapping tools. Top-level fields: `schemaVersion`, `violations`, `passed`, `couldNotEvaluate`, `ungoverned`, `waived`, `requiresApproval`. Each violation carries `ruleId`, `message`, `rationale`, `effect`, `resource`, `file`, `line`, and optional `approvers` and `detail`. See `report/report.ts` for the frozen shape.
+
+Each entry of `waived` is the finding with two more fields: `kind` (`violation` or `couldNotEvaluate`), and `waiver`, with the `reason` in the comment and the `ruleId` that it names. Either is left out if the comment does not have it. (The `reason` beside `kind` is another one: why the finding could not be evaluated.)
+
+```json
+{
+  "kind": "violation",
+  "ruleId": "no-public-ssh",
+  "message": "SSH must not be open to the internet",
+  "effect": "block",
+  "resource": "aws_security_group.bastion",
+  "file": "terraform/main.tf",
+  "line": 2,
+  "detail": "port 22 open to 0.0.0.0/0",
+  "waiver": { "ruleId": "no-public-ssh", "reason": "bastion host, key-only and logged" }
+}
+```
+
+After 2.5.9, control and format characters, such as one that changes the order of the text, are written in JSON and SARIF as an escape such as `\u202e`. Parsing the file gives the same values as before.
 
 Use it for: building a custom dashboard, post-processing in a script, storing as a CI artifact.
 
@@ -45,6 +63,7 @@ The OASIS-standard interchange format for static-analysis findings. pluvian's SA
 - Each `block` violation → `level: "error"`; `warn` / `require_approval` → `"warning"`.
 - Each could-not-evaluate + ungoverned entry → `level: "note"` (visible gap, does not gate).
 - Module-trace annotations and pluvian-specific data (resource, effect, rationale, approvers, moduleTrace) round-trip through `properties`.
+- What an ignore comment waived is in `runs[0].properties.waived`, in the form that JSON has, and not in `results`. GitHub code scanning has an alert for each result, and does not list SARIF's `suppressions` among the properties it uses, so by its documentation a waived finding would be an open alert there (not tried with an upload). Do not expect a dashboard to show this list: it is there for the record.
 - Project-level findings (e.g. "no Access Analyzer exists") carry no `locations` (SARIF-permitted) — context in the message.
 
 Use it for: GitHub Code Scanning, GitLab security report artifacts, Azure DevOps, VS Code SARIF viewer.

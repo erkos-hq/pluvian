@@ -15,6 +15,7 @@ const empty: CheckReport = {
   passed: 3,
   couldNotEvaluate: [],
   ungoverned: [],
+  waived: [],
 }
 
 describe('report', () => {
@@ -35,6 +36,7 @@ describe('report', () => {
         passed: 0,
         couldNotEvaluate: [],
         ungoverned: [],
+        waived: [],
       }),
     ).toBe(1)
   })
@@ -122,6 +124,7 @@ describe('report', () => {
         },
       ],
       ungoverned: [],
+      waived: [],
     }
     const out = renderTerminal(withCne)
     expect(out).not.toMatch(/✓ passed/) // caveat, not a clean pass
@@ -158,6 +161,7 @@ describe('report', () => {
         },
       ],
       ungoverned: [],
+      waived: [],
     }
     const json = JSON.parse(renderJson(full)) as Record<string, unknown>
 
@@ -174,6 +178,7 @@ describe('report', () => {
         'schemaVersion',
         'ungoverned',
         'violations',
+        'waived',
       ])
     })
 
@@ -344,6 +349,7 @@ describe('renderTerminal — names from the repository are inert text', () => {
     ungoverned: [
       { type: `t${evil}`, name: `n${evil}`, file: `${evil}.tf`, line: 2 },
     ],
+    waived: [],
   }
   // Only a terminal's own control characters count; newlines separate the lines.
   const ours = new RegExp(ESC + '\\[[0-9;]*m', 'g')
@@ -379,6 +385,7 @@ describe('renderTerminal — names from the repository are inert text', () => {
       passed: 0,
       couldNotEvaluate: [],
       ungoverned: [],
+      waived: [],
     }
     const out = renderTerminal(plain, { color: false })
     expect(out).toContain('✗ aws_security_group.web  (terraform/main.tf:2)')

@@ -105,7 +105,25 @@ It must stand directly in the top-level block, not in a nested one such as `ingr
 
 ## Reviewing suppressions
 
-Because every suppression lives in the Terraform file itself, you can audit them with a search, from the top of the repository:
+**In the report.** Each suppressed finding is listed under `WAIVED`, with what it is, where it is and the reason in the comment. The line with the verdict counts them (up to 2.5.9, they were in no report):
+
+```
+── WAIVED ──
+○ aws_security_group.bastion  (terraform/main.tf:2): SSH must not be open to the internet (no-public-ssh, blocking)
+    port 22 open to 0.0.0.0/0
+    ↳ bastion host, key-only and logged
+
+✓ passed (12 checks), 1 waived
+```
+
+- The words after the rule's id say what the finding would be without the comment: `blocking`, `approval required`, `warning` or `could not evaluate`.
+- A comment in the file of a module is listed once for each call of the module, as the findings would be.
+- If several comments cover one finding, you see one that has a reason, and one that names the rule before one for all rules.
+- A comment that suppresses nothing is not listed. If it starts to suppress something later, that finding is.
+
+With `--format json` they are under `waived`, so a CI job can count them or ask for a ticket in each reason ([the format](./read-the-output.md#json)). In the VS Code extension they are in the `pluvian` output channel.
+
+**In the code.** Because every suppression lives in the Terraform file itself, you can also search for them, from the top of the repository:
 
 ```bash
 git grep -i "pluvian:ignore"
@@ -119,8 +137,8 @@ Some teams add a CI check that lists all suppressions, or require a ticket refer
 
 - **Suppress globally** (no `.pluvianignore` file, no `--no-check` flag). A governance tool with a silent bypass defeats its own purpose. Every suppression is local, on a block, in the diff.
 - **Set an end date.** pluvian reads no date in the reason, so a directive does not end by itself. Put a ticket in the reason, and go through the directives from time to time.
-- **See it in the report.** A suppressed finding is left out of every report format, and one from a `RequireApproval` rule does not ask for approval.
-- **Suppress could-not-evaluate to hide a gap.** You _can_ attach the directive, but the honest path for a genuine could-not-evaluate is usually to [understand it](./understand-could-not-evaluate.md) or supply the missing value — suppression hides the gap rather than acknowledging it.
+- **Keep the approval.** A suppressed finding from a `RequireApproval` rule does not ask for approval. It is in the report, as `approval required`.
+- **Suppress could-not-evaluate to hide a gap.** You _can_ attach the directive, but the honest path for a genuine could-not-evaluate is usually to [understand it](./understand-could-not-evaluate.md) or supply the missing value — suppression takes the gap out of the count, and it is then in the report as waived.
 
 ## See also
 
