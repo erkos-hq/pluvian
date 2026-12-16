@@ -123,7 +123,8 @@ describe('unclearImports', () => {
     expect(unclearIn(project({ ...spec, ...files }))).toEqual([
       { from: 'spec.ts', name: './a', files: [file] },
     ])
-    const full = { 'spec.ts': importing(`./${file.replace('\\', '/')}`) }
+    const inFull = `./${file.split(path.sep).join('/')}`
+    const full = { 'spec.ts': importing(inFull) }
     expect(unclearIn(project({ ...full, ...files }))).toEqual([])
   })
 
