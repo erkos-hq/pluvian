@@ -174,8 +174,12 @@ The engine emits `PLUVIAN_REQUIRES_APPROVAL=true|false` so a later
 manual-approval job can gate on it. It's CI-agnostic: in **GitLab CI** it
 writes a dotenv file (default `pluvian.env`, overridable with
 `PLUVIAN_ENV_FILE`) that the job exposes via `artifacts:reports:dotenv`; on
-**GitHub Actions** it also appends to `$GITHUB_ENV`. GitLab consumer
-pipeline:
+**GitHub Actions** it also appends to `$GITHUB_ENV`. A link in the
+repository, in the place of the dotenv file, is replaced by a file
+(`writeApprovalFile`, `src/cli/approval.ts`); a link to a folder on the way to it
+is followed, so the path should have no folder that a merge request can change. If
+the file cannot be written, the check ends with exit code 2, as a later job would
+go by a wrong signal. GitLab consumer pipeline:
 
 ```yaml
 # .gitlab-ci.yml (consumer pipeline governing their Terraform)

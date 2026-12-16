@@ -12,6 +12,7 @@ import {
 } from '../report/report'
 import { breakJobCommands, sanitizeForTerminal } from '../report/sanitize'
 import { CheckReport } from '../engine/evaluate'
+import { writeApprovalFile } from './approval'
 import { initProject } from './scaffold'
 import {
   PRESET_NAMES,
@@ -49,14 +50,26 @@ const printError = (text: string): void => write(process.stderr, text)
  *    default `pluvian.env`).
  *  - GitHub Actions: also append to $GITHUB_ENV if present.
  * No-op outside CI, so local runs never leave a stray file.
+ * False if it could not be written: a later job would go by a wrong signal.
  */
-function emitApprovalSignal(report: CheckReport): void {
+function emitApprovalSignal(report: CheckReport, project: string): boolean {
   const line = `PLUVIAN_REQUIRES_APPROVAL=${requiresApproval(report)}\n`
   const ghEnv = process.env.GITHUB_ENV
   if (ghEnv) fs.appendFileSync(ghEnv, line)
-  if (process.env.GITLAB_CI || process.env.CI) {
-    fs.writeFileSync(process.env.PLUVIAN_ENV_FILE ?? 'pluvian.env', line)
+  if (!process.env.GITLAB_CI && !process.env.CI) return true
+  const file = process.env.PLUVIAN_ENV_FILE ?? 'pluvian.env'
+  const shown = `"${sanitizeForTerminal(file)}"`
+  const written = writeApprovalFile(file, line, process.cwd(), project)
+  if (!written.ok) {
+    printError(
+      `✗ cannot write the approval signal to ${shown}: ${sanitizeForTerminal(written.error)}\n`,
+    )
+  } else if (written.value === 'link replaced') {
+    printError(
+      `  note: ${shown} was a link. It is a file now, and nothing was written to where it led.\n`,
+    )
   }
+  return written.ok
 }
 
 function engineInfo(): { version: string; informationUri: string } {
@@ -235,14 +248,16 @@ export async function run(argv: string[]): Promise<number> {
   }
   if (format === 'json') {
     print(renderJson(result.value) + '\n')
-    emitApprovalSignal(result.value)
-    return reportExitCode(result.value)
+    return emitApprovalSignal(result.value, root)
+      ? reportExitCode(result.value)
+      : 2
   }
   // Color only a real terminal; honor NO_COLOR.
   const color = process.stdout.isTTY === true && !process.env.NO_COLOR
   print(renderTerminal(result.value, { color }) + '\n')
-  emitApprovalSignal(result.value)
-  return reportExitCode(result.value)
+  return emitApprovalSignal(result.value, root)
+    ? reportExitCode(result.value)
+    : 2
 }
 
 // Node leaves with exit code 0 when nothing is left to wait for, also in the

@@ -43,6 +43,27 @@ describe('initProject', () => {
     JSON.parse(fs.readFileSync(path.join(dir, 'pluvian.json'), 'utf8'))
       .terraform
 
+  it.skipIf(process.platform === 'win32')(
+    'writes nothing to where a link in the place of a file leads, also if that is nothing',
+    () => {
+      const dir = mk()
+      const beside = mk()
+      fs.mkdirSync(path.join(dir, '.pluvian'))
+      const links = ['pluvian.json', '.pluvian/spec.ts', 'terraform']
+      for (const name of links)
+        fs.symlinkSync(
+          path.join(beside, path.basename(name)),
+          path.join(dir, name),
+        )
+      const res = initProject(dir, '0.0.1')
+      expect(fs.readdirSync(beside)).toEqual([])
+      expect(res.created).not.toContain('pluvian.json')
+      expect(res.skipped).toEqual(
+        expect.arrayContaining(['pluvian.json', '.pluvian/spec.ts']),
+      )
+    },
+  )
+
   it('greenfield: creates config, spec, and a ./terraform dir', () => {
     const dir = mk()
     const res = initProject(dir, '0.0.1')

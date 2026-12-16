@@ -105,6 +105,10 @@ export interface InitResult {
   readonly detected: boolean
 }
 
+/** Also a link that leads to nothing: writing to it would make a file there. */
+const isThere = (file: string): boolean =>
+  fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined
+
 /**
  * Scaffold a new pluvian project into `dir`. Never overwrites an existing
  * file (fail-safe). Adapts `terraform` to an existing layout: an explicit
@@ -131,7 +135,7 @@ export function initProject(
   })
   for (const f of scaffoldFiles(version, terraform, specContent)) {
     const target = path.join(dir, f.path)
-    if (fs.existsSync(target)) {
+    if (isThere(target)) {
       skipped.push(f.path)
       continue
     }
@@ -143,7 +147,7 @@ export function initProject(
   // Only scaffold an empty terraform/ dir for a greenfield project.
   if (greenfield) {
     const tf = path.join(dir, 'terraform')
-    if (!fs.existsSync(tf)) {
+    if (!isThere(tf)) {
       fs.mkdirSync(tf, { recursive: true })
       created.push('terraform/')
     }
