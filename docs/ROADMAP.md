@@ -1983,6 +1983,18 @@ How to read them on `main`:
   - **A root with such files takes more memory** — OPEN, LOW. Its scopes are
     built twice, so up to about twice as much for the values. A very large root
     that just fitted may not fit any more.
+- ✅ **A link is not written through** — DONE (`writeApprovalFile`,
+  `cli/approval.ts`; `isThere`, `cli/scaffold.ts`): the approval file in CI
+  replaces a link in the repository, and `init` leaves one alone, also if it leads
+  to nothing. What is left, by design:
+  - **A link to a folder in the path of `PLUVIAN_ENV_FILE`** is followed: whoever set
+    up the job named that path. So is `.pluvian`, if it is a link to a folder, when
+    `init` makes the spec.
+  - **A checkout without `.git`**, if the job names a file in it that is neither below
+    the working directory nor below the project: nothing says that the file is in
+    the repository, so a link in its place is followed.
+  - **A committed `pluvian.env`** stays where pluvian writes none: with SARIF output,
+    and if the check ends before that. The GitLab template removes it first.
 - ✅ **Text from the repository is no command for the CI runner** — DONE
   (`breakJobCommands`, `report/sanitize.ts`): `##name[` anywhere and `::` at the
   start of a line are broken with an escape in what the CLI prints. What is left,

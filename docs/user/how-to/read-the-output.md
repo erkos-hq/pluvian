@@ -78,7 +78,7 @@ pluvian's exit code makes the three outcomes distinguishable for CI:
 | ----- | ----------------------------------------------------------------------------------------------------------------- |
 | **0** | Ok — no `block` violations (warnings / could-not-evaluate / require_approval do not fail)                         |
 | **1** | Ok run, but one or more `block` violations fired — **CI fails**                                                   |
-| **2** | Operational error (config not found, version mismatch it could not re-run past, spec invalid, no Terraform files in a `terraform` path, parse failure, [a `.terraform` folder that does not fit](#when-the-terraform-folder-stops-the-check)) — pluvian could not do its job |
+| **2** | Operational error (config not found, version mismatch it could not re-run past, spec invalid, no Terraform files in a `terraform` path, parse failure, [a `.terraform` folder that does not fit](#when-the-terraform-folder-stops-the-check), an [approval file](#require_approval--the-manual-gate) that cannot be written) — pluvian could not do its job |
 
 Note: `warn` and `require_approval` do **not** fail the build (exit 0). `require_approval` instead emits a signal for a downstream manual-approval gate (see below).
 
@@ -120,6 +120,10 @@ When a `require_approval` rule fires, pluvian writes `PLUVIAN_REQUIRES_APPROVAL=
 
 - **GitLab CI** → a `dotenv` artifact (`pluvian.env`) a downstream job gates on.
 - **GitHub Actions** → appended to `$GITHUB_ENV`.
+
+In any CI (`CI` or `GITLAB_CI` is set), a check with the terminal or JSON output writes `pluvian.env` in the working directory, or the file that you name in `PLUVIAN_ENV_FILE`. If a link in your repository is in its place, pluvian puts a file there, leaves alone what the link led to, and says so. It follows a link in another place, such as `/dev/stdout`, and a link to a folder in the path that you name: choose a path whose folders a merge request cannot change. If the file cannot be written, the check ends with exit code 2.
+
+pluvian takes these as your repository: all below a folder with a `.git`, below the working directory, and below the project that it checks. If one of these is `/`, only the files directly in `/` count, so that `/dev/stdout` still works in a container that starts there. If your job removes `.git`, run the check from the top folder.
 
 Pair it with a `when: manual` job / an environment-required check so a human signs off before `terraform apply`. See the [tutorial](../tutorial.md#9-wire-it-to-ci) and the CI templates in `packages/cli/src/templates/ci-templates.ts`.
 

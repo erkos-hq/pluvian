@@ -1555,3 +1555,11 @@ REST update verbs — the rulesets API is PUT-based.
   code, not with a pattern written from reading it: the test had the same blind spot as the fix.
 - **KEEP:** one way out for all that is printed, and a test that finds a second one. There were 18 calls that
   print, and a rule for each of them is one that the next call forgets.
+
+## 2026-12-16 — cli — files that pluvian writes
+
+- **KEEP:** for each file that pluvian writes, ask who else can decide what is at that path. `lstat` says what is at
+  the path itself, and the flag `wx` makes a file only if nothing is there.
+- **KEEP:** go by where the file is, not by where the program runs. Two drafts of this rule went by the working
+  directory: the first missed a job that does `cd terraform`, the second one that runs beside the repository, and
+  it also took `/dev/stdout` for a file of the project in a container that starts in `/`.

@@ -222,6 +222,127 @@ describe('the approval signal on GitHub Actions (end-to-end)', () => {
   })
 })
 
+describe('the approval file in CI (end-to-end)', () => {
+  const inCi = {
+    CI: 'true',
+    GITHUB_ENV: undefined,
+    GITLAB_CI: undefined,
+    // With both set, Node prints a warning of its own.
+    FORCE_COLOR: undefined,
+    NO_COLOR: undefined,
+  }
+  const JSON_OUT = ['--format', 'json']
+  const demo = (): string => {
+    const dir = project()
+    fs.cpSync(path.join(CLI_ROOT, '..', '..', 'demo'), dir, { recursive: true })
+    return dir
+  }
+  const LINE = 'PLUVIAN_REQUIRES_APPROVAL=false\n'
+
+  it.skipIf(process.platform === 'win32').each([
+    ['the terminal report', []],
+    ['JSON', JSON_OUT],
+  ])('is not written through a link, with %s', (_, format) => {
+    const dir = demo()
+    const kept = path.join(project(), 'kept')
+    const name = `a${ESC}[2J.env`
+    fs.writeFileSync(kept, 'keep me')
+    fs.symlinkSync(kept, path.join(dir, name))
+    const before = run(demo(), ['check', ...format], inCi)
+    const r = run(dir, ['check', ...format], {
+      ...inCi,
+      PLUVIAN_ENV_FILE: name,
+    })
+    expect(fs.readFileSync(kept, 'utf8')).toBe('keep me')
+    expect(fs.readFileSync(path.join(dir, name), 'utf8')).toBe(LINE)
+    // The verdict is the same. The note is not in the machine output.
+    expect(r.code).toBe(before.code)
+    expect(r.stdout).toBe(before.stdout)
+    expect(before.stderr).toBe('')
+    expect(r.stderr).toBe(
+      '  note: "a\\x1b[2J.env" was a link. It is a file now, and nothing was written to where it led.\n',
+    )
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'is not written through a link in the project, from another folder',
+    () => {
+      const dir = demo()
+      const kept = path.join(project(), 'kept')
+      const file = path.join(dir, 'pluvian.env')
+      fs.writeFileSync(kept, 'keep me')
+      fs.symlinkSync(kept, file)
+      run(project(), ['check', dir], { ...inCi, PLUVIAN_ENV_FILE: file })
+      expect(fs.readFileSync(kept, 'utf8')).toBe('keep me')
+      expect(fs.readFileSync(file, 'utf8')).toBe(LINE)
+    },
+  )
+
+  it.each([
+    ['the terminal report', []],
+    ['JSON', JSON_OUT],
+  ])('stops after %s if it cannot be written, and says why', (_, format) => {
+    const dir = demo()
+    fs.mkdirSync(path.join(dir, 'pluvian.env'))
+    const r = run(dir, ['check', ...format], inCi)
+    expect(r.code).toBe(2)
+    expect(r.stdout).not.toBe('')
+    expect(r.stdout).toBe(run(demo(), ['check', ...format], inCi).stdout)
+    expect(r.stderr).toBe(
+      '✗ cannot write the approval signal to "pluvian.env": it is a folder\n',
+    )
+  })
+
+  it.each([
+    ['in a folder that is not there', 'none/x.env'],
+    ['for a reason of the system', 'x'.repeat(300)],
+    ['that is empty', ''],
+  ])('stops for a path %s, and prints it as text', (_, name) => {
+    const dir = demo()
+    const r = run(dir, ['check'], {
+      ...inCi,
+      PLUVIAN_ENV_FILE: name && `${ESC}[2J${name}`,
+    })
+    expect(r.code).toBe(2)
+    expect(r.stderr).toMatch(/^✗ cannot write the approval signal to ".*": ./)
+    expect(r.stderr).not.toContain(ESC)
+    expect(fs.existsSync(path.join(dir, 'pluvian.env'))).toBe(false)
+  })
+
+  it('says true if a finding needs approval, for GitHub too', () => {
+    const dir = project({ spec: 'spec.ts', terraform: '.' })
+    fs.writeFileSync(
+      path.join(dir, 'main.tf'),
+      'resource "aws_s3_bucket" "b" {\n  acl = "public-read"\n}\n',
+    )
+    fs.writeFileSync(
+      path.join(dir, 'spec.ts'),
+      `import { rule, AwsResource, Acl, Effect } from ${JSON.stringify(path.join(CLI_ROOT, 'src', 'index'))}
+export const spec = [
+  rule().resource(AwsResource.S3Bucket).denyAcl(Acl.PublicRead).onViolation(Effect.RequireApproval).message('ask first'),
+]
+`,
+    )
+    const githubEnv = path.join(dir, 'github-env')
+    fs.writeFileSync(githubEnv, 'OTHER=1\n')
+    run(dir, ['check'], { ...inCi, GITHUB_ENV: githubEnv })
+    const yes = 'PLUVIAN_REQUIRES_APPROVAL=true\n'
+    expect(fs.readFileSync(path.join(dir, 'pluvian.env'), 'utf8')).toBe(yes)
+    expect(fs.readFileSync(githubEnv, 'utf8')).toBe(`OTHER=1\n${yes}`)
+  })
+
+  it.each([
+    ['with CI set', { CI: 'true' }, [], true],
+    ['with only GITLAB_CI set', { GITLAB_CI: 'true' }, [], true],
+    ['with SARIF', { CI: 'true' }, ['--format', 'sarif'], false],
+    ['outside of CI', {}, [], false],
+  ])('%s: written or not', (_, ci, format, written) => {
+    const dir = demo()
+    run(dir, ['check', ...format], { ...inCi, CI: undefined, ...ci })
+    expect(fs.existsSync(path.join(dir, 'pluvian.env'))).toBe(written)
+  })
+})
+
 describe('a check that cannot be finished is never a pass (end-to-end)', () => {
   const PORT_OPEN = `resource "aws_security_group" "g" {
   ingress {
