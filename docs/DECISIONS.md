@@ -736,3 +736,11 @@ Accepted: a spec that imports `./rules` stops if a compiled `rules.js` is beside
 Result: the output on the 71 projects of the fixtures, examples and demo is the same as on 2.6.1 to the byte, in all three formats, and the dogfood run gives the same findings. A run of the CLI on the demo takes as long as before.
 Rejected: `.ts` first in jiti's list (it is one of several ways to find another file); a list of all the places where jiti and Node look (above); only words such as `from` and `require(` before a path (`require(isCi ? './ci' : './local')`); a warning (the check would go on with rules that may not be the ones meant); the `pluvian.json` in `.pluvian/` first (the other one is the documented place).
 Decided by the user ("yes to all five"); (2) and (3) came with the review.
+
+## 2026-12-16 — release — 2.6.2 ships the two fixes to which rules run
+Choice: tag 2.6.2 with what is on `main` at `e3e933f` (#179): an import of the spec means one file, and a project has one `pluvian.json`. It ships alone, before the features of 2.7.0. The CHANGELOG says what each gap let through up to 2.6.1.
+Why: both let a merge request switch rules off without a change to a file that is there, so they do not wait for a feature. It is a patch: no vocabulary, no new field, and the same findings.
+Why low: somebody has to be able to add a file to the folder of the rules, or at the top of the project, without a review by the owners of the rules. Whoever can do that can often change the spec too.
+Accepted: builds that passed can stop with exit code 2. "Before you upgrade" lists the cases and what to do in each. Two of them are stricter than the gap needs: JSON without its extension, and a folder that is found by its `main`.
+Dogfood: 455 violations and 2,305 could-not-evaluate, the same findings as on `fcfcb03` (2.6.1's engine). The baseline is recorded on `e3e933f`.
+Decided by the user (a release of its own, 2.6.2, with the two stricter cases).

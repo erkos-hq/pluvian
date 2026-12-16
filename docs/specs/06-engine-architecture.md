@@ -268,7 +268,7 @@ alternatives:
   `.js`/`.mjs`, so a precompiled spec works through the *same* code path;
   precompilation is available if ever needed, not the default. Compile into
   another folder: see the next point.
-- **An import means one file.** Before any of the spec runs, `unclearImports`
+- **An import means one file** (since 2.6.2). Before any of the spec runs, `unclearImports`
   (`spec/imports.ts`) goes through its relative paths, and those of the files it
   imports. It asks the loader itself which file it would take for each, and Node
   too for what Node runs itself. The check stops (`SpecLoadFailed`, exit 2) unless

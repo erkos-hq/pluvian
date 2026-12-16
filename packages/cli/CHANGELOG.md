@@ -9,6 +9,72 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.6.2
+
+A security release with two fixes, both of low severity: a file that is added beside your rules, or a second
+`pluvian.json`, could switch rules off. Now the check stops with exit code 2 and names both files. On the 26 public
+repositories that we test each release on, no finding changes. No DSL vocabulary is added, and you need not read your
+spec again. Some builds that passed can stop now: read **Before you upgrade** if your spec imports other files, or if
+you have a `.pluvian/pluvian.json`.
+
+**The version in `pluvian.json` decides which pluvian the CLI runs.** While it pins an older version, that version
+loads your spec, without the fix for imports. So set it to `2.6.2`.
+
+### Fixed — a file beside your rules could take their place
+
+If your spec imports `./rules`, that can be `rules.ts`, `rules.js`, or `index.ts` in a folder `rules/`, for example.
+Up to 2.6.1, pluvian ran the first one that it found, and did not say that there was another. So a merge request that
+added `rules.js` beside `rules.ts`, and changed no file of yours, could replace your rules with others, or with none.
+In our test with 22 ways to import a file, an added file could do that in 19. A compiled `rules.js` that was left
+beside a newer `rules.ts` had the same effect: the check went by the old rules.
+
+Now pluvian looks up the relative imports before it runs any of the spec. If the file that would run is not the only
+one that the import plainly names, the check stops:
+
+```text
+✗ could not load spec /path/to/your-project/.pluvian/spec.ts: it is not clear which file an import means.
+    "./rules" in spec.ts can be rules.js or rules.ts: delete or rename what is not meant.
+```
+
+This matters if a file can be added to the folder of your rules without a review by the people who own them: for
+example, if `CODEOWNERS` has `.pluvian/spec.ts`, and not the whole folder `.pluvian/`.
+
+pluvian does not look at npm packages that the spec imports, or at names that start with `#`, and it cannot see a path
+that the spec puts together when it runs.
+
+### Fixed — a second `pluvian.json` could take the place of yours
+
+`pluvian.json` can be at the top of the project or in `.pluvian/`. Up to 2.6.1, the one at the top counted if both were
+there, and pluvian did not say so. So if yours is in `.pluvian/`, a merge request that added one at the top could name
+another spec, other Terraform folders or an older version. `init` did this too: in a project with a
+`.pluvian/pluvian.json`, it made a second one at the top.
+
+Now the check stops if both are there, and `init` leaves yours alone and adds no other.
+
+### Docs
+
+[Protect the rules](https://github.com/erkos-hq/pluvian/blob/main/docs/user/how-to/protect-the-rules.md) is a new page:
+which files decide what the check does, and how to have changes to them reviewed, with `CODEOWNERS` examples for GitHub
+and GitLab.
+
+**Before you upgrade:**
+
+- **Set `"version"` in `pluvian.json` to `2.6.2`**, and run `npx @erkos/pluvian@2.6.2 check`. If `package.json` has
+  pluvian too, run `npm i -D @erkos/pluvian@2.6.2`. Update the VS Code extension too: it checks with its own engine.
+- **The check stops with exit code 2, where it ran before, if your project has one of these.** If you do not know a
+  file that the message names, find out who added it before you delete anything.
+  - A compiled `.js` file beside its `.ts` file, if the import can mean both. Delete it, and compile into another
+    folder.
+  - A file and a folder with the same name, such as `rules.ts` and `rules/index.ts`. Rename one of them.
+  - Both `pluvian.json` and `.pluvian/pluvian.json`. Up to 2.6.1, the one at the top counted, so keep that one if your
+    check did what you want. Paths in a `pluvian.json` start in its own folder.
+  - JSON that is imported without its extension. Write `./approvers.json`, and not `./approvers`.
+  - A folder that is found by the `main` in its `package.json`. Write the path of the file that `main` names.
+  - A path in quotes that is no import, but leads to two files, or to one of the two cases above. Write it in parts:
+    `path.join(__dirname, "..", "app")`.
+  - More than 1,000 relative paths in the spec and in what it imports, as in a bundle. Import the files that the bundle
+    was made from.
+
 ## 2.6.1
 
 A security release with three fixes, each of low severity: for what pluvian prints in a CI log, for the approval file

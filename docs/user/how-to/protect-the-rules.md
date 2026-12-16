@@ -61,7 +61,7 @@ import { storageRules } from "./storage";
 export const spec = [...networkRules, ...storageRules];
 ```
 
-It has to be clear which file an import means. If `network.ts` and `network.js` are both there, `./network` can be either of them, and the one that runs need not be the one that your editor opens. So the check stops with exit code 2, before any of the spec runs:
+It has to be clear which file an import means. If `network.ts` and `network.js` are both there, `./network` can be either of them, and the one that runs need not be the one that your editor opens. So since 2.6.2 the check stops with exit code 2, before any of the spec runs:
 
 ```
 ✗ could not load spec /path/to/your-project/.pluvian/spec.ts: it is not clear which file an import means.
@@ -84,4 +84,4 @@ pluvian looks at each text in quotes that starts with `./` or `../`, also one th
 
 ## One `pluvian.json`
 
-It is at the top of the project, or in `.pluvian/`. If both are there, the check stops with exit code 2, as only one of them can count. Delete the one that is not meant. In a `pluvian.json` in `.pluvian/`, paths start in that folder.
+It is at the top of the project, or in `.pluvian/`. If both are there, the check stops with exit code 2 since 2.6.2, as only one of them can count. Up to 2.6.1, it is the one at the top. Delete the one that is not meant. In a `pluvian.json` in `.pluvian/`, paths start in that folder.
