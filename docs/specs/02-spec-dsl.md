@@ -7,8 +7,8 @@ artifact in the product — see `/docs/specs/01-product-overview.md`
 
 ## Design rule: no bare strings for domain values
 
-Every domain concept — resource type, port, effect, tag key, region,
-environment, instance class, ACL — is a TypeScript `enum`. This is
+Every domain concept in the vocabulary — resource type, attribute, port,
+effect, tag key, environment, ACL — is a TypeScript `enum`. This is
 not a style preference; it is the mechanism that makes typos into
 compile errors instead of silent governance gaps.
 
@@ -95,8 +95,6 @@ enum Port {
   RDP      = 3389,
   Postgres = 5432,
   MySQL    = 3306,
-  Redis    = 6379,
-  MongoDB  = 27017,
 }
 
 enum Cidr {
@@ -118,12 +116,10 @@ enum Environment {
 
 // AWS attributes (Azure/GCP attribute names live in their own modules).
 enum AwsAttribute {
-  StorageEncrypted      = 'storage_encrypted',
-  PubliclyAccessible    = 'publicly_accessible',
-  ServerSideEncryption  = 'server_side_encryption',
-  HttpsOnly             = 'https_only',
-  MultiAz               = 'multi_az',
-  DeletionProtection    = 'deletion_protection',
+  StorageEncrypted   = 'storage_encrypted',
+  PubliclyAccessible = 'publicly_accessible',
+  MultiAz            = 'multi_az',
+  DeletionProtection = 'deletion_protection',
 }
 
 enum Acl {
@@ -137,11 +133,6 @@ enum Tag {
   CostCenter         = 'cost_center',
   Environment        = 'environment',
   DataClassification = 'data_classification',
-}
-
-enum Region {
-  Brazil  = 'sa-east-1',
-  USEast1 = 'us-east-1',
 }
 
 // Org-defined approval groups/roles — enum-backed like every other domain
@@ -162,7 +153,10 @@ enum Approver {
 > *identical* typo-safety (a misspelled member is a compile error); only
 > cross-file inlining (a micro-optimization irrelevant to a CLI that runs
 > for milliseconds) differs. This is a deliberate, documented deviation,
-> not a regression of the "no bare strings" rule, which still holds fully.
+> not a regression of the "no bare strings" rule. Regions are
+> not in the vocabulary: `.region()` takes text. Declare an `enum` of your own
+> for them, as for an organization's tag keys, so that a typo is a compile
+> error.
 
 ## Multi-provider vocabulary namespacing (decided, implemented)
 

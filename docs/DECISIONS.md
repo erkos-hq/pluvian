@@ -657,3 +657,9 @@ Why: up to 2.5.7 an `undefined` value makes 15 conditions pass everything (two o
 Accepted: a spec that ran can stop with exit code 2, also for a call that worked by chance, such as a port given as text or a list with one value. A rule that judged nothing can find violations once it is corrected. The CHANGELOG has both under "Before you upgrade", with examples of what can still pass.
 Dogfood: 455 violations and 2,305 could-not-evaluate, the same findings as on `850f1e6` (2.5.7's engine). The run uses `coreSecurity` and the CIS presets, which have no such argument, so it shows that no rule of theirs is refused, not the fix. The baseline is recorded on `2abb3e4`.
 Decided by the user (a patch release of its own; neutral wording in #164 and the full text here; "merge #164 and start the 2.5.8 release PR").
+
+## 2026-12-15 — docs — an exception is an ignore comment; the list of exceptions in the spec is not built
+Choice: spec 04 and the authoring skill describe `# pluvian:ignore <rule>: <reason>` as the way to let one resource break a rule, and say what it does not do: it has no end date and no approver, and a waived finding is in no report. The list of exceptions that both described (`exception({ rule, resource, approvedBy, expires })`) is marked as not built.
+Why: they have had it since the first version, and the engine never did. A spec that calls `exception()` does not load (exit code 2), and an `exceptions` list of plain objects is not read, with no message. The skill is what an AI assistant follows to write a spec.
+Rejected: building it now, as nobody has asked for an end date yet; only replacing the sample, which would leave the promise of an expiry date and an approver.
+Decided by the user ("fix the exceptions docs and open the PR").
