@@ -8,6 +8,9 @@ export default defineConfig({
     // merge timing test in src/hcl/normalize.functions.test.ts reads
     // process.cpuUsage, which counts the whole process.
     pool: 'forks',
+    // An end-to-end test starts the CLI from its TypeScript source, up to three
+    // times, and jiti compiles that source each time: about 2 s on a CI runner.
+    testTimeout: 30_000,
     include: ['src/**/*.test.ts', 'tests/**/*.test.ts'],
     coverage: {
       provider: 'v8',

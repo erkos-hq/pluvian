@@ -1,10 +1,22 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { loadSpec, importSpecModule } from './load'
 import { rule } from './rule'
 import { AwsResource, Port } from '../vocabulary'
+
+// The real one, which also counts what is transpiled.
+const transpiled = vi.hoisted(() => [] as (string | undefined)[])
+vi.mock('./transpile', async (original) => {
+  const { remembering } = await original<typeof import('./transpile')>()
+  const counted: typeof remembering = (transpile) =>
+    remembering((options) => {
+      transpiled.push(options.filename)
+      return transpile(options)
+    })
+  return { remembering: counted }
+})
 
 describe('loadSpec', () => {
   it('returns validated rules when all builders are valid', () => {
@@ -66,6 +78,8 @@ describe('loadSpec', () => {
 })
 
 describe('importSpecModule', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
   it('returns ConfigNotFound for a missing spec path', async () => {
     const r = await importSpecModule('does/not/exist/spec.ts')
     expect(r.ok).toBe(false)
@@ -145,6 +159,70 @@ describe('importSpecModule', () => {
         message: 'second',
         approvers: ['sre', 'platform-team'],
       })
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.each([undefined, 'true'])(
+    'leaves no file behind, with the settings of jiti for that: %s',
+    async (setting) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-spec-'))
+      const temp = path.join(dir, 'temp')
+      fs.mkdirSync(temp)
+      fs.writeFileSync(path.join(dir, 'rules.ts'), 'export const rules = []\n')
+      const specPath = path.join(dir, 'spec.ts')
+      fs.writeFileSync(
+        specPath,
+        "import '@erkos/pluvian'\n" +
+          "export { rules as spec } from './rules'\n" +
+          'export const here = import.meta\n',
+      )
+      for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, temp)
+      vi.stubEnv('JITI_FS_CACHE', setting)
+      vi.stubEnv('JITI_ESM_EVAL_TEMP_FILE', setting)
+      try {
+        expect(await importSpecModule(specPath)).toEqual({
+          ok: true,
+          value: [],
+        })
+        expect(fs.readdirSync(temp)).toEqual([])
+        expect(fs.readdirSync(dir).sort()).toEqual([
+          'rules.ts',
+          'spec.ts',
+          'temp',
+        ])
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it('transpiles nothing again for a spec that did not change', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-spec-'))
+    const specPath = path.join(dir, 'spec.ts')
+    fs.writeFileSync(specPath, 'export const spec = []\n')
+    try {
+      transpiled.length = 0
+      await importSpecModule(specPath)
+      expect(transpiled).toEqual([specPath])
+      expect((await importSpecModule(specPath)).ok).toBe(true)
+      expect(transpiled).toEqual([specPath])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('loads a spec that imports a file with a top-level await', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-spec-'))
+    fs.writeFileSync(
+      path.join(dir, 'rules.ts'),
+      'export const rules = await Promise.resolve([])\n',
+    )
+    const specPath = path.join(dir, 'spec.ts')
+    fs.writeFileSync(specPath, "export { rules as spec } from './rules'\n")
+    try {
+      expect(await importSpecModule(specPath)).toEqual({ ok: true, value: [] })
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

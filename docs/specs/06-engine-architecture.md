@@ -257,9 +257,10 @@ alternatives:
   per-platform via `optionalDependencies`). Adding any of them would
   smuggle a native binary back into the dependency tree — exactly what
   the "The decision depends on staying pure-JS" section forbids. `jiti`
-  is **pure JavaScript** (bundled Babel, filesystem-cached, no native
-  deps), so it changes nothing about the zero-install cross-platform
-  story.
+  is **pure JavaScript** (bundled Babel, no native deps), so it changes
+  nothing about the zero-install cross-platform story. Its filesystem cache
+  is off (`fsCache: false`): each process transpiles the spec from its file, and
+  keeps the result only in memory.
 - **Proven pattern.** ESLint flat config, Nuxt, and others use `jiti` for
   exactly this "load a user's `.ts` config" job.
 - **Precompile stays as a free escape hatch.** `jiti` also loads
