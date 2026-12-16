@@ -6,7 +6,10 @@ describe('quoted', () => {
   it('shows a name as inert text that cannot end its quotes', () => {
     const esc = String.fromCodePoint(0x1b)
     expect(quoted('infra')).toBe('"infra"')
-    expect(quoted(`x". Run: ${esc}y`)).toBe(String.raw`"x\". Run: \x1by"`)
+    expect(quoted(`x". Run: ${esc}y`)).toBe(String.raw`"x\x22. Run: \x1by"`)
+    // A backslash before the quote does not undo it.
+    const back = String.fromCharCode(92)
+    expect(quoted(`x${back}". Run: y`).slice(1, -1)).not.toContain('"')
   })
 })
 

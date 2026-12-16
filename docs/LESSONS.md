@@ -1617,3 +1617,7 @@ REST update verbs — the rulesets API is PUT-based.
   code takes it as done.
 - **KEEP:** `appendText` in a VS Code hover is no plain text: spaces become `&nbsp;`, so a copied command does not
   run, and `pluvian@2.7.0` becomes a mail link. Put versions and commands in code spans, and check what can be in them.
+- **AVOID:** looking at a file by its name and then opening it. It can be another file by then. The first draft did
+  that for `pluvian.json`, and only CodeQL saw it, which runs in CI and not in the local gate.
+  **KEEP:** open it first, without waiting (`O_NONBLOCK`), and look at what was opened (`readTextFile`,
+  `version/config.ts`).

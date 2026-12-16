@@ -5,6 +5,7 @@ import { CODE_EXTENSIONS, isFile } from '../spec/imports'
 import {
   CONFIG_PATHS,
   readEngineConfig,
+  readTextFile,
   TerraformRoot,
 } from '../version/config'
 import { Environment } from '../vocabulary'
@@ -162,7 +163,7 @@ function codeOf(spec: string): string {
   const file = [spec, ...index].find(isFile)
   if (file === undefined) return ''
   try {
-    return fs.readFileSync(file, 'utf8').replace(COMMENT_OR_STRING, ' ')
+    return readTextFile(file).replace(COMMENT_OR_STRING, ' ')
   } catch {
     return ''
   }

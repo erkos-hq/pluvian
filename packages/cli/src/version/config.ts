@@ -72,6 +72,25 @@ function configProblems(parsed: unknown): string[] {
   return problems
 }
 
+/**
+ * The text of a regular file. Throws for anything else: a device may have no end,
+ * and a pipe waits for a writer (not with `O_NONBLOCK`). What was opened is what
+ * is looked at, so it cannot be another file than the one that is read.
+ */
+export function readTextFile(file: string): string {
+  const { O_RDONLY, O_NONBLOCK } = fs.constants as {
+    O_RDONLY: number
+    O_NONBLOCK?: number // not on Windows
+  }
+  const fd = fs.openSync(file, O_RDONLY | (O_NONBLOCK ?? 0))
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw new Error('it is not a file')
+    return fs.readFileSync(fd, 'utf8')
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
 export function readEngineConfig(
   cwd: string,
 ): Result<LoadedConfig, EngineError> {
@@ -91,10 +110,7 @@ export function readEngineConfig(
   // must ride the Err track like every other operational failure, not
   // escape as a raw SyntaxError/ENOENT past the Result contract.
   try {
-    // Not a device or a pipe, which may have no end.
-    if (!fs.statSync(p).isFile())
-      return err({ kind: 'ConfigInvalid', path: p, detail: 'it is not a file' })
-    const parsed: unknown = JSON.parse(fs.readFileSync(p, 'utf8'))
+    const parsed: unknown = JSON.parse(readTextFile(p))
     const problems = configProblems(parsed)
     if (problems.length > 0)
       return err({

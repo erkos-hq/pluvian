@@ -3,8 +3,7 @@ import * as path from 'path'
 import { renderError } from '../report/report'
 import { sanitizeForTerminal } from '../report/sanitize'
 import { Result, err, ok } from '../result/result'
-import { isFile } from '../spec/imports'
-import { readEngineConfig } from '../version/config'
+import { readEngineConfig, readTextFile } from '../version/config'
 import { commandOf, pinStatus } from '../version/pin'
 import { quoted, runIn } from './text'
 
@@ -124,13 +123,10 @@ export function olderInPackageJson(
   dir: string,
   running: string,
 ): string | undefined {
-  const file = path.join(dir, 'package.json')
-  if (!isFile(file)) return undefined
   try {
-    const pkg = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<
-      string,
-      Record<string, unknown> | null
-    > | null
+    const pkg = JSON.parse(
+      readTextFile(path.join(dir, 'package.json')),
+    ) as Record<string, Record<string, unknown> | null> | null
     return ['dependencies', 'devDependencies']
       .map((group) => pkg?.[group]?.['@erkos/pluvian'])
       .map((range) => String(range).replace(/^[\^~=v]{1,2}/, ''))
