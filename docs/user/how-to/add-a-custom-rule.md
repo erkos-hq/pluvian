@@ -22,7 +22,7 @@ Optional knobs:
 - `.region(...)`, `.providerAlias(...)` — scope to a region/provider alias.
 - `.approvers(...)` — who must sign off (for `require_approval`).
 
-A rule can carry **multiple conditions** (all must fire to violate — they AND). A rule can target **multiple resource types** (`.resource(AwsResource.X, AwsResource.Y)`).
+A rule can carry **multiple conditions**: each is judged on its own, and one that fires is enough for a violation. They share the rule's id, effect and message, so a `pluvian:ignore` for the rule silences all of them. Write a rule for each if they need their own. A rule can target **multiple resource types** (`.resource(AwsResource.X, AwsResource.Y)`).
 
 ## The condition families
 

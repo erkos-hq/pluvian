@@ -542,8 +542,8 @@ Start with `npm run context` from `packages/cli/`.
 - A removed enum member is a compile error in an editor only. A project that still names it stops with exit code 2 from 2.5.8 on, so the CHANGELOG entry of such a removal has to say so.
 
 **Deferred / open:**
-- Two pages say that the conditions of one rule "AND" and that all must fire (`docs/user/reference/dsl.md:40`, `docs/user/how-to/add-a-custom-rule.md:25`). The engine judges each condition on its own, and one that fires is a violation. A docs fix, its own branch.
-- `.mustHave()`, which the builder does not have, is still in code samples of `.claude/skills/pluvian-spec-authoring/SKILL.md` and `docs/specs/02-spec-dsl.md`.
+- ~~Two pages say that the conditions of one rule "AND" and that all must fire (`docs/user/reference/dsl.md:40`, `docs/user/how-to/add-a-custom-rule.md:25`). The engine judges each condition on its own, and one that fires is a violation. A docs fix, its own branch.~~ (done, 2026-12-15)
+- ~~`.mustHave()`, which the builder does not have, is still in code samples of `.claude/skills/pluvian-spec-authoring/SKILL.md` and `docs/specs/02-spec-dsl.md`.~~ (done, 2026-12-15)
 - Examples of what a spec that loads can still get wrong are in the 2.5.8 CHANGELOG, under "Before you upgrade".
 - N+16's two LOW items (the SSL rule on a clone, and a `dynamic "clone"`) are still OPEN in `docs/ROADMAP.md`.
 

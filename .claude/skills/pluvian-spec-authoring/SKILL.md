@@ -101,7 +101,7 @@ every rule.
 export const spec = [
   rule()
     .resource(AwsResource.DbInstance)
-    .mustHave(AwsAttribute.StorageEncrypted)
+    .mustBeTrue(AwsAttribute.StorageEncrypted)
     .message('RDS encryption at rest required'),
 ]
 ```
@@ -163,14 +163,13 @@ Full detail: `/docs/specs/04-governance-model.md` §"Exception handling."
   before that, not after).
 - A rule that silently weakens an existing rule's scope instead of
   adding a proper time-limited exception.
-- A `.mustHave(AwsAttribute.PubliclyAccessible)` used to mean "must NOT be
-  publicly accessible" — check whether the attribute condition's
-  polarity actually matches the intent; "must have X=true" and "must
-  not have X=true" are different conditions and the builder API should
-  make this unambiguous (see `/docs/specs/02-spec-dsl.md`'s note on this
-  exact ambiguity — if the current `RuleBuilder` implementation
-  conflates them, flag it rather than writing around the ambiguity
-  silently).
+- A `.mustBeTrue(AwsAttribute.PubliclyAccessible)` used to mean "must NOT
+  be publicly accessible". That is `.denyWhenTrue(…)`, which passes when
+  the attribute is left out, or `.mustBeFalse(…)`, which does not. Use
+  `.mustBeFalse(…)` if the provider's default is `true`, or if the value
+  has to be written down. Check that each condition's polarity matches the
+  message. There is no `.mustHave()` (see the note in
+  `/docs/specs/02-spec-dsl.md`).
 - Tag/port/resource enum values duplicated with slightly different
   casing or naming instead of reusing the canonical one already defined.
 

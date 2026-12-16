@@ -204,7 +204,8 @@ class RuleBuilder {
   private _allResources = false
   private _ports: Port[] = []
   private _tags: Tag[] = []
-  private _mustHaveAttrs: AwsAttribute[] = []
+  private _mustBeTrue: AwsAttribute[] = []
+  private _denyWhenTrue: AwsAttribute[] = []
   private _denyAcls: Acl[] = []
   private _environment?: Environment
   private _effect: Effect = Effect.Block
@@ -233,8 +234,13 @@ class RuleBuilder {
     return this
   }
 
-  mustHave(...attrs: AwsAttribute[]): this {
-    this._mustHaveAttrs = attrs
+  mustBeTrue(...attrs: AwsAttribute[]): this {
+    this._mustBeTrue = attrs
+    return this
+  }
+
+  denyWhenTrue(...attrs: AwsAttribute[]): this {
+    this._denyWhenTrue = attrs
     return this
   }
 
@@ -284,7 +290,8 @@ class RuleBuilder {
     const hasCondition =
       this._ports.length > 0 ||
       this._tags.length > 0 ||
-      this._mustHaveAttrs.length > 0 ||
+      this._mustBeTrue.length > 0 ||
+      this._denyWhenTrue.length > 0 ||
       this._denyAcls.length > 0
     if (!hasCondition) {
       throw new Error('Rule must have at least one condition')
@@ -323,8 +330,16 @@ function loadSpec(rules: RuleBuilder[]): RuleBuilder[] {
 
 ## Worked example: a realistic starter spec
 
+It loads with the builder as shipped, which has more methods than the
+reference above.
+
 ```typescript
 // .pluvian/spec.ts
+import {
+  rule, Acl, Approver, AwsAttribute, AwsResource, Effect, Environment,
+  LifecycleAttribute, Port, Tag,
+} from '@erkos/pluvian'
+
 export const spec = [
 
   // ── Networking ──────────────────────────────────────
@@ -340,18 +355,21 @@ export const spec = [
   rule()
     .resource(AwsResource.SecurityGroup)
     .environment(Environment.Production)
-    .denyIngress(Port.Postgres, Port.MySQL, Port.Redis)
-    .message('Database ports must not be open to internet'),
+    .denyIngress(Port.Postgres, Port.MySQL)
+    .message('Postgres and MySQL must not be open to internet'),
 
   // ── Encryption ───────────────────────────────────────
   rule()
     .resource(AwsResource.DbInstance)
-    .mustHave(AwsAttribute.StorageEncrypted, AwsAttribute.DeletionProtection)
+    .mustBeTrue(AwsAttribute.StorageEncrypted, AwsAttribute.DeletionProtection)
     .message('RDS requires encryption at rest and deletion protection'),
 
   rule()
     .resource(AwsResource.S3Bucket)
-    .mustHave(AwsAttribute.ServerSideEncryption)
+    .mustHaveAssociated(
+      AwsResource.S3BucketServerSideEncryptionConfiguration,
+      AwsAttribute.Bucket,
+    )
     .message('S3 buckets require server-side encryption'),
 
   // ── Tagging ──────────────────────────────────────────
@@ -368,27 +386,29 @@ export const spec = [
 
   rule()
     .resource(AwsResource.DbInstance)
-    .mustHave(AwsAttribute.PubliclyAccessible) // see note below
+    .denyWhenTrue(AwsAttribute.PubliclyAccessible) // see note below
     .message('RDS instances must not be publicly accessible'),
 
   // ── Production gates ─────────────────────────────────
   rule()
     .resource(AwsResource.DbInstance)
     .environment(Environment.Production)
+    .mustBeTrue(LifecycleAttribute.PreventDestroy)
     .onViolation(Effect.RequireApproval)
-    .approvers(Approver.PlatformTeam, Approver.FinOps)
-    .message('Large DB instance in production requires approval'),
+    .approvers(Approver.PlatformTeam, Approver.SRE)
+    .message('A production DB without prevent_destroy requires approval'),
 
 ]
 ```
 
-> Note: "must NOT have attribute X = true" (deny-when-true) vs. "must
-> have attribute X = true" (require-true) are semantically different
-> conditions that the v1 `RuleBuilder` above conflates for brevity. When
-> implementing, add a distinct `.denyWhenTrue(AwsAttribute)` /
-> `.mustBeTrue(AwsAttribute)` pair rather than overloading `.mustHave()` —
-> this table is illustrative of vocabulary, not a literal API contract
-> to copy verbatim.
+> Note: "X must be true" (`.mustBeTrue(AwsAttribute)`) and "X must not be
+> true" (`.denyWhenTrue(AwsAttribute)`) are different conditions, so they
+> are different methods. `.denyWhenTrue` passes an attribute that is left
+> out; where the provider's default is `true`, use
+> `.mustBeFalse(AwsAttribute)`. The first sketch of this document had one
+> method for all, `.mustHave()`; the builder does not have it. Several
+> conditions on one rule are judged each on its own: one that fires is a
+> violation.
 
 ## Style rule: prose-readability check
 
