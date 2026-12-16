@@ -24,6 +24,7 @@ const report = (over: Partial<CheckReport> = {}): CheckReport => ({
   passed: 4,
   couldNotEvaluate: [],
   ungoverned: [],
+  waived: [],
   ...over,
 })
 const ran = (r: CheckReport, pinned?: string): CheckOutcome => ({
@@ -38,7 +39,7 @@ const deps = (runCheck: (root: string) => Promise<CheckOutcome>) => ({
 })
 const good = succeeded(
   { items: [], projectLevel: [] },
-  { violations: 0, passed: 9, couldNotEvaluate: 0 },
+  { violations: 0, passed: 9, couldNotEvaluate: 0, waived: 0 },
 )
 
 describe('runProject — one project, one check, whatever happens', () => {
@@ -57,9 +58,81 @@ describe('runProject — one project, one check, whatever happens', () => {
       violations: 1,
       passed: 4,
       couldNotEvaluate: 0,
+      waived: 0,
     })
     expect(r.log[0]).toContain('[startup] infra: 1 violation(s), 4 passed')
     expect(r.log.join('\n')).toContain('aws_s3_bucket.b (main.tf:3)')
+  })
+
+  it('counts what an ignore comment waived, and lists it in the log only', async () => {
+    const evil = `ok${esc}[2J${rlo}\n✗ forged`
+    const waived: CheckReport['waived'] = [
+      {
+        kind: 'violation',
+        ruleId: 'no-ssh',
+        message: 'SSH must not be open',
+        effect: Effect.Block,
+        resource: 'aws_security_group.bastion',
+        file: 'main.tf',
+        line: 9,
+        detail: 'port 22 open to 0.0.0.0/0',
+        waiver: { ruleId: 'no-ssh', reason: 'bastion, OPS-12' },
+      },
+      {
+        kind: 'couldNotEvaluate',
+        ruleId: 'no-ssh',
+        resource: 'aws_security_group.unknown',
+        file: 'main.tf',
+        line: 19,
+        reason: 'unresolved var',
+        waiver: {},
+      },
+      {
+        kind: 'violation',
+        ruleId: evil,
+        message: evil,
+        effect: Effect.Warn,
+        resource: evil,
+        file: evil,
+        line: 29,
+        detail: evil,
+        waiver: { reason: evil },
+      },
+    ]
+    const r = await runProject(
+      ROOT,
+      undefined,
+      'infra',
+      'startup',
+      deps(async () => ran(report({ waived }))),
+    )
+    expect(r.state.counts.waived).toBe(3)
+    expect(r.state.items).toHaveLength(1) // the violation, no squiggle for these
+    expect(r.log[0]).toBe(
+      '[startup] infra: 1 violation(s), 4 passed, 0 could not be evaluated, 0 ungoverned, 3 waived',
+    )
+    expect(r.log.slice(2, 4)).toEqual([
+      '  ○ aws_security_group.bastion (main.tf:9) — SSH must not be open — port 22 open to 0.0.0.0/0 (no-ssh), waived: bastion, OPS-12',
+      '  ○ aws_security_group.unknown (main.tf:19) — unresolved var (no-ssh), waived: no reason given',
+    ])
+    // One line each, whatever the repository wrote.
+    expect(r.log).toHaveLength(5)
+    expect(r.log.slice(2).filter((line) => line.includes('\n'))).toEqual([])
+    const log = r.log.join('\n')
+    expect(log).not.toContain(esc)
+    expect(log).not.toContain(rlo)
+  })
+
+  it('says nothing about waived findings if there are none', async () => {
+    const r = await runProject(
+      ROOT,
+      undefined,
+      'infra',
+      'startup',
+      deps(async () => ran(report())),
+    )
+    expect(r.state.counts.waived).toBe(0)
+    expect(r.log.join('\n')).not.toContain('waived')
   })
 
   it('reports a pin mismatch for the caller to notify about', async () => {

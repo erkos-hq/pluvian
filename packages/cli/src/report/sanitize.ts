@@ -6,6 +6,25 @@ const UNSAFE =
   /\r\n|[\p{Cc}\p{Cf}\u2028\u2029\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/gu
 
 /**
+ * Make the hidden characters in a JSON text visible. `JSON.stringify` escapes
+ * only those below U+0020, so the others would be in the file as they are, where
+ * a viewer may act on them. Written as JSON's own escapes they can be seen, and
+ * whoever parses the file gets the same values. (A character of two UTF-16 units
+ * takes two escapes. A line break here is one of the layout, not of a value.)
+ */
+export const showHiddenInJson = (json: string): string =>
+  json.replace(UNSAFE, (ch) =>
+    ch === '\n'
+      ? ch
+      : ch
+          .split('')
+          .map(
+            (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`,
+          )
+          .join(''),
+  )
+
+/**
  * Make text that came from a repository file safe to print to a terminal.
  *
  * A path, a JSON parse message or a version pin from `pluvian.json` is

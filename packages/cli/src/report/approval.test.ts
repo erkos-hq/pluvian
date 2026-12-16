@@ -24,6 +24,7 @@ const rep = (violations: Violation[]): CheckReport => ({
   passed: 0,
   couldNotEvaluate: [],
   ungoverned: [],
+  waived: [],
 })
 
 describe('effect-driven exit codes', () => {

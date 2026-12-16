@@ -59,6 +59,26 @@ export interface Unevaluable {
   readonly reason: string
 }
 
+/** The ignore comment behind a waived finding, as far as it says something. */
+export interface Waiver {
+  /** The rule it names. Without one, it waives every rule on its block. */
+  readonly ruleId?: string
+  /** Free text from the repository. */
+  readonly reason?: string
+}
+
+/**
+ * A finding that an ignore comment took out of the verdict, with all it says.
+ * In one that could not be evaluated, `reason` is why not; why it was waived is
+ * in `waiver`.
+ */
+export type Waived =
+  | (Violation & { readonly kind: 'violation'; readonly waiver: Waiver })
+  | (Unevaluable & {
+      readonly kind: 'couldNotEvaluate'
+      readonly waiver: Waiver
+    })
+
 /** Success-track payload with THREE outcomes (doc 06, Rule 2). */
 export interface CheckReport {
   readonly violations: Violation[]
@@ -73,6 +93,9 @@ export interface CheckReport {
     file: string
     line: number
   }[]
+  /** Findings that an ignore comment waived. They are in none of the lists
+   *  above, and change neither the exit code nor the approval. */
+  readonly waived: Waived[]
 }
 
 type ConditionOutcome =
@@ -2899,5 +2922,5 @@ export function evaluate(
     }
   }
 
-  return { violations, passed, couldNotEvaluate, ungoverned: [] }
+  return { violations, passed, couldNotEvaluate, ungoverned: [], waived: [] }
 }

@@ -15,9 +15,16 @@ export interface Counts {
   readonly violations: number
   readonly passed: number
   readonly couldNotEvaluate: number
+  /** Findings that an ignore comment waived. */
+  readonly waived: number
 }
 
-const NO_COUNTS: Counts = { violations: 0, passed: 0, couldNotEvaluate: 0 }
+const NO_COUNTS: Counts = {
+  violations: 0,
+  passed: 0,
+  couldNotEvaluate: 0,
+  waived: 0,
+}
 
 export interface ProjectState {
   /** Findings from the last check that RAN. */
@@ -63,11 +70,13 @@ export function statusModel(
   let violations = 0
   let passed = 0
   let couldNotEvaluate = 0
+  let waived = 0
   const failures: string[] = []
   for (const [root, state] of states) {
     violations += state.counts.violations
     passed += state.counts.passed
     couldNotEvaluate += state.counts.couldNotEvaluate
+    waived += state.counts.waived
     if (state.error) {
       failures.push(
         `  ${inert(labelOf(root), 100, { singleLine: true })}: ${inert(firstLine(state.error.message), 200, { singleLine: true })} — ` +
@@ -77,7 +86,14 @@ export function statusModel(
       )
     }
   }
-  const head = `pluvian — ${states.size} project(s) · click to re-check`
+  const head = [
+    `pluvian — ${states.size} project(s) · click to re-check`,
+    ...(waived > 0
+      ? [
+          `${waived} finding(s) waived by an ignore comment: see the pluvian output`,
+        ]
+      : []),
+  ]
   return {
     text:
       `pluvian ✓ ${passed} · ✗ ${violations} · ? ${couldNotEvaluate}` +
@@ -85,11 +101,11 @@ export function statusModel(
     tooltip:
       failures.length > 0
         ? [
-            head,
+            ...head,
             `⚠ ${failures.length} project(s) failed to run:`,
             ...failures,
           ].join('\n')
-        : head,
+        : head.join('\n'),
     warning: failures.length > 0,
   }
 }

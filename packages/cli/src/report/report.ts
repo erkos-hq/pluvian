@@ -1,8 +1,8 @@
-import { CheckReport, Violation } from '../engine/evaluate'
+import { CheckReport, Violation, Waived } from '../engine/evaluate'
 import { EngineError } from '../result/errors'
 import { Effect } from '../vocabulary'
 import { isExactPin } from '../version/pin'
-import { sanitizeForTerminal } from './sanitize'
+import { sanitizeForTerminal, showHiddenInJson } from './sanitize'
 
 const assertNever = (x: never): never => {
   throw new Error(`unhandled: ${JSON.stringify(x)}`)
@@ -42,6 +42,32 @@ export const requiresApproval = (r: CheckReport): boolean =>
  */
 export function reportExitCode(report: CheckReport): 0 | 1 {
   return hasBlocking(report) ? 1 : 0
+}
+
+/** What a waived finding would be without the comment. */
+const waivedAs = (w: Waived): string => {
+  if (w.kind === 'couldNotEvaluate') return 'could not evaluate'
+  switch (w.effect) {
+    case Effect.Block:
+      return 'blocking'
+    case Effect.RequireApproval:
+      return 'approval required'
+    case Effect.Warn:
+      return 'warning'
+    default:
+      return assertNever(w.effect)
+  }
+}
+
+// A reason is a comment of any length. In the terminal a long one would push the
+// verdict out of sight, and a run of spaces could move what follows it to the
+// start of a line. The whole text is in the JSON.
+const MAX_REASON = 500
+const reasonText = (w: Waived): string => {
+  const text = (w.waiver.reason ?? 'no reason given').replace(/\p{Zs}+/gu, ' ')
+  if (text.length <= MAX_REASON) return text
+  // Not half a character at the end.
+  return `${text.slice(0, MAX_REASON).replace(/\p{Cs}$/u, '')}…`
 }
 
 export function renderTerminal(
@@ -97,6 +123,18 @@ export function renderTerminal(
     }
   }
 
+  if (report.waived.length > 0) {
+    lines.push(paint('── WAIVED ──', ANSI.yellow, ANSI.bold))
+    for (const w of report.waived) {
+      const what = w.kind === 'violation' ? w.message : w.reason
+      lines.push(
+        `${paint('○', ANSI.yellow)} ${t(w.resource)}  (${t(w.file)}:${w.line}): ${t(what)} (${t(w.ruleId)}, ${waivedAs(w)})`,
+      )
+      if (w.kind === 'violation' && w.detail) lines.push(`    ${t(w.detail)}`)
+      lines.push(`    ↳ ${t(reasonText(w))}`)
+    }
+  }
+
   if (report.ungoverned.length > 0) {
     lines.push(
       paint('── NOT GOVERNED (vocabulary gap) ──', ANSI.yellow, ANSI.bold),
@@ -108,11 +146,17 @@ export function renderTerminal(
     }
   }
 
+  // On the same line as the verdict, so that no pass looks like one without it.
+  const waived =
+    report.waived.length > 0 ? `, ${report.waived.length} waived` : ''
+
   lines.push('')
   if (report.violations.length === 0) {
     if (cne === 0) {
       // Reserve the unqualified green check for a truly complete pass.
-      lines.push(`${paint('✓ passed', ANSI.green)} (${report.passed} checks)`)
+      lines.push(
+        `${paint('✓ passed', ANSI.green)} (${report.passed} checks)${waived}`,
+      )
     } else {
       // No violations, but some checks couldn't be evaluated — those are
       // gaps to review, not successes, so don't show a clean green ✓.
@@ -120,7 +164,7 @@ export function renderTerminal(
         `${paint('⚠ no violations', ANSI.magenta)}, but ${paint(
           `${cne} could not be evaluated`,
           ANSI.magenta,
-        )} — review the section above (${report.passed} passed)`,
+        )} — review the section above (${report.passed} passed)${waived}`,
       )
     }
   } else {
@@ -129,7 +173,7 @@ export function renderTerminal(
       ? paint(`✗ ${count}`, ANSI.red)
       : paint(`⚠ ${count}`, ANSI.yellow)
     lines.push(
-      `${vmark}, ${paint(`${report.passed} passed`, ANSI.green)}, ${paint(`${cne} could not be evaluated`, ANSI.magenta)}`,
+      `${vmark}, ${paint(`${report.passed} passed`, ANSI.green)}, ${paint(`${cne} could not be evaluated`, ANSI.magenta)}${waived}`,
     )
     if (requiresApproval(report))
       lines.push(
@@ -152,16 +196,15 @@ export function renderTerminal(
 export const JSON_SCHEMA_VERSION = 1
 
 export function renderJson(report: CheckReport): string {
-  return JSON.stringify(
-    {
-      schemaVersion: JSON_SCHEMA_VERSION,
-      ...report,
-      requiresApproval: requiresApproval(report),
-    },
-    null,
-    2,
-  )
+  return jsonText({
+    schemaVersion: JSON_SCHEMA_VERSION,
+    ...report,
+    requiresApproval: requiresApproval(report),
+  })
 }
+
+const jsonText = (value: unknown): string =>
+  showHiddenInJson(JSON.stringify(value, null, 2))
 
 /**
  * Tool identity for the SARIF `runs[].tool.driver`. The renderer is pure
@@ -229,6 +272,10 @@ const effectToSarifLevel = (e: Effect): 'error' | 'warning' =>
  *  - Each could-not-evaluate / ungoverned entry → a `note`-level result so
  *    the engine's "gaps must be visible" discipline carries through (they
  *    surface in the dashboard but do NOT gate like violations).
+ *  - What an ignore comment waived → `runs[].properties.waived`, NOT a result.
+ *    SARIF has `suppressions` for it, but GitHub does not name that among the
+ *    properties it uses, and has an alert for each result: every waived finding
+ *    would be back as an open one. GitLab skips a suppressed result.
  *  - The deduplicated rule set → `tool.driver.rules[]` (id, message, default
  *    level) so dashboards can group/suppress by rule.
  *
@@ -327,27 +374,24 @@ export function renderSarif(report: CheckReport, tool: SarifToolInfo): string {
     },
   }))
 
-  return JSON.stringify(
-    {
-      $schema: SARIF_SCHEMA,
-      version: '2.1.0',
-      runs: [
-        {
-          tool: {
-            driver: {
-              name: '@erkos/pluvian',
-              version: tool.version,
-              informationUri: tool.informationUri,
-              rules,
-            },
+  return jsonText({
+    $schema: SARIF_SCHEMA,
+    version: '2.1.0',
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: '@erkos/pluvian',
+            version: tool.version,
+            informationUri: tool.informationUri,
+            rules,
           },
-          results: [...violationResults, ...cneResults, ...ungovernedResults],
         },
-      ],
-    },
-    null,
-    2,
-  )
+        results: [...violationResults, ...cneResults, ...ungovernedResults],
+        properties: { waived: report.waived },
+      },
+    ],
+  })
 }
 
 /** Exhaustive over EngineError.kind (doc 06). */

@@ -48,6 +48,7 @@ const full: CheckReport = {
   ungoverned: [
     { type: 'aws_widget', name: 'g', file: 'terraform/x.tf', line: 1 },
   ],
+  waived: [],
 }
 
 const sarif = () => JSON.parse(renderSarif(full, TOOL)) as SarifDoc
@@ -182,6 +183,7 @@ describe('renderSarif — SARIF 2.1.0 output', () => {
           passed: 0,
           couldNotEvaluate: [],
           ungoverned: [],
+          waived: [],
         },
         TOOL,
       ),
@@ -194,7 +196,13 @@ describe('renderSarif — SARIF 2.1.0 output', () => {
   it('a clean report still emits valid SARIF (empty results, no rules)', () => {
     const doc = JSON.parse(
       renderSarif(
-        { violations: [], passed: 7, couldNotEvaluate: [], ungoverned: [] },
+        {
+          violations: [],
+          passed: 7,
+          couldNotEvaluate: [],
+          ungoverned: [],
+          waived: [],
+        },
         TOOL,
       ),
     ) as SarifDoc
@@ -223,6 +231,7 @@ describe('renderSarif — SARIF 2.1.0 output', () => {
           passed: 0,
           couldNotEvaluate: [],
           ungoverned: [],
+          waived: [],
         },
         TOOL,
       ),
@@ -254,6 +263,7 @@ describe('renderSarif — SARIF 2.1.0 output', () => {
           passed: 0,
           couldNotEvaluate: [],
           ungoverned: [],
+          waived: [],
         },
         TOOL,
       ),

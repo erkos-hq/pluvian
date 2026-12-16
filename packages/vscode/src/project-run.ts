@@ -86,18 +86,32 @@ export async function runProject(
         violations: report.violations.length,
         passed: report.passed,
         couldNotEvaluate: report.couldNotEvaluate.length,
+        waived: report.waived.length,
       }),
       failed: false,
       log: [
         `${prefix} ${report.violations.length} violation(s), ` +
           `${report.passed} passed, ${report.couldNotEvaluate.length} could ` +
-          `not be evaluated, ${report.ungoverned.length} ungoverned`,
+          `not be evaluated, ${report.ungoverned.length} ungoverned` +
+          (report.waived.length > 0 ? `, ${report.waived.length} waived` : ''),
         ...mapped.projectLevel.map((line) => `  ${block(line)}`),
         ...report.violations.map(
           (v) =>
             `  ✗ ${oneLine(v.resource, 200)} (${oneLine(v.file, 400)}:${v.line}) — ` +
             block(inert(v.message, LOG_MAX)),
         ),
+        // Here only: a squiggle would put back what the comment took away.
+        ...report.waived.map((w) => {
+          const what =
+            w.kind === 'violation'
+              ? [w.message, ...(w.detail ? [w.detail] : [])].join(' — ')
+              : w.reason
+          return (
+            `  ○ ${oneLine(w.resource, 200)} (${oneLine(w.file, 400)}:${w.line}) — ` +
+            `${oneLine(what, LOG_MAX)} (${oneLine(w.ruleId, 100)}), ` +
+            `waived: ${oneLine(w.waiver.reason ?? 'no reason given', 1000)}`
+          )
+        }),
       ],
       pin: pinMismatch(outcome.pinnedVersion, outcome.engineVersion),
     }

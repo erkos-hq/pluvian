@@ -85,11 +85,11 @@ Two distinct "gap" categories, both surfaced but for different reasons:
 | **could not evaluate** | pluvian has a rule for this resource, but can't statically resolve a value it needs | Review the reason; accept, supply a default, narrow scope, or suppress |
 | **ungoverned**         | pluvian _recognizes_ the resource type but has no rule for it                       | Add a custom rule, or accept the coverage gap                          |
 
-Both are visible so coverage is honest. A clean run is `0 violations, 0 could not evaluate, 0 ungoverned` — that's a fully-governed, fully-resolved project.
+Both are visible so coverage is honest. A clean run has 0 violations, 0 could not evaluate, 0 ungoverned and 0 waived — that's a fully-governed, fully-resolved project without exceptions.
 
 ## In SARIF / JSON output
 
-Could-not-evaluate entries appear as `note`-level results in SARIF (visible in the security dashboard, but they do not gate) and in the `couldNotEvaluate` array in JSON. Use the level/array to filter them in your own dashboards.
+Could-not-evaluate entries appear as `note`-level results in SARIF (visible in the security dashboard, but they do not gate) and in the `couldNotEvaluate` array in JSON. Use the level/array to filter them in your own dashboards. One that an [ignore comment](./handle-exceptions.md) waived is in neither: it is in the [`waived` list](./read-the-output.md#json).
 
 ## See also
 

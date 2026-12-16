@@ -9,7 +9,7 @@ import {
   IgnoreDirective,
   UngovernedResource,
 } from '../hcl/parse'
-import { buildIgnoreMatcher } from './ignores'
+import { applyWaivers } from './ignores'
 import { evaluate, CheckReport, Unevaluable } from '../engine/evaluate'
 import {
   NormalizedResource,
@@ -109,20 +109,19 @@ export async function check(
     moduleCalls,
   )
 
-  // Apply inline `pluvian:ignore` directives — suppress findings (violations +
+  // Apply inline `pluvian:ignore` directives to the findings (violations +
   // could-not-evaluate) whose file + block-start line match a directive
-  // EXACTLY (see `buildIgnoreMatcher`). A module file's directives are recorded
+  // EXACTLY (see `buildWaiverFinder`). A module file's directives are recorded
   // once per call under that call's trace, so one directive in a module file
-  // covers the finding in every call of the module.
-  const isIgnored = buildIgnoreMatcher(ignores)
-  return ok({
-    violations: report.violations.filter(
-      (v) => !isIgnored(v.file, v.line, v.ruleId),
+  // covers the finding in every call of the module, and is listed for each.
+  return ok(
+    applyWaivers(
+      {
+        ...report,
+        couldNotEvaluate: [...moduleSkips, ...report.couldNotEvaluate],
+        ungoverned,
+      },
+      ignores,
     ),
-    passed: report.passed,
-    couldNotEvaluate: [...moduleSkips, ...report.couldNotEvaluate].filter(
-      (u) => !isIgnored(u.file, u.line, u.ruleId),
-    ),
-    ungoverned,
-  })
+  )
 }

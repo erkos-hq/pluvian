@@ -100,6 +100,35 @@ describe('a spec with a misspelled enum member (end-to-end)', () => {
   })
 })
 
+describe('waived findings (end-to-end)', () => {
+  // All findings of the project are waived, one that blocks and one that needs
+  // an approval among them.
+  const dir = path.join(__dirname, 'fixtures', 'waived-findings')
+
+  it('are in the report, and change neither the exit code nor the approval', () => {
+    const r = run(dir, ['check'])
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain(
+      '○ aws_security_group.generated  (terraform/generated.tf.json:4): SSH must not be open to the internet (no-ssh, blocking)\n' +
+        '    port 22 open to 0.0.0.0/0\n    ↳ written by a tool\n',
+    )
+    expect(r.stdout).toContain('\n✓ passed (1 checks), 7 waived\n')
+    expect(r.stdout).not.toContain('PLUVIAN_REQUIRES_APPROVAL')
+  })
+
+  it('are in the JSON and SARIF files too', () => {
+    const json = run(dir, ['check', '--format', 'json'])
+    const sarif = run(dir, ['check', '--format', 'sarif'])
+    expect([json.code, sarif.code]).toEqual([0, 0])
+    const report = JSON.parse(json.stdout)
+    expect(report).toMatchObject({ schemaVersion: 1, requiresApproval: false })
+    expect(report.waived).toHaveLength(7)
+    const [sarifRun] = JSON.parse(sarif.stdout).runs
+    expect(sarifRun.results).toEqual([])
+    expect(sarifRun.properties.waived).toEqual(report.waived)
+  })
+})
+
 describe('a hostile pin is printed as inert text and never as a command (end-to-end)', () => {
   const pinned = (version: string) =>
     run(project({ version, spec: 's.ts', terraform: 't' }), ['check'])

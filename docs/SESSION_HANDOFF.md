@@ -570,13 +570,13 @@ Start with `npm run context` from `packages/cli/`.
 - In `hcl/`, only `ENOENT` and `ENOTDIR` mean that a file is not there. Any other error of a lookup stops the check, unless the tools would meet it too (`docs/LESSONS.md`, 2026-12-16).
 
 **Deferred / open:**
-- The extension 2.5.9 was not opened in VS Code yet; the workflow's smoke test ran its bundled engine. To check: install `erkos.pluvian-vscode@2.5.9` and open a copy of `demo/` with a `terraform/.terraform/modules/modules.json` that has only `{` in it. It should show the error on that file, and check again by itself when `.terraform` is deleted. No test covers that second part.
-- A waived finding is in no report (`docs/specs/04-governance-model.md`, since #168 also in the how-to): the next step below.
+- ~~The extension 2.5.9 was not opened in VS Code yet; the workflow's smoke test ran its bundled engine. To check: install `erkos.pluvian-vscode@2.5.9` and open a copy of `demo/` with a `terraform/.terraform/modules/modules.json` that has only `{` in it. It should show the error on that file, and check again by itself when `.terraform` is deleted. No test covers that second part.~~ Done on 2026-12-16: both work.
+- ~~A waived finding is in no report (`docs/specs/04-governance-model.md`, since #168 also in the how-to): the next step below.~~ (done, 2026-12-16)
 - Override files are not merged, which can be a silent pass (OPEN in `docs/ROADMAP.md`). They have a place in the order agreed with the user.
 - N+16's two LOW items (the SSL rule on a clone, and a `dynamic "clone"`) are still OPEN in `docs/ROADMAP.md`.
 
 **Next resume step (STOP after each step for its gate and PR):**
-1. [Opus] Show in the report what an ignore comment waived, where and why. Start when the user says so, with the design: it changes the output in the terminal, JSON and SARIF, and the extension.
+1. ~~[Opus] Show in the report what an ignore comment waived, where and why. Start when the user says so, with the design: it changes the output in the terminal, JSON and SARIF, and the extension.~~ (done, 2026-12-16)
 2. Then the next engine follow-ups, in the order agreed with the user: ask them which.
 3. Then N+13's steps 2 to 6, unchanged.
 

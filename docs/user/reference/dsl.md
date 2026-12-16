@@ -284,7 +284,7 @@ See [how to scope](../how-to/scope-to-environment.md).
 
 ## Inline ignore directive
 
-Suppress findings on a specific block, with a reason (auditable in the diff):
+Suppress findings on a specific block, with a reason (it is in the diff, and the report lists each waived finding with it):
 
 ```hcl
 # pluvian:ignore: bastion — SSH is intentional behind a corp-VPN CIDR

@@ -38,7 +38,8 @@ palette entry explains how to scaffold one instead of erroring.
   with the `pluvian.showUngoverned` setting on (off by default).
 - **Status bar** `pluvian ✓ n · ✗ n · ? n` (passed · violations ·
   could-not-evaluate; `⚠ n` on a warning background if any project failed
-  to run — hover for which and why). Click to re-check everything.
+  to run — hover for which and why). Click to re-check everything. If ignore
+  comments waived findings, the tooltip has their number.
 - **A file that doesn't parse** (a half-typed line, a broken `pluvian.json`
   or spec) doesn't wipe the screen: the last good findings stay, the file to
   fix gets an **Error** (`pluvian (check failed)`) at the position the parser
@@ -50,7 +51,8 @@ palette entry explains how to scaffold one instead of erroring.
   While a project's check is failing, the ignore Quick Fix is held back: its
   findings are from before your edit, so their lines may have moved.
 - **Problems panel** groups findings per file and severity; the full
-  per-project report goes to the **pluvian output channel**.
+  per-project report goes to the **pluvian output channel**. Only there can you
+  see what an ignore comment waived, where and why: it gets no squiggle.
 - **Ignore directive**: `# pluvian:ignore: <reason>` on the line above a
   block (or trailing it) suppresses that block's findings — the editor
   view updates on the next save, same as CI. Faster: put the cursor on a

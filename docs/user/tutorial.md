@@ -151,7 +151,7 @@ resource "aws_security_group" "bastion" {
 }
 ```
 
-Without the directive, `coreSecurity` flags this group twice (SSH open to the internet, missing tags); with it, the check passes. The directive suppresses findings on the block below it; the reason is right there in the diff for review. Keep it above the block (or at the end of the block's first line): written inside the block, it does not cover that block and waives the next one in the file instead. See [handle exceptions](./how-to/handle-exceptions.md) for the full syntax (suppress one rule by its id, what a directive covers).
+Without the directive, `coreSecurity` flags this group twice (SSH open to the internet, missing tags); with it, the check passes, and the report lists both under `WAIVED` with your reason. The directive suppresses findings on the block below it; the reason is right there in the diff for review. Keep it above the block (or at the end of the block's first line): written inside the block, it does not cover that block and waives the next one in the file instead. See [handle exceptions](./how-to/handle-exceptions.md) for the full syntax (suppress one rule by its id, what a directive covers).
 
 ## 9. Wire it to CI
 

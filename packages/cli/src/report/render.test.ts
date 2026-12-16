@@ -26,6 +26,7 @@ const report: CheckReport = {
     },
   ],
   ungoverned: [],
+  waived: [],
 }
 
 describe('renderTerminal (non-empty report)', () => {

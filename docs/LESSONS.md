@@ -1531,3 +1531,15 @@ REST update verbs — the rulesets API is PUT-based.
   folder it runs in, so in `app/` it shows nothing of `infra/.terraform`.
   **KEEP:** run such a command in a subfolder too, and on names that Git puts in quotes (`größe/`) or that
   differ in letter case. `git ls-files ':/'` looks in the whole repository.
+
+## 2026-12-16 — report — a shorter form of a finding must still tell two of them apart
+
+- **AVOID:** leaving a part out of a second view because one example reads well without it. The list of
+  waived findings had no detail, so a rule on SSH and RDP gave the same two lines twice, and neither said
+  which port. The quality gate found it by running a rule with two conditions.
+  **KEEP:** show a new view two findings of one rule on one block, and all sections at once. A test that
+  reads only the last line let the whole list go missing from a build that fails; the test gate showed that
+  by taking the section out.
+- **AVOID:** taking a format's own property as the place for a thing before reading what its readers do with
+  it. SARIF has `suppressions`, and GitHub's page on SARIF does not list it and makes an alert of each result.
+  **KEEP:** read the page of each tool that takes the file, and say what was not tried.
