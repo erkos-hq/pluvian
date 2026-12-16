@@ -4,8 +4,9 @@ export default defineConfig({
   test: {
     globals: false,
     environment: 'node',
-    // extension.ts imports the `vscode` module (unavailable outside the
-    // extension host); every other module is pure and tested directly.
+    // The `vscode` module is only there in the extension host, and only
+    // extension.ts imports it: its test has a stand-in. The other modules are
+    // pure and tested directly.
     include: ['src/**/*.test.ts'],
   },
 })

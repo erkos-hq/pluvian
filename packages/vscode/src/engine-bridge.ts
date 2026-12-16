@@ -30,6 +30,7 @@ export interface CheckRun {
 export interface CheckFailure {
   readonly ok: false
   readonly error: EngineError
+  readonly pinnedVersion?: string
   readonly engineVersion: string
   /** The project's pluvian.json, when it could be read — where to mark config failures. */
   readonly configPath?: string
@@ -67,6 +68,7 @@ export async function runCheck(projectRoot: string): Promise<CheckOutcome> {
     : {
         ok: false,
         error: r.error,
+        pinnedVersion,
         engineVersion: bundledEngineVersion,
         configPath,
         specPath,
@@ -80,37 +82,4 @@ export async function runCheck(projectRoot: string): Promise<CheckOutcome> {
  */
 export function initCommand(): string {
   return `npx @erkos/pluvian@${bundledEngineVersion.split('.')[0]} init`
-}
-
-export interface PinMismatch {
-  readonly pinned: string
-  readonly running: string
-}
-
-// A pin worth quoting: a plain (pre-release) version. Anything else in
-// `"version"` is repository text and is not repeated in a notification.
-const PLAIN_PIN = /^\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.-]{1,32})?$/
-
-/**
- * The notification for a pin mismatch. A notification renders
- * `[text](command:…)` as a link, and `pluvian.json` is repository content —
- * so the pin is quoted only when it is a plain version.
- */
-export function pinNotice(mm: PinMismatch): string {
-  const pinned = PLAIN_PIN.test(mm.pinned) ? mm.pinned : 'a different version'
-  return `pluvian: spec pins engine ${pinned}, extension bundles ${mm.running} — align to keep editor and CI verdicts identical`
-}
-
-/**
- * Any difference between pin and bundled engine is a mismatch worth
- * surfacing — the engine's own gate is exact-equality, so even a
- * semver-compatible pin gets a nudge to align.
- */
-export function pinMismatch(
-  pinned: string | undefined,
-  running: string,
-): PinMismatch | undefined {
-  return pinned !== undefined && pinned !== running
-    ? { pinned, running }
-    : undefined
 }

@@ -69,6 +69,8 @@ export type {
 export type { EngineError, RuleValidationError } from './result/errors'
 export type { Result } from './result/result'
 export { readEngineConfig } from './version/config'
+export { pinStatus } from './version/pin'
+export type { PinStatus } from './version/pin'
 export type {
   EngineConfig,
   LoadedConfig,

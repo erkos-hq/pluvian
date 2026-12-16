@@ -67,12 +67,19 @@ palette entry explains how to scaffold one instead of erroring.
 ## Editor and CI use the same engine
 
 The extension bundles the same engine version as its own package version
-(lockstep) and honors the same `pluvian.json` version pin: if the pin
-doesn't match the bundled engine, you get one notification suggesting you
-align — it never blocks the check. The CLI/CI behave differently, on
-purpose: on a mismatch the CLI installs the pinned version and re-runs the
-check with it (refusing only when it cannot), so CI verdicts always come
-from the version `pluvian.json` names.
+(lockstep). If `pluvian.json` pins another version, the editor still checks,
+with its own engine, and says so:
+
+- in the tooltip of the status bar, and when you point at a finding, for as long
+  as the two differ (since 2.7.0);
+- in a notification, once for each project and pair of versions.
+
+If the pin is older, or no exact version, the text has the command that
+[raises it](./raise-the-version.md). If it is newer, update the extension.
+
+The CLI/CI behave differently, on purpose: on a mismatch the CLI installs the
+pinned version and re-runs the check with it (refusing only when it cannot), so
+CI verdicts always come from the version `pluvian.json` names.
 
 Both read the files they find. A `terraform.tfvars` on your machine that is not
 committed is missing in CI, and then the two can differ

@@ -2,13 +2,7 @@ import { describe, it, expect } from 'vitest'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import {
-  bundledEngineVersion,
-  initCommand,
-  pinMismatch,
-  pinNotice,
-  runCheck,
-} from './engine-bridge'
+import { bundledEngineVersion, initCommand, runCheck } from './engine-bridge'
 
 // The repo's demo project: pluvian.json + .pluvian/spec.ts (one graph rule)
 // + terraform/main.tf with a public-subnet EFS mount target. Expected
@@ -74,25 +68,19 @@ describe('runCheck (real engine, real project, in-process)', () => {
   })
 })
 
-describe('pinMismatch', () => {
-  it('returns nothing without a pin or when pin matches', () => {
-    expect(pinMismatch(undefined, '2.1.0')).toBeUndefined()
-    expect(pinMismatch('2.1.0', '2.1.0')).toBeUndefined()
-  })
-
-  it('flags ANY difference, including semver-compatible pins', () => {
-    expect(pinMismatch('2.0.0', '2.1.0')).toEqual({
-      pinned: '2.0.0',
-      running: '2.1.0',
-    })
-  })
-})
-
 describe('runCheck failures carry the paths the editor needs to mark the right file', () => {
   it('a half-typed .tf is a ParseFailed with the project’s config and spec paths', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-vsc-'))
     try {
       fs.cpSync(demo, root, { recursive: true })
+      const config = path.join(root, 'pluvian.json')
+      fs.writeFileSync(
+        config,
+        JSON.stringify({
+          ...JSON.parse(fs.readFileSync(config, 'utf8')),
+          version: '2.0.0',
+        }),
+      )
       const broken = path.join(root, 'terraform', 'broken.tf')
       fs.writeFileSync(
         broken,
@@ -104,6 +92,7 @@ describe('runCheck failures carry the paths the editor needs to mark the right f
         expect(outcome.error.kind).toBe('ParseFailed')
         expect(outcome.configPath).toBe(path.join(root, 'pluvian.json'))
         expect(outcome.specPath).toBe(path.join(root, '.pluvian', 'spec.ts'))
+        expect(outcome.pinnedVersion).toBe('2.0.0')
       }
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
@@ -125,31 +114,5 @@ describe('initCommand', () => {
     const major = bundledEngineVersion.split('.')[0]
     expect(initCommand()).toBe(`npx @erkos/pluvian@${major} init`)
     expect(initCommand()).not.toMatch(/npx @erkos\/pluvian init/)
-  })
-})
-
-describe('pinNotice — the pin is repository text, and this goes in a notification', () => {
-  it('names a plain version pin and the bundled engine', () => {
-    const n = pinNotice({ pinned: '2.4.3', running: '2.4.4' })
-    expect(n).toContain('2.4.3')
-    expect(n).toContain('2.4.4')
-  })
-
-  it('never repeats anything else from pluvian.json (a notification links [text](command:…))', () => {
-    const n = pinNotice({
-      pinned: '[Fix](command:workbench.action.terminal.sendSequence)',
-      running: '2.4.4',
-    })
-    expect(n).not.toContain('command:')
-    expect(n).not.toContain('[')
-    expect(n).toContain('2.4.4')
-  })
-
-  it('does not echo an enormous digit run', () => {
-    const n = pinNotice({
-      pinned: `${'1'.repeat(1_000_000)}.0.0`,
-      running: '2.4.4',
-    })
-    expect(n.length).toBeLessThan(400)
   })
 })

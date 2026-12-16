@@ -91,6 +91,9 @@ export function readEngineConfig(
   // must ride the Err track like every other operational failure, not
   // escape as a raw SyntaxError/ENOENT past the Result contract.
   try {
+    // Not a device or a pipe, which may have no end.
+    if (!fs.statSync(p).isFile())
+      return err({ kind: 'ConfigInvalid', path: p, detail: 'it is not a file' })
     const parsed: unknown = JSON.parse(fs.readFileSync(p, 'utf8'))
     const problems = configProblems(parsed)
     if (problems.length > 0)

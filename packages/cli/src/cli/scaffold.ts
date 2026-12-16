@@ -1,14 +1,27 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import { endsAsTf, isNeverRoot } from '../hcl/tf-files'
-import { CONFIG_PATHS, TerraformRoot } from '../version/config'
+import { CODE_EXTENSIONS, isFile } from '../spec/imports'
+import {
+  CONFIG_PATHS,
+  readEngineConfig,
+  TerraformRoot,
+} from '../version/config'
 import { Environment } from '../vocabulary'
-import { composeSpec, ProfileName } from './profiles'
+import {
+  composedPresets,
+  composeSpec,
+  PresetName,
+  ProfileName,
+} from './profiles'
 
 export interface ScaffoldFile {
   readonly path: string
   readonly content: string
 }
+
+/** The spec that `init` makes, named from the project's root. */
+const SPEC_PATH = path.join('.pluvian', 'spec.ts')
 
 function pluvianJson(
   version: string,
@@ -30,7 +43,7 @@ export function scaffoldFiles(
 ): ScaffoldFile[] {
   return [
     { path: 'pluvian.json', content: pluvianJson(version, terraform) },
-    { path: path.join('.pluvian', 'spec.ts'), content: specContent },
+    { path: SPEC_PATH, content: specContent },
   ]
 }
 
@@ -103,15 +116,62 @@ export interface InitResult {
   readonly skipped: string[]
   readonly terraform: TerraformRoot | TerraformRoot[]
   readonly detected: boolean
+  /** The spec that counts: the one that `pluvian.json` names. */
+  readonly spec: string
+  /** `pluvian.json` names a spec that is not there, and `init` did not make it. */
+  readonly missingSpec: boolean
+  /** If `init` made no spec: the presets asked for that its code has no name of. */
+  readonly notAdded: readonly PresetName[]
+  /** And those that it has. */
+  readonly named: readonly PresetName[]
+  readonly namesCoreSecurity: boolean
 }
 
 /** Also a link that leads to nothing: writing to it would make a file there. */
 const isThere = (file: string): boolean =>
   fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined
 
+/** The same for a name from `pluvian.json`, which can be one that no file has. */
+function isSpecThere(file: string): boolean {
+  try {
+    return isThere(file)
+  } catch {
+    return false
+  }
+}
+
+/** The `pluvian.json` of a project, if it has one: `init` changes none. */
+export const configIn = (dir: string): string | undefined =>
+  CONFIG_PATHS.find((p) => isThere(path.join(dir, p)))
+
+/** The spec that the project's `pluvian.json` names, if there is one to read. */
+function specNamedIn(dir: string): string | undefined {
+  const loaded = readEngineConfig(dir)
+  if (!loaded.ok) return undefined
+  const { baseDir, config } = loaded.value
+  return path.relative(dir, path.resolve(baseDir, config.spec)) || '.'
+}
+
+// Also one that does not end, so that no text is gone through twice.
+const COMMENT_OR_STRING =
+  /\/\*[\s\S]*?(?:\*\/|$)|\/\/.*|'(?:[^'\\\n]|\\[\s\S])*'?|"(?:[^"\\\n]|\\[\s\S])*"?|`(?:[^`\\]|\\[\s\S])*`?/g
+
+/** The code of a spec without its comments and strings. */
+function codeOf(spec: string): string {
+  const index = CODE_EXTENSIONS.map((e) => path.join(spec, 'index' + e))
+  const file = [spec, ...index].find(isFile)
+  if (file === undefined) return ''
+  try {
+    return fs.readFileSync(file, 'utf8').replace(COMMENT_OR_STRING, ' ')
+  } catch {
+    return ''
+  }
+}
+
 /**
  * Scaffold a new pluvian project into `dir`. Never overwrites an existing
- * file (fail-safe). Adapts `terraform` to an existing layout: an explicit
+ * file (fail-safe), and makes no spec that the project's `pluvian.json` does not
+ * name. Adapts `terraform` to an existing layout: an explicit
  * `opts.terraform` wins; otherwise it is auto-detected; a greenfield
  * project falls back to `./terraform` (and that dir is created). The
  * generated spec.ts is composed from `opts.profile` / `opts.presets`
@@ -129,14 +189,24 @@ export function initProject(
   const created: string[] = []
   const skipped: string[] = []
 
+  const config = configIn(dir)
+  const spec = specNamedIn(dir) ?? SPEC_PATH
+  const hadSpec = isSpecThere(path.join(dir, spec))
+  const code = codeOf(path.join(dir, spec))
+  const names = (preset: string): boolean =>
+    new RegExp(`\\b${preset}\\b`).test(code)
   const specContent = composeSpec({
     profile: opts.profile,
     presets: opts.presets,
   })
   for (const f of scaffoldFiles(version, terraform, specContent)) {
+    if (f.path === SPEC_PATH && spec !== SPEC_PATH) {
+      if (hadSpec) skipped.push(spec)
+      continue
+    }
     const target = path.join(dir, f.path)
-    const places = CONFIG_PATHS.includes(f.path) ? CONFIG_PATHS : [f.path]
-    const there = places.find((p) => isThere(path.join(dir, p)))
+    const isConfig = CONFIG_PATHS.includes(f.path)
+    const there = isConfig ? config : isThere(target) ? f.path : undefined
     if (there !== undefined) {
       skipped.push(there)
       continue
@@ -146,8 +216,9 @@ export function initProject(
     created.push(f.path)
   }
 
-  // Only scaffold an empty terraform/ dir for a greenfield project.
-  if (greenfield) {
+  // Only scaffold an empty terraform/ dir for a greenfield project: a
+  // pluvian.json that was there says where its Terraform is.
+  if (greenfield && config === undefined) {
     const tf = path.join(dir, 'terraform')
     if (!isThere(tf)) {
       fs.mkdirSync(tf, { recursive: true })
@@ -155,5 +226,20 @@ export function initProject(
     }
   }
 
-  return { created, skipped, terraform, detected: !greenfield }
+  const isAsked = opts.profile !== undefined || opts.presets !== undefined
+  const asked =
+    isAsked && !created.includes(spec)
+      ? composedPresets(opts.profile, opts.presets)
+      : []
+  return {
+    created,
+    skipped,
+    terraform,
+    detected: !greenfield,
+    spec,
+    missingSpec: !hadSpec && spec !== SPEC_PATH,
+    notAdded: asked.filter((p) => !names(p)),
+    named: asked.filter(names),
+    namesCoreSecurity: names('coreSecurity'),
+  }
 }

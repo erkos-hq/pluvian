@@ -31,7 +31,7 @@ Full rule detail in the [reference catalog](../reference/rules/); the shape of t
 - **`nist80053`** — NIST SP 800-53 additions on top of coreSecurity.
 - **`dataProtection`** — data-protection additions (encryption + retention breadth beyond the core baseline).
 
-The framework packs (`pciDss`, `soc2`, `nist80053`, `dataProtection`) **compose on top of `coreSecurity`** — they add stricter/broader controls, they don't duplicate the baseline. Always spread `coreSecurity` first, then the framework pack, then the per-cloud CIS pack, then your rules.
+The framework packs (`pciDss`, `soc2`, `nist80053`, `dataProtection`) **compose on top of `coreSecurity`** — they add stricter/broader controls, they don't duplicate the baseline. In a new spec, spread `coreSecurity` first, then the framework pack, then the per-cloud CIS pack, then your rules. In a spec that you use already, [add a pack at the end](#add-a-pack-later).
 
 ## A realistic spec
 
@@ -82,6 +82,31 @@ export const spec = [
 | SOC 2 audit                | `+ soc2`                                                                                                                                                                         |
 | US-gov / NIST              | `+ nist80053`                                                                                                                                                                    |
 | Extra encryption/retention | `+ dataProtection`                                                                                                                                                               |
+
+## Add a pack later
+
+`init` changes no spec that is there. If you run it with `--presets`, it prints what to add (since 2.7.0), and stops with exit code 2 if a pack is missing:
+
+```bash
+npx @erkos/pluvian@2.7.0 init --presets soc2
+```
+
+Add the pack to the import, and spread it **at the end of the list**, after your own rules:
+
+```ts
+import { coreSecurity, cisAws, soc2, rule } from "@erkos/pluvian";
+
+export const spec = [
+  ...coreSecurity,
+  ...cisAws,
+  // your own rules stay where they are
+  ...soc2,
+];
+```
+
+Why at the end? A rule without an `.id()` gets its name from its place in the list, such as `rule-60`, and an [ignore comment](./handle-exceptions.md) uses that name. If you add a pack further up, the rules after it get new numbers. A comment for `rule-60` then waives what another rule finds, and the finding that you had waived is back. You can give your own rules an `.id()`. But many rules in the packs have no `.id()`, so their names can still change.
+
+`init` looks for the names of the packs in the spec file itself. If your rules come from another file that has the pack, there is nothing to add.
 
 ## Don't agree with a preset rule?
 

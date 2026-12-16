@@ -1969,6 +1969,15 @@ How to read them on `main`:
   - **A root with such files takes more memory** — OPEN, LOW. Its scopes are
     built twice, so up to about twice as much for the values. A very large root
     that just fitted may not fit any more.
+- ✅ **A command raises the pin, and `init` says what it did not do** — DONE in 2.7.0
+  (`updatePin`, `cli/update.ts`; `argProblem`, `cli/args.ts`; `initProject`, `cli/scaffold.ts`;
+  `pinNote`, the extension's `pin.ts`): `pluvian update` writes the version that runs into
+  `pluvian.json`; `init --presets` prints what to add to a spec that is there; the extension
+  shows a pin of another version in the status bar and under a finding. What is left:
+  - **What a newer version finds that the old one did not** is not shown before the pin
+    changes — not planned yet. Run the check after `update`, before you commit.
+  - **`check` leaves out an option that it does not know** — by design for 2.x: a build may
+    have one.
 - ✅ **An import of the spec means one file, and a project has one `pluvian.json`** —
   DONE in 2.6.2 (`unclearImports`, `spec/imports.ts`; `readEngineConfig`, `version/config.ts`):
   if two files can be meant, the check stops with exit code 2 and names both. What is

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import * as path from 'path'
 import { Effect, type CheckReport } from '@erkos/pluvian'
-import type { CheckOutcome } from './engine-bridge'
+import type { CheckFailure, CheckOutcome } from './engine-bridge'
 import { runProject } from './project-run'
 import { succeeded } from './project-state'
 
@@ -135,7 +135,7 @@ describe('runProject — one project, one check, whatever happens', () => {
     expect(r.log.join('\n')).not.toContain('waived')
   })
 
-  it('reports a pin mismatch for the caller to notify about', async () => {
+  it('keeps a pin of another version in the state', async () => {
     const r = await runProject(
       ROOT,
       undefined,
@@ -143,7 +143,7 @@ describe('runProject — one project, one check, whatever happens', () => {
       'startup',
       deps(async () => ran(report(), '2.4.3')),
     )
-    expect(r.pin).toEqual({ pinned: '2.4.3', running: '2.4.4' })
+    expect(r.state.pin).toEqual({ pinned: '2.4.3', running: '2.4.4' })
     const same = await runProject(
       ROOT,
       undefined,
@@ -151,7 +151,33 @@ describe('runProject — one project, one check, whatever happens', () => {
       'startup',
       deps(async () => ran(report(), '2.4.4')),
     )
-    expect(same.pin).toBeUndefined()
+    expect(same.state.pin).toBeUndefined()
+  })
+
+  // A spec for a newer engine may not load here: that is when the note helps.
+  it('knows the pin when the check fails, and keeps the last one if it cannot', async () => {
+    const pin = { pinned: '2.4.3', running: '2.4.4' }
+    const fails = (over: Partial<CheckFailure>) =>
+      deps(async () => ({
+        ok: false,
+        error: { kind: 'ConfigInvalid', path: 'pluvian.json', detail: 'd' },
+        engineVersion: '2.4.4',
+        ...over,
+      }))
+    const go = (before: typeof good | undefined, d: ReturnType<typeof deps>) =>
+      runProject(ROOT, before, 'infra', 'startup', d)
+    const read = { configPath: path.join(ROOT, 'pluvian.json') }
+    const now = await go(undefined, fails({ ...read, pinnedVersion: '2.4.3' }))
+    expect(now.state.pin).toEqual(pin)
+    // The config could not be read: what it said last still shows.
+    expect((await go(now.state, fails({}))).state.pin).toEqual(pin)
+    // It could, and the pin is right now.
+    const raised = fails({ ...read, pinnedVersion: '2.4.4' })
+    expect((await go(now.state, raised)).state.pin).toBeUndefined()
+    const broken = deps(async () => {
+      throw new Error('boom')
+    })
+    expect((await go(now.state, broken)).state.pin).toEqual(pin)
   })
 
   it('a check that could not run keeps the last good result and marks the file to fix', async () => {

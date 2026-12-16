@@ -279,6 +279,8 @@ enterprise bundle + PCI. (Browse/copy templates in
 > printing the corrective command. A repository `.npmrc` is honoured by the
 > re-run only when `npx` itself fetched the engine you launched (it already read
 > that file); for a pre-installed engine the re-run ignores it and uses your user-level npm config.
+> To raise the pin, run `npx @erkos/pluvian@x.y.z update` with the version that
+> you want ([how](https://github.com/erkos-hq/pluvian/blob/main/docs/user/how-to/raise-the-version.md)).
 > (`@latest` is never used — unbounded across majors.)
 
 **2. Edit** `.pluvian/spec.ts` — add rules / switch presets to fit your org:
@@ -318,7 +320,7 @@ GitLab CI step, or upload SARIF to code scanning with
 Code](https://marketplace.visualstudio.com/items?itemName=erkos.pluvian-vscode)**
 (`erkos.pluvian-vscode`) — the same engine, in your editor: diagnostics on
 `.tf` save, could-not-evaluate gaps as hints, a `✓ n · ✗ n · ? n` status
-bar, and a pin mismatch that notifies instead of blocking. Open a pluvian
+bar, and a note if the pin in `pluvian.json` is another version. Open a pluvian
 project folder (or a parent folder containing several — projects are
 discovered per workspace, each checked with isolated scope, findings
 aggregated in one Problems panel). Zero local Node/npm required: the

@@ -283,6 +283,49 @@ with spaces, `~` (8.3 short names such as `RUNNER~1`) or non-ASCII characters
 falls back to the refusal, with its own `note:`. Organizations that cannot
 guarantee either setup set `PLUVIAN_NO_REEXEC=1` and keep the refusal.
 
+### Raising the pin: `pluvian update` (2.7.0)
+
+`npx @erkos/pluvian@<version> update [projectRoot]` writes the version that runs into
+`pluvian.json` (`src/cli/update.ts`). It looks for no newer one, so the version stays a
+decision of the team. The command that pluvian prints has the exact version (or `x.y.z`, for
+the one that you pick), and not `@2`: npm may start an older 2.x from its cache or from the
+project's `node_modules`.
+
+- Only the text of the version changes. If there is none, it becomes the first entry. A
+  range, a tag or other text is replaced.
+- It never lowers a pin (exit 2), and does not write the file if the pin is the same (exit 0).
+- It writes through no link in the project, which must not choose a file elsewhere. The
+  folder that you name may be a link.
+- It stops at a file that is not all UTF-8, as it could not leave the rest as it is.
+- It runs no check, makes no commit and uses no network. It prints where the notes of the
+  versions are and, if `package.json` names an older version (`2.5.8`, `^2.5.8`, `~2.5.8`),
+  the command for that.
+
+The refusal and the re-run notice above name this command if the pin is older, the
+refusal also if the pin is not exact.
+
+### What `init` and `update` refuse
+
+Both write files, so they stop (exit 2) at an option that they do not know, at one without
+a value or given twice, at a second folder and at an empty one, and at `--presets a, b` with
+a space, which would make a project in a folder `b` (`argProblem`, `src/cli/args.ts`).
+`check` still leaves out what it does not know.
+
+`init` changes no file that is there. Since 2.7.0 it also says what it did not do, and
+ends with exit code 2 if that is something it was asked for:
+
+- `--presets` or `--profile` with a spec that does not name a pack: it prints the lines to
+  add, at the end of the list (a rule without an `.id()` is named by its place). It looks for
+  the names in the code of the spec file, without the comments and strings. The rules that a
+  profile has of its own cannot be looked for: `init` prints a link to them, and that alone
+  does not change the exit code.
+- `--terraform` with a `pluvian.json` that is there.
+- a `pluvian.json` that cannot be read: it says which spec counts, so `init` makes nothing.
+
+If `pluvian.json` names a spec that is not the usual one, `init` makes no
+`.pluvian/spec.ts`, and says if the named one is missing (exit 0 without `--presets` or
+`--profile`).
+
 ## Package structure
 
 ```

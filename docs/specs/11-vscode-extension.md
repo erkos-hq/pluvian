@@ -142,7 +142,7 @@ not "no findings", and must not look like it. State is kept per project
   otherwise raise one per save). The popup has **fixed wording** — no repository
   text — because a notification renders `[text](command:…)` as a clickable link
   and a file or directory name can spell one (the pin-mismatch notice quotes the
-  pin only when it is a plain version, for the same reason). The reason is on the
+  pin only when it is an exact version, for the same reason). The reason is on the
   file and in the output channel, behind a "Show output" button;
 - **shows repository text inert and short** everywhere else (`inert.ts`) —
   failure messages, finding messages, the output channel, the tooltip:
@@ -173,9 +173,22 @@ file shows up once the first is fixed.
 both the pin and its bundled engine version:
 
 - pin satisfied by bundled engine → run, silent.
-- pin ≠ bundled → **run anyway**, but surface a non-blocking notification
-  ("spec pins 1.9.37, extension bundles 1.9.38 — align to keep editor and CI
-  verdicts identical"). Never silently diverge; never refuse to run.
+- pin ≠ bundled → **run anyway**, and say so for as long as the two differ (2.7.0):
+  "pluvian.json pins 2.5.8, the editor checks with 2.7.0", and what to do: the `update`
+  command of the bundled version if the pin is older or not exact, an update of the
+  extension if it is newer (`pin.ts`). Never silently diverge; never refuse to run.
+
+It is said in three places:
+
+- **the tooltip of the status bar**, which is there also without a finding. With
+  several projects it names the first five that differ;
+- **the hover on a finding**, by a hover provider and not in the diagnostic's message:
+  the Problems panel would have it once for each finding. It is for the project whose
+  finding it is (`pinOfFinding`). It is Markdown, with each version and the command as
+  code: as plain text, VS Code makes a mail link of `pluvian@2.7.0`;
+- **a notification**, once for each project and pair of versions. What was shown is kept in
+  the state of the workspace, so it does not come back with each start or each
+  change of the branch.
 
 ### Quick fix: ignore directive
 

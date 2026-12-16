@@ -279,6 +279,8 @@ enterprise bundle + PCI. (Browse/copy templates in
 > printing the corrective command. A repository `.npmrc` is honoured by the
 > re-run only when `npx` itself fetched the engine you launched (it already read
 > that file); for a pre-installed engine the re-run ignores it and uses your user-level npm config.
+> To raise the pin, run `npx @erkos/pluvian@x.y.z update` with the version that
+> you want ([how](https://github.com/erkos-hq/pluvian/blob/main/docs/user/how-to/raise-the-version.md)).
 > (`@latest` is never used — unbounded across majors.)
 
 **2. Edit** `.pluvian/spec.ts` — add rules / switch presets to fit your org:

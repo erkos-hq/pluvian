@@ -119,6 +119,19 @@ describe('readEngineConfig (the railway’s first stage)', () => {
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error.kind).toBe('ConfigInvalid')
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'reads only a file: /dev/zero has no end',
+    () => {
+      const root = dir()
+      fs.symlinkSync('/dev/zero', path.join(root, 'pluvian.json'))
+      const r = readEngineConfig(root)
+      expect(r.ok ? undefined : r.error).toMatchObject({
+        kind: 'ConfigInvalid',
+        detail: 'it is not a file',
+      })
+    },
+  )
 })
 
 describe('readEngineConfig — pluvian.json must have the documented shape', () => {

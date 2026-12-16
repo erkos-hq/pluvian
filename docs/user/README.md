@@ -22,6 +22,7 @@ Use-case recipes for spec authors and security reviewers:
 - [Protect the rules](./how-to/protect-the-rules.md) — which files decide what the check does, and who reviews them.
 - [Understand "could not evaluate"](./how-to/understand-could-not-evaluate.md) — the #1 confusion point, demystified.
 - [Read the output](./how-to/read-the-output.md) — terminal / JSON / SARIF, exit codes, GitHub Security tab.
+- [Raise the version](./how-to/raise-the-version.md) — move `pluvian.json` to a newer pluvian, and what to look at when you do.
 - [Use the VS Code extension](./how-to/use-the-extension.md) — squiggles while you write; same engine, same spec, same verdicts.
 
 ## Reference

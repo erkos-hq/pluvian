@@ -39,7 +39,7 @@ This creates two files:
 - **`.pluvian/spec.ts`** — your rule spec (TypeScript). The scaffold ships a sensible starter.
 - **`pluvian.json`** — points pluvian at the spec and the terraform dir, and pins the version (so CI never silently drifts).
 
-> The scaffold prints the exact `npx` command for the pinned version. Use that — never `@latest` (a governance tool that floats its own version defeats its own purpose).
+> The version in `pluvian.json` is the one that checks your project, whichever one `npx` starts. Never use `@latest` (a governance tool that floats its own version defeats its own purpose). When you want a newer one, see [raise the version](./how-to/raise-the-version.md).
 
 ## 3. Run the starter spec
 
