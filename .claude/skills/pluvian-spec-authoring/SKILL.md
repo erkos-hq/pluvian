@@ -15,10 +15,11 @@ summarizes into actionable rules.
 ## The one rule that overrides all style preferences
 
 **No bare strings for domain values. Ever.** Resource types, ports,
-effects, tags, regions, environments, ACLs, attributes — all `const
-enum`. If you catch yourself writing `resource('aws_security_group')`
-instead of `resource(AwsResource.SecurityGroup)`, stop and fix it
-before continuing. A typo in a bare string silently produces a rule
+effects, tags, environments, ACLs, attributes — each has an `enum`
+(regions do not: see the exception below). If you catch yourself
+writing `resource('aws_security_group')` instead of
+`resource(AwsResource.SecurityGroup)`, stop and fix it before
+continuing. A typo in a bare string silently produces a rule
 that never fires — the single most dangerous failure mode for a
 governance tool, because it looks correct in review and fails silently
 in production.
@@ -28,7 +29,7 @@ definition** rather than falling back to a string literal, even for a
 one-off rule. This is not over-engineering — it is the entire point of
 the type-safety model.
 
-### The one narrow exception: org-specific tag KEYS
+### The one narrow exception: org-specific tag KEYS, and regions
 
 Tag taxonomies are org-defined, so the built-in `Tag` enum can't cover
 every org (yours may use `apm_id`, `cmdb_app_id`, `Application`, …). For
@@ -50,10 +51,11 @@ rule()
 ```
 
 This keeps typo-safety (a misspelled `OrgTag` member is a compile error)
-and keeps the taxonomy in the reviewed spec. This exception applies to tag
-**keys only** — resource types, ports, effects, ACLs, and attributes stay
-strictly enum-locked (those vocabularies are fixed by the cloud, not the
-org).
+and keeps the taxonomy in the reviewed spec. Do the same for regions:
+`.region()` does not check the name, and a rule for a misspelled region
+applies to nothing. This exception applies to tag **keys** and regions **only** —
+resource types, ports, effects, ACLs, and attributes stay strictly
+enum-locked (those vocabularies are fixed by the cloud, not the org).
 
 ## Before writing a new rule, check these three things
 
@@ -109,9 +111,9 @@ export const spec = [
 ## Every `Block`-severity rule should have a `.message()` and usually
 ## a `.rationale()`
 
-`.message()` is mandatory (the builder's `validate()` throws without
-it). `.rationale()` is not enforced by the type system but should be
-added whenever the "why" isn't obvious from the message alone —
+`.message()` is mandatory (a spec with a rule that has none is refused
+when it loads). `.rationale()` is not enforced by the type system but
+should be added whenever the "why" isn't obvious from the message alone —
 especially for compliance-driven rules, where citing the specific
 control (CIS benchmark number, LGPD article, internal policy ID) turns
 the spec into partial audit documentation:
@@ -132,37 +134,54 @@ rule()
 
 A spec whose rules default to `Warn` trains developers to ignore pluvian
 entirely. When in doubt between `Block` and `Warn`, prefer `Block` and
-let a real, specific exception request (handled via the exceptions
-mechanism below) surface any case that was wrongly blocked — that is a
+let a real, specific exception request (handled with an ignore comment,
+see below) surface any case that was wrongly blocked — that is a
 much better failure mode than silent, permanent under-enforcement.
 
 ## Exceptions — never edit a rule to work around one specific resource
 
 If a specific resource legitimately needs to violate a rule (e.g. a
 legacy migration needs temporary SSH access), **do not weaken the rule
-itself.** Add a scoped, time-limited, reviewed exception instead:
+itself.** The exception does not go in `spec.ts`. It is a comment directly
+above the resource in the Terraform file, with the rule's id and the reason:
 
-```typescript
-export const exceptions = [
-  exception({
-    rule: 'no-public-ssh',
-    resource: 'aws_security_group.legacy_migration',
-    justification: 'Legacy system migration — scheduled decommission',
-    approvedBy: 'security-architect-name',
-    expires: '2026-09-01',
-  }),
-]
+```hcl
+# pluvian:ignore no-public-ssh: INFRA-482 — SSH until the legacy migration ends
+resource "aws_security_group" "legacy_migration" {
+  # ...
+}
 ```
 
-Full detail: `/docs/specs/04-governance-model.md` §"Exception handling."
+- **Name the rule.** `# pluvian:ignore: <reason>` silences every rule on the
+  block. Give a rule of your own an `.id('no-public-ssh')` first: without one
+  its id is its place in the spec (`rule-3`), which changes when rules are
+  added or reordered.
+- **It covers the whole block, for everything the rule checks.** That includes
+  what is added to the block later and what pluvian could not evaluate. If one
+  rule denies SSH and RDP, a comment for SSH lets RDP through too: split the
+  rule first.
+- **Keep it directly above its block.** Inside the block (above an `ingress`,
+  say), or left behind when the block is deleted, it silences the next block
+  in the file instead.
+- **Let a person decide.** Propose the comment and its reason. Do not add one
+  on your own to make a check pass.
+- **It does not end by itself.** pluvian reads no expiry date and no approver
+  in the comment. If the user asks for either, say so, and put the ticket in
+  the reason.
+- **There is no `exception()` and no `exceptions` list.** Older versions of
+  this skill had them, but the engine never did: a spec that calls
+  `exception()` does not load.
+
+Syntax: `/docs/user/how-to/handle-exceptions.md`. What is left to the team's
+process: `/docs/specs/04-governance-model.md` §"Exception handling."
 
 ## Common mistakes to catch in review
 
 - A bare string anywhere a domain enum should be used.
-- A rule with no `.message()` (will throw at spec-load time — catch it
-  before that, not after).
-- A rule that silently weakens an existing rule's scope instead of
-  adding a proper time-limited exception.
+- A rule with no `.message()` (the spec does not load — catch it before
+  that, not after).
+- A rule that silently weakens an existing rule's scope, where an ignore
+  comment on the one resource would do.
 - A `.mustBeTrue(AwsAttribute.PubliclyAccessible)` used to mean "must NOT
   be publicly accessible". That is `.denyWhenTrue(…)`, which passes when
   the attribute is left out, or `.mustBeFalse(…)`, which does not. Use

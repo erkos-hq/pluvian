@@ -4,7 +4,7 @@
 
 ## The principle: auditable, never silent
 
-pluvian never provides a backdoor flag that silently skips the engine. Suppression is a **comment directive placed directly above the Terraform block** that violates, with a mandatory-or-recommended reason. When a reviewer reads the diff, they see _exactly_ what was suppressed and why — the suppression is code-reviewed alongside the change.
+pluvian never provides a backdoor flag that silently skips the engine. Suppression is a **comment directive placed directly above the Terraform block** that violates, with a reason (recommended, not required). When a reviewer reads the diff, they see _exactly_ what was suppressed and why — the suppression is code-reviewed alongside the change.
 
 ```hcl
 # pluvian:ignore: bastion host — public SSH is intentional (key-only, session-logged)
@@ -105,17 +105,21 @@ It must stand directly in the top-level block, not in a nested one such as `ingr
 
 ## Reviewing suppressions
 
-Because every suppression lives in the Terraform file itself, you can audit them with grep:
+Because every suppression lives in the Terraform file itself, you can audit them with a search, from the top of the repository:
 
 ```bash
-rg "pluvian:ignore" terraform/
+git grep -i "pluvian:ignore"
 ```
+
+It needs the `-i`, as pluvian accepts `pluvian:ignore` in any letter case. It searches the files that Git tracks, hidden folders included, so it does not see a file that is not committed. Add `--recurse-submodules` if you keep modules in a submodule.
 
 Some teams add a CI check that lists all suppressions, or require a ticket reference in the reason (`# pluvian:ignore: INFRA-482 …`). pluvian itself doesn't enforce a reason format — your team's review process does.
 
 ## What you cannot do
 
 - **Suppress globally** (no `.pluvianignore` file, no `--no-check` flag). A governance tool with a silent bypass defeats its own purpose. Every suppression is local, on a block, in the diff.
+- **Set an end date.** pluvian reads no date in the reason, so a directive does not end by itself. Put a ticket in the reason, and go through the directives from time to time.
+- **See it in the report.** A suppressed finding is left out of every report format, and one from a `RequireApproval` rule does not ask for approval.
 - **Suppress could-not-evaluate to hide a gap.** You _can_ attach the directive, but the honest path for a genuine could-not-evaluate is usually to [understand it](./understand-could-not-evaluate.md) or supply the missing value — suppression hides the gap rather than acknowledging it.
 
 ## See also

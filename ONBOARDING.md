@@ -91,7 +91,8 @@ all three pass and CI is green (`.github/workflows/ci.yml`).
    at the **env/deployment layer** via module-following. There are therefore
    **two spec styles** (see §7).
 3. **No bare strings for domain values** — resource types, ports, effects,
-   attributes are enum-backed. The one exception: **tag KEYS** (org-defined).
+   attributes are enum-backed. The exceptions: **tag KEYS** (org-defined) and
+   regions, which take text; declare an `enum` for them in the spec.
 4. **Never `@latest`** in any script/CI/docs example — always `pluvian.json`
    version pinning.
 5. **jiti alias:** a scaffolded spec's `import … from '@erkos/pluvian'`

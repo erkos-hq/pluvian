@@ -55,7 +55,8 @@ platform-monorepo/
 - **Audit trail is a single Git history + single CI pipeline history.**
   One `pluvian check --format json` artifact per pipeline run, in one
   place, queryable via one API.
-- **Exceptions are visible and centrally reviewed** — see below.
+- **Exceptions are in one place** — there is one repository to search for
+  them; see "Exception handling" below.
 
 ### Multiple Terraform roots (per-environment / per-service)
 
@@ -203,33 +204,49 @@ pluvian's own CI (`/docs/specs/07-development-workflow.md`).
 ## Exception handling
 
 When a rule genuinely should not apply to a specific resource (e.g. a
-legacy system migration temporarily needs SSH access), the exception
-must be:
+legacy system migration temporarily needs SSH access), leave the rule as
+it is and put an ignore comment directly above the resource in the
+Terraform file:
 
-- **Explicit** — expressed as data in the spec, not a silent local edit.
-- **Scoped** — tied to a specific resource, not a blanket rule
-  disablement.
-- **Time-limited** — has an expiry date.
-- **Reviewed** — goes through the same MR review as any other spec
-  change.
-- **Auditable** — visible in Git history indefinitely.
-
-```typescript
-// .pluvian/spec.ts — exceptions section, reviewed like any other rule
-export const exceptions = [
-  exception({
-    rule: 'no-public-ssh',
-    resource: 'aws_security_group.legacy_migration',
-    justification: 'Legacy system migration — scheduled decommission',
-    approvedBy: 'security-architect-name',
-    expires: '2026-09-01',
-  }),
-]
+```hcl
+# pluvian:ignore no-public-ssh: INFRA-482 — SSH until the legacy migration ends
+resource "aws_security_group" "legacy_migration" {
+  # ...
+}
 ```
 
-The engine must warn (not silently allow) when an exception is within
-30 days of expiry, and must fail closed (treat the exception as expired,
-i.e. re-enforce the rule) once the expiry date passes — never fail open.
+Such an exception is:
+
+- **Explicit** — it stands next to the code it is for. Give the reason
+  after the colon: pluvian does not require one.
+- **Scoped** — to one block and, if the comment names a rule, to that rule.
+  It covers everything the rule checks there, also what is added to the block
+  later and what could not be evaluated. In the file of a local module, it
+  holds for every call of the module.
+- **Reviewed** — it goes through the MR review of the Terraform code.
+- **Auditable** — the code can be searched for them
+  (`git grep -i "pluvian:ignore"`, from the top of the repository), and Git
+  history keeps the ones that were removed.
+
+Three things are left to the team's process, as the engine does not do them:
+
+- **An end date.** pluvian reads no date in the reason, so the exception does
+  not end by itself. Put a ticket in the reason, and go through the comments
+  from time to time.
+- **An approver.** Whoever can change the Terraform code can add one,
+  without a change to the spec. That goes for a `RequireApproval` rule too: a
+  waived finding does not ask for approval. If the security architect has to
+  agree, have the MR ask for their review when a diff adds or changes an
+  ignore comment, or changes or removes a block that has one.
+- **A list.** A waived finding is left out of the report, in every format.
+
+The syntax, with several rules on one block and `.tf.json` files, is in
+[handle exceptions](../user/how-to/handle-exceptions.md).
+
+> **Not built.** Earlier versions of this document had a list of exceptions
+> in `spec.ts`, each with an approver and an expiry date. The engine never had
+> it. There is no `exception()`, so a spec that calls it does not load, and the
+> engine does not read an `exceptions` list.
 
 ## Rule severity guidance
 
