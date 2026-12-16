@@ -77,7 +77,7 @@ for which version must run:
 ```
 
 The file may also be in `.pluvian/`, and then paths in it start there. If both are
-there, the check stops (`ConfigInvalid`, exit 2) and names both, as only one of
+there, the check stops since 2.6.2 (`ConfigInvalid`, exit 2) and names both, as only one of
 them can count. `init` adds no second one.
 
 `terraform` may also be an **array of roots**, for per-environment or

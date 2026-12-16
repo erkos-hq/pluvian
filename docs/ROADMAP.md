@@ -6,7 +6,7 @@
 
 ## Status at a glance
 
-*(refreshed 2026-12-16 — 2.6.1)*
+*(refreshed 2026-12-16 — 2.6.2)*
 
 *Some open items below are marked **2.6.0**: that was the plan for the version that
 evaluates `count` and `for_each`. It did not ship as 2.6.0 and has no number yet.*
@@ -15,8 +15,8 @@ evaluates `count` and `for_each`. It did not ship as 2.6.0 and has no number yet
 `cisGcp`, `pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~1,100
 resource/data types** (1,106 measured 2026-12-04; the "~3,200" printed here
 until then was wrong — the README and resource index now generate it)
-recognized across AWS, Azure, and GCP · **3,573 unit + 930 integration
-tests** · **dogfood, measured 2026-12-16 on 2.6.1** (`coreSecurity` + the
+recognized across AWS, Azure, and GCP · **3,638 unit + 930 integration
+tests** · **dogfood, measured 2026-12-16 on 2.6.2** (`coreSecurity` + the
 cloud's CIS preset): 455 violations on 26 public Terraform repos pinned to a
 commit (344 roots), the same ones as on 2.5.0 (classified 2026-12-08) — 256
 real, 194 on resources the root never creates, 3 debatable, 2 false
@@ -1970,7 +1970,7 @@ How to read them on `main`:
     built twice, so up to about twice as much for the values. A very large root
     that just fitted may not fit any more.
 - ✅ **An import of the spec means one file, and a project has one `pluvian.json`** —
-  DONE (`unclearImports`, `spec/imports.ts`; `readEngineConfig`, `version/config.ts`):
+  DONE in 2.6.2 (`unclearImports`, `spec/imports.ts`; `readEngineConfig`, `version/config.ts`):
   if two files can be meant, the check stops with exit code 2 and names both. What is
   left, by design:
   - **npm packages, and names with `#`,** are found by the nearest `node_modules` and
