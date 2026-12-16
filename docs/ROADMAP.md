@@ -1237,26 +1237,9 @@ own-the-WASM future mitigation.
   (2) Code at a spec's top level that leaves something behind does so on
   every check: a probe spec with one `setInterval` and one `process.on` went
   from 4 active resources and 2 listeners to 204 and 202 over 200 checks.
-  (3) jiti caches the compiled spec, and the engine's `index` and presets,
-  in `os.tmpdir()/jiti`, and runs a cached file whose last line carries the
-  hash of its source. It uses that folder whoever made it, checking only
-  that it can write there. Where `os.tmpdir()` is shared, as `/tmp` is on
-  Linux, another local user who makes the folder first, writable by all, can
-  put a cached file there in advance or replace one, keep its last line, and
-  have the engine run it. The engine's files are the easier target: their
-  source and install path are known. `/tmp` is often emptied at boot, which
-  gives that chance again; on macOS and Windows it is per user by default.
-  (3) holds for the CLI since the loader moved to jiti; the extension now
-  meets it on every check. Fix: for (1) and (2), load the spec in a child
-  process or worker that ends with the check, at the cost of starting one.
-  For (3), in `spec/load.ts`, so the CLI has it too: jiti's cache in a
-  folder only the user can write (mode 0700, owner checked), or turned off.
-  jiti's `nativeModules: ['@erkos/pluvian']` would also keep an installed
-  engine out of that cache and bring a check on `demo/` back from about 8 ms
-  to 1 ms. It matches only a path under `node_modules/@erkos/pluvian/`, as
-  in the extension and under `npx`, not the repository's own `dist`. Node
-  then loads the engine as an ES-module import of a CommonJS file, so it
-  needs a test, in that layout, that every export reaches the spec.
+  Fix: load the spec in a child process or worker that ends with the check, at
+  the cost of starting one. (A third part, the copy of the compiled spec on disk,
+  is done: DECISIONS 2026-12-16, spec loading.)
 - ✅ **`eslint-plugin-security` in the lint gate** — DONE in 2.5.0 (step
   8g): the agent's description is fixed. The plugin was dropped on purpose
   with the ESLint 10 upgrade (it does not support ESLint 10, and ESLint 10

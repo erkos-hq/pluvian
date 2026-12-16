@@ -4,6 +4,10 @@ import { createJiti } from 'jiti'
 import { Result, ok, err, combineWithAllErrors } from '../result/result'
 import { EngineError, RuleValidationError } from '../result/errors'
 import { RuleBuilder, Rule } from './rule'
+import { remembering } from './transpile'
+
+const transpiler = createJiti(__filename, { fsCache: false })
+const transform = remembering((options) => transpiler.transform(options))
 
 /**
  * Load `.pluvian/spec.ts` via a pure-JS runtime TypeScript loader (jiti) —
@@ -37,9 +41,14 @@ export async function importSpecModule(
     // nothing relies on the identity of the classes and enums the rules are
     // built from, as each rule is checked by its own `validate()` and enum
     // values are strings or numbers.
+    // `fsCache` and `esmEvalTempFile`: what runs is the spec as it is in its
+    // file, with no copy of it on disk. `transform` remembers in memory instead.
     const jiti = createJiti(__filename, {
       alias: { '@erkos/pluvian': enginePath },
       moduleCache: false,
+      fsCache: false,
+      esmEvalTempFile: false,
+      transform,
     })
     const mod = (await jiti.import(specPath)) as { spec?: unknown }
     const spec = mod.spec
