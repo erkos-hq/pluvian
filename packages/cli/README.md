@@ -317,8 +317,8 @@ GitLab CI step, or upload SARIF to code scanning with
 - **Measured on real Terraform.** Before each release, `coreSecurity` and the
   cloud's CIS preset run on **26 public repositories** pinned to a commit
   (terraform-aws-modules, terraform-google-modules, Azure/, cloudposse/, aws-ia/;
-  344 roots, 2,875 `.tf` files). On 2.6.2 they report **455 violations**, the same
-  ones as on 2.5.0 to 2.6.1, and every one was classified:
+  344 roots, 2,875 `.tf` files). On 2.7.0 they report **455 violations**, the same
+  ones as on 2.5.0 to 2.6.2, and every one was classified:
   - **256 real**;
   - **194 on resources the root never creates** (`count` or `for_each` is zero
     there, e.g. an example that turns a module off): right about the code, but

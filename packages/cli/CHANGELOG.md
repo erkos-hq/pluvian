@@ -9,6 +9,100 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.7.0
+
+A new command, `pluvian update`, raises the version in `pluvian.json`. `init` now says what it did not do, and how you
+can do it. If your project pins another version than the one in your VS Code extension, the editor now shows that all
+the time, and not only once. On the 26 public repositories that we test each release on, no finding changes. No DSL
+vocabulary is added, and you need not read your spec again. A script that runs `init` can stop with exit code 2 now:
+read **Before you upgrade**.
+
+### Added — `pluvian update` raises the version in `pluvian.json`
+
+While `pluvian.json` pins an older version, that version checks your project, without the fixes of the newer ones. Up
+to 2.6.2, you had to edit the file yourself. Now you run `update` of the version that you want, in the project's
+folder:
+
+```text
+$ npx @erkos/pluvian@2.7.0 update
+  updated  "pluvian.json": 2.5.8 → 2.7.0
+
+Read the notes of each version after 2.5.8, up to 2.7.0, and first "Before you upgrade":
+  https://github.com/erkos-hq/pluvian/blob/main/packages/cli/CHANGELOG.md
+Then run: npx @erkos/pluvian@2 check
+```
+
+- Write the whole version, and not `@2`: npm can start an older 2.x that is in its cache or installed in your project.
+- Only the version changes. The rest of the file stays as you wrote it. If there is no version, `update` adds it; if
+  there is other text, such as `^2.5.0`, `update` replaces it.
+- It never lowers a version. If the one in the file is newer, it stops with exit code 2.
+- It looks for no newer version, runs no check, and commits nothing.
+- It does not write through a link in your project, or to a file that is not all UTF-8. It stops, and you edit the
+  version yourself.
+- If `package.json` names an older pluvian, it prints the command for that too.
+
+When `check` runs an older version for you, or refuses to, it now names this command.
+
+### Changed — `init` says what it did not do
+
+`init` never changes a file that is there. Up to 2.6.2, it said "skipped" and ended with exit code 0, also if you had
+asked for something that it then did not do. Now:
+
+- **`init --presets soc2` in a project with a spec** prints the lines to add, and ends with exit code 2 if the spec
+  does not name the pack. Add it at the end of the list: a rule without an `.id()` gets its name from its place in
+  the list, and your ignore comments may use that name. `--profile` does the same for the packs of the profile, and
+  prints a link to the rules that the profile has of its own.
+- **`init --terraform <path>` with a `pluvian.json` that is there** stops, as the path would have no effect.
+- **If `pluvian.json` names another spec than `.pluvian/spec.ts`,** `init` no longer makes a `.pluvian/spec.ts` that
+  no check reads. If the spec that it names is not there, `init` says so.
+- **If `pluvian.json` cannot be read,** `init` stops and makes nothing.
+- It makes no empty `terraform/` folder if a `pluvian.json` is there.
+
+### Changed — `init` stops at arguments that it does not know
+
+`init --preset soc2`, without the `s`, made a project in a new folder named `soc2`. So did `init --presets a, b`, with
+a space, in a folder named `b`. Now `init` and `update` stop with exit code 2, and make nothing, at an option that they
+do not know, an option without a value or given twice, a second folder, or an empty one. `init --help` prints how to
+call it; it made a project before. `check` still ignores an option that it does not know.
+
+### Changed — the VS Code extension shows a different version for as long as it differs
+
+The extension checks with its own engine, also if `pluvian.json` pins another version. Up to 2.6.2, it said so in one
+notification after each start of the editor, and then no more. Now you see it when you point at pluvian in the status
+bar, or at a finding, with the command that raises an older version. The notification comes once for each project and
+pair of versions.
+
+### Fixed — `check` could wait forever for a `pluvian.json` that is no file
+
+If `pluvian.json` was a pipe, or a link to a device such as `/dev/zero`, `check` did not end. Now it stops with exit
+code 2.
+
+### Engine API
+
+The package index also exports `pinStatus` and the type `PinStatus`: whether a pinned version is the same, older,
+newer, or not an exact version.
+
+### Docs
+
+[Raise the version](https://github.com/erkos-hq/pluvian/blob/main/docs/user/how-to/raise-the-version.md) is a new page.
+[Use the presets](https://github.com/erkos-hq/pluvian/blob/main/docs/user/how-to/use-the-cis-presets.md#add-a-pack-later)
+has a new section on how to add a pack later.
+
+**Before you upgrade:**
+
+- **Run `npx @erkos/pluvian@2.7.0 update`** in the project's folder, and then `npx @erkos/pluvian@2 check`. Update the
+  VS Code extension too.
+- **A script or a CI job that runs `init`** can stop with exit code 2, where it ended with 0 before:
+  - with an option that `init` does not have, such as `--format`;
+  - with `--presets` or `--profile`, if the project has a spec that does not name each of the packs;
+  - with `--terraform`, if the project has a `pluvian.json`;
+  - if `pluvian.json` cannot be read, or if there are two of them.
+
+  If the script only has to make sure that the files are there, run `init` without options.
+
+- **A script that reads what `init` prints:** the names have quotes now, as in `created  "pluvian.json"`.
+- **No check passes or fails because of this release,** but for a `pluvian.json` that is a pipe or a device.
+
 ## 2.6.2
 
 A security release with two fixes, both of low severity: a file that is added beside your rules, or a second
