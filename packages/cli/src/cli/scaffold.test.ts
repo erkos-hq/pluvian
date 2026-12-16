@@ -73,6 +73,17 @@ describe('initProject', () => {
     expect(fs.existsSync(path.join(dir, 'terraform'))).toBe(true)
   })
 
+  it('adds no second pluvian.json beside one in .pluvian/', () => {
+    const dir = mk()
+    const config = path.join('.pluvian', 'pluvian.json')
+    fs.mkdirSync(path.join(dir, '.pluvian'))
+    fs.writeFileSync(path.join(dir, config), '{}')
+    const res = initProject(dir, '0.0.1')
+    expect(fs.existsSync(path.join(dir, 'pluvian.json'))).toBe(false)
+    expect(res.skipped).toEqual([config])
+    expect(res.created).toContain(path.join('.pluvian', 'spec.ts'))
+  })
+
   it('is fail-safe: a second run overwrites nothing', () => {
     const dir = mk()
     initProject(dir, '0.0.1')

@@ -240,7 +240,8 @@ types. Nothing depends on `report/`. The CLI entry composes the stages.
 transpile-and-execute it at runtime to obtain the exported
 `RuleBuilder[]`. **Decision: load it through a pure-JavaScript runtime
 TypeScript loader (`jiti`). No build step is imposed on spec authors.**
-Isolated behind `importSpecModule`, so it touches exactly one function.
+Isolated in `spec/`, behind `importSpecModule`: nothing outside that folder knows
+the loader.
 
 Rationale — two locked principles both point here, and one rules out the
 alternatives:
@@ -265,7 +266,16 @@ alternatives:
   exactly this "load a user's `.ts` config" job.
 - **Precompile stays as a free escape hatch.** `jiti` also loads
   `.js`/`.mjs`, so a precompiled spec works through the *same* code path;
-  precompilation is available if ever needed, not the default.
+  precompilation is available if ever needed, not the default. Compile into
+  another folder: see the next point.
+- **An import means one file.** Before any of the spec runs, `unclearImports`
+  (`spec/imports.ts`) goes through its relative paths, and those of the files it
+  imports. It asks the loader itself which file it would take for each, and Node
+  too for what Node runs itself. The check stops (`SpecLoadFailed`, exit 2) unless
+  that is the only file that the path plainly names: the file at that path; unless
+  the path ends in a code extension or `.json`, also one with a code extension
+  added, or an `index` file in that folder; and, from TypeScript, `rules.ts` for
+  `./rules.js`.
 
 Caveats to carry into implementation:
 
@@ -576,8 +586,8 @@ same railway, spelled with early returns.
 
 - **`importSpecModule` isolates the open loader question.** Its signature
   is deliberately loader-agnostic (`path → Result<RuleBuilder[]>`), so
-  resolving jiti/tsx vs. precompiled changes only that one function's
-  body — nothing downstream. See "Open decision" above.
+  resolving jiti/tsx vs. precompiled changes only files in `spec/`,
+  nothing downstream. See "Open decision" above.
 - **`RuleBuilder.validate()` is refined to ROP form** (returns `Result`
   and accumulates errors) versus `02-spec-dsl.md`'s throwing version.
   This is a deliberate, consistent tightening — update `02-spec-dsl.md`'s

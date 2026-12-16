@@ -23,7 +23,11 @@ export interface LoadedConfig {
   readonly baseDir: string
 }
 
-const CANDIDATES = ['pluvian.json', path.join('.pluvian', 'pluvian.json')]
+/** Where a project's config can be, named from its root. */
+export const CONFIG_PATHS: readonly string[] = [
+  'pluvian.json',
+  path.join('.pluvian', 'pluvian.json'),
+]
 
 const typeName = (v: unknown): string =>
   v === null ? 'null' : Array.isArray(v) ? 'list' : typeof v
@@ -71,32 +75,38 @@ function configProblems(parsed: unknown): string[] {
 export function readEngineConfig(
   cwd: string,
 ): Result<LoadedConfig, EngineError> {
-  for (const rel of CANDIDATES) {
-    const p = path.join(cwd, rel)
-    if (fs.existsSync(p)) {
-      // The railway starts here — a malformed or unreadable pluvian.json
-      // must ride the Err track like every other operational failure, not
-      // escape as a raw SyntaxError/ENOENT past the Result contract.
-      try {
-        const parsed: unknown = JSON.parse(fs.readFileSync(p, 'utf8'))
-        const problems = configProblems(parsed)
-        if (problems.length > 0)
-          return err({
-            kind: 'ConfigInvalid',
-            path: p,
-            detail: problems.join('; '),
-          })
-        return ok({ config: parsed as EngineConfig, baseDir: path.dirname(p) })
-      } catch (e) {
-        return err({
-          kind: 'ConfigInvalid',
-          path: p,
-          detail: e instanceof Error ? e.message : String(e),
-        })
-      }
-    }
+  const [p, second] = CONFIG_PATHS.filter((rel) =>
+    fs.existsSync(path.join(cwd, rel)),
+  ).map((rel) => path.join(cwd, rel))
+  if (p === undefined)
+    return err({ kind: 'ConfigNotFound', path: path.join(cwd, 'pluvian.json') })
+  // Only one of them can count, and nothing says which one is meant.
+  if (second !== undefined)
+    return err({
+      kind: 'ConfigInvalid',
+      path: p,
+      detail: `there is a ${path.relative(cwd, second)} too, and only one of them can count. Delete the one that is not meant.`,
+    })
+  // The railway starts here — a malformed or unreadable pluvian.json
+  // must ride the Err track like every other operational failure, not
+  // escape as a raw SyntaxError/ENOENT past the Result contract.
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(p, 'utf8'))
+    const problems = configProblems(parsed)
+    if (problems.length > 0)
+      return err({
+        kind: 'ConfigInvalid',
+        path: p,
+        detail: problems.join('; '),
+      })
+    return ok({ config: parsed as EngineConfig, baseDir: path.dirname(p) })
+  } catch (e) {
+    return err({
+      kind: 'ConfigInvalid',
+      path: p,
+      detail: e instanceof Error ? e.message : String(e),
+    })
   }
-  return err({ kind: 'ConfigNotFound', path: path.join(cwd, 'pluvian.json') })
 }
 
 /**

@@ -20,6 +20,8 @@ export const spec = [
 ];
 ```
 
+The rules can be in several files. Each `./` or `../` import has to name one file and no other, or the check stops with exit code 2: see [protect the rules](../how-to/protect-the-rules.md#rules-in-several-files).
+
 ## The builder chain
 
 | Method                                     | Purpose                                                                     | Required                     |

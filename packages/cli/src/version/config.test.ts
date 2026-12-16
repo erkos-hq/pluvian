@@ -71,14 +71,17 @@ describe('readEngineConfig (the railway’s first stage)', () => {
     if (r.ok) expect(r.value.baseDir).toBe(path.join(root, '.pluvian'))
   })
 
-  it('prefers the root candidate when both exist', () => {
+  it('stops when both are there, and names both', () => {
     const root = dir()
     fs.mkdirSync(path.join(root, '.pluvian'))
     fs.writeFileSync(path.join(root, 'pluvian.json'), VALID)
     fs.writeFileSync(path.join(root, '.pluvian', 'pluvian.json'), VALID)
     const r = readEngineConfig(root)
-    expect(r.ok).toBe(true)
-    if (r.ok) expect(r.value.baseDir).toBe(root)
+    expect(r.ok).toBe(false)
+    if (!r.ok && r.error.kind === 'ConfigInvalid') {
+      expect(r.error.path).toBe(path.join(root, 'pluvian.json'))
+      expect(r.error.detail).toContain(path.join('.pluvian', 'pluvian.json'))
+    } else expect.unreachable()
   })
 
   it('returns ConfigNotFound when neither candidate exists', () => {

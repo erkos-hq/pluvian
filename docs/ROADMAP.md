@@ -1969,6 +1969,14 @@ How to read them on `main`:
   - **A root with such files takes more memory** — OPEN, LOW. Its scopes are
     built twice, so up to about twice as much for the values. A very large root
     that just fitted may not fit any more.
+- ✅ **An import of the spec means one file, and a project has one `pluvian.json`** —
+  DONE (`unclearImports`, `spec/imports.ts`; `readEngineConfig`, `version/config.ts`):
+  if two files can be meant, the check stops with exit code 2 and names both. What is
+  left, by design:
+  - **npm packages, and names with `#`,** are found by the nearest `node_modules` and
+    `package.json`. The user docs say to protect `.pluvian/` as a folder, and to
+    import your own rules by a relative path.
+  - **A path that the spec puts together when it runs** is not seen.
 - ✅ **A link is not written through** — DONE in 2.6.1 (`writeApprovalFile`,
   `cli/approval.ts`; `isThere`, `cli/scaffold.ts`): the approval file in CI
   replaces a link in the repository, and `init` leaves one alone, also if it leads

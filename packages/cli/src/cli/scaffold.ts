@@ -1,7 +1,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import { endsAsTf, isNeverRoot } from '../hcl/tf-files'
-import { TerraformRoot } from '../version/config'
+import { CONFIG_PATHS, TerraformRoot } from '../version/config'
 import { Environment } from '../vocabulary'
 import { composeSpec, ProfileName } from './profiles'
 
@@ -135,8 +135,10 @@ export function initProject(
   })
   for (const f of scaffoldFiles(version, terraform, specContent)) {
     const target = path.join(dir, f.path)
-    if (isThere(target)) {
-      skipped.push(f.path)
+    const places = CONFIG_PATHS.includes(f.path) ? CONFIG_PATHS : [f.path]
+    const there = places.find((p) => isThere(path.join(dir, p)))
+    if (there !== undefined) {
+      skipped.push(there)
       continue
     }
     fs.mkdirSync(path.dirname(target), { recursive: true })
