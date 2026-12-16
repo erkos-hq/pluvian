@@ -566,5 +566,5 @@ The engine supports three shipped formats:
   Azure DevOps, and VS Code's SARIF viewer; the CI templates ship
   optional upload steps.
 
-Each of them lists what an ignore comment waived (after 2.5.9). In SARIF it is in
+Each of them lists what an ignore comment waived (since 2.6.0). In SARIF it is in
 the properties of the run and not a result: GitHub has an alert for each result.

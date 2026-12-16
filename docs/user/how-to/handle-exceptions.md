@@ -129,7 +129,7 @@ With `--format json` they are under `waived`, so a CI job can count them or ask 
 git grep -i "pluvian:ignore"
 ```
 
-It needs the `-i`, as pluvian accepts `pluvian:ignore` in any letter case. It searches the files that Git tracks, hidden folders included, so it does not see a file that is not committed. Add `--recurse-submodules` if you keep modules in a submodule.
+It needs the `-i`, as pluvian accepts `pluvian:ignore` in any letter case. It searches the files that Git tracks, hidden folders included, so it does not see a file that is not committed. Add `--recurse-submodules` if you keep modules in a submodule. In a `.tf.json` file, it does not find a comment that has a letter written as a JSON escape; the report lists what such a comment suppresses.
 
 Some teams add a CI check that lists all suppressions, or require a ticket reference in the reason (`# pluvian:ignore: INFRA-482 …`). pluvian itself doesn't enforce a reason format — your team's review process does.
 

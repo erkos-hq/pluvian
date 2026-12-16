@@ -9,6 +9,66 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.6.0
+
+The report now shows what your ignore comments waived. Up to 2.5.9, a finding that a `# pluvian:ignore` comment
+waived was in no report: a project with every finding waived printed `✓ passed`, and whoever read that could not
+know that there were exceptions. Now each one is listed, with its place and the reason in the comment. No exit
+code changes, so no build passes or fails because of this release. No DSL vocabulary is added, and you need not
+read your spec again. The `--format json` `schemaVersion` is still 1, with one new field. In the engine API,
+`CheckReport` has a new required field. Read **Before you upgrade** if you use the engine API, if a script reads
+the last line of the output, or if your ignore comments say something that should not be in a CI log.
+
+### Added — waived findings are in the report
+
+```text
+── WAIVED ──
+○ aws_security_group.bastion  (terraform/main.tf:2): SSH must not be open to the internet (no-public-ssh, blocking)
+    port 22 open to 0.0.0.0/0
+    ↳ bastion host, key-only and logged
+
+✓ passed (12 checks), 1 waived
+```
+
+| Where      | What you see                                                                                               |
+| ---------- | ---------------------------------------------------------------------------------------------------------- |
+| Terminal   | the section above, and the number beside the verdict; if nothing is waived, the output is as before        |
+| JSON       | `waived`: each finding, its `kind`, and `waiver` with the `reason` and the `ruleId` that the comment names |
+| SARIF      | the same list in `runs[0].properties.waived`                                                               |
+| VS Code    | the number in the tooltip of the status bar, and the list in the `pluvian` output channel; no squiggle     |
+| Engine API | `CheckReport.waived`, with the types `Waived` and `Waiver`                                                 |
+
+- A could-not-evaluate finding that a comment waived is listed too.
+- A waived finding of a `RequireApproval` rule does not ask for approval, as before. It is listed as
+  `approval required`.
+- A comment in the file of a module is listed once for each call of the module.
+- A comment that waives nothing is not listed.
+- In SARIF they are not results. By its documentation, GitHub code scanning has an alert for each result and does
+  not use SARIF's `suppressions`, so each waived finding would be an open alert there. (Not tried with an upload.)
+
+This also closes a gap. In a `.tf.json` file, pluvian reads an ignore comment after the JSON is decoded. So one with
+a letter written as a JSON escape, `"//": "\u0070luvian:ignore no-public-ssh"`, waived its finding, and a search of
+the code for `pluvian:ignore` did not find it. As no report had it either, only a reader of that file could see it.
+Such a comment still works, and the report lists what it waives.
+
+### Changed — hidden characters in JSON and SARIF
+
+Control and format characters, for example one that changes the order of the text on the screen, are now written
+as JSON escapes such as `\u202e`. Up to 2.5.9 most of them were in the file as they are, where you could not see
+them. Whoever parses the file gets the same values.
+
+**Before you upgrade:**
+
+- **Look at what is waived today.** Set `"version"` in `pluvian.json` to `2.6.0` on a branch and run
+  `npx @erkos/pluvian@2.6.0 check`. Without the new version in `pluvian.json`, the version that is pinned there
+  does the check, and it lists nothing.
+- **Reasons are in more places now:** the output of CI, and the JSON and SARIF files that you store or upload. If a
+  comment has something that their readers should not see, change it first.
+- **A script that reads the last line** finds `, 1 waived` (or another number) at the end of the line with the
+  verdict, if something is waived. The exit code or `--format json` is the better thing to go by.
+- **Code that builds a `CheckReport` itself**, such as a test of a tool that uses the engine API, does not compile
+  until it has `waived`. An empty list will do. Code that only reads one needs no change.
+
 ## 2.5.9
 
 A correctness release of one fix: which folder pluvian reads for a local module. Up to 2.5.8 there were

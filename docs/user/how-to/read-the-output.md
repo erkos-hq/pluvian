@@ -52,7 +52,7 @@ Each entry of `waived` is the finding with two more fields: `kind` (`violation` 
 }
 ```
 
-After 2.5.9, control and format characters, such as one that changes the order of the text, are written in JSON and SARIF as an escape such as `\u202e`. Parsing the file gives the same values as before.
+Since 2.6.0, control and format characters, such as one that changes the order of the text, are written in JSON and SARIF as an escape such as `\u202e`. Parsing the file gives the same values as before.
 
 Use it for: building a custom dashboard, post-processing in a script, storing as a CI artifact.
 

@@ -6,14 +6,14 @@
 
 ## Status at a glance
 
-*(refreshed 2026-12-16 — 2.5.9)*
+*(refreshed 2026-12-16 — 2.6.0)*
 
 **145 rules across 8 presets** (`coreSecurity`, `cisAws`, `cisAzure`,
 `cisGcp`, `pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~1,100
 resource/data types** (1,106 measured 2026-12-04; the "~3,200" printed here
 until then was wrong — the README and resource index now generate it)
-recognized across AWS, Azure, and GCP · **3,509 unit + 897 integration
-tests** · **dogfood, measured 2026-12-16 on 2.5.9** (`coreSecurity` + the
+recognized across AWS, Azure, and GCP · **3,532 unit + 901 integration
+tests** · **dogfood, measured 2026-12-16 on 2.6.0** (`coreSecurity` + the
 cloud's CIS preset): 455 violations on 26 public Terraform repos pinned to a
 commit (344 roots), the same ones as on 2.5.0 (classified 2026-12-08) — 256
 real, 194 on resources the root never creates, 3 debatable, 2 false
@@ -1512,8 +1512,8 @@ own-the-WASM future mitigation.
   violation on the original (an open one is still found, on one of the two).
   Fix: merge override blocks into their originals before normalizing.
 - **SARIF and JSON give control characters to a viewer that reads the values** —
-  OPEN, LOW, what is left of an item of step 8e2's security gate. Since the
-  version after 2.5.9 the files themselves have them as JSON escapes
+  OPEN, LOW, what is left of an item of step 8e2's security gate. Since
+  2.6.0 the files themselves have them as JSON escapes
   (`showHiddenInJson`, `sanitize.ts`): C1, DEL, bidirectional controls, U+2028
   and tag characters in a resource address, a reason or a detail can be seen in
   the raw text. A parser gives the same values as before, so a dashboard that
@@ -1983,7 +1983,7 @@ How to read them on `main`:
   - **A root with such files takes more memory** — OPEN, LOW. Its scopes are
     built twice, so up to about twice as much for the values. A very large root
     that just fitted may not fit any more.
-- ✅ **Waived findings are in the report** — DONE after 2.5.9 (`applyWaivers`,
+- ✅ **Waived findings are in the report** — DONE in 2.6.0 (`applyWaivers`,
   `cli/ignores.ts`; `CheckReport.waived`). Each finding that an ignore comment
   waived is listed with its place and reason: in the terminal, in JSON, in the
   properties of the SARIF run, and in the output channel of the extension. No exit

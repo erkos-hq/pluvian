@@ -689,3 +689,10 @@ Accepted: code that builds a `CheckReport` itself, such as a test of an embedder
 Result: on the 71 projects of the fixtures, examples and demo, nothing but the new list changes against 2.5.9, and the dogfood run gives the same findings (455 violations, 2,305 could-not-evaluate).
 Rejected: only a count (it does not say what, where and why); SARIF results with `suppressions` (above; the standard also wants the property on all results of a run or on none); an optional field; a new exit code for a build that passes by a waiver (it would break each such build, and the comment went through a review).
 Decided by the user ("go ahead with all eight recommendations").
+
+## 2026-12-16 — release — 2.6.0 ships the list of waived findings alone
+Choice: tag 2.6.0 with what is on `main` at `ae1d052`: the report lists what an ignore comment waived, and JSON and SARIF write control and format characters as escapes (#172).
+Why: the number is a minor one, although there is no new vocabulary: the report has a new section, the JSON a new field, and `CheckReport` a new required one, so an embedder may have to change code. #172 does not say one thing, and the CHANGELOG has it, now that the list is out with it: in a `.tf.json` file an ignore comment is read after the JSON is decoded, so one with a letter written as a JSON escape waived its finding, was not found by a search for `pluvian:ignore`, and was in no report.
+Accepted: such a comment still works. The list shows what it waives, and to refuse it would make two spellings of one JSON text differ. Reasons in ignore comments are in CI logs and report files now, and the line with the verdict can end with `, n waived`. The CHANGELOG has both under "Before you upgrade".
+Dogfood: 455 violations and 2,305 could-not-evaluate, the same findings as on `c98d168` (2.5.9's engine). The baseline is recorded on `ae1d052`.
+Decided by the user (a release of its own as 2.6.0).
