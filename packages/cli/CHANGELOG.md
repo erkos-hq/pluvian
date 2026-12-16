@@ -9,6 +9,73 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.6.1
+
+A security release with three fixes, each of low severity: for what pluvian prints in a CI log, for the approval file
+that it writes in CI, and for how it loads your spec. On the 26 public repositories that we test each release on, no
+finding changes. No DSL vocabulary is added, and you need not read your spec again. One kind of build that passed can
+stop now, with exit code 2: see the second point of **Before you upgrade**.
+
+**The version in `pluvian.json` decides which pluvian the CLI runs.** While it pins an older version, that version
+does the whole check, without these fixes. So set it to `2.6.1`. Protect that file as you do your spec: whoever can
+change it can pin an older version, or name another spec.
+
+### Fixed — text from your files could be a command for the CI runner
+
+CI runners take some of what a job prints as commands: GitHub Actions `##[name]`, and `::name::` at the start of a
+line, Azure Pipelines `##vso[…]`, TeamCity `##teamcity[…]`. Up to 2.6.0, pluvian printed such text from your files as
+it is, in the terminal report, JSON and SARIF: for example the name of a resource or of a file, the source of a module
+that it does not follow, the reason in an ignore comment (only 2.6.0 prints it), or the version in `pluvian.json`. So
+a merge request could give the runner a command, for example to set a variable for the next steps in Azure Pipelines,
+or to mask a word in the log of GitHub Actions. (We checked this with the code of those two runners, not with a real
+job.)
+
+Now the first character of such text is an escape, as in `\x23#vso[…]`, and in JSON and SARIF `\u0023#vso[…]`. Whoever
+parses the JSON gets the text as it is in your file, so a step that prints values from it has to escape them itself.
+
+This matters if a merge request can change your Terraform but not your spec. `.pluvian/spec.ts` is code that the check
+runs, so whoever can change it can print such a command in any version.
+
+### Fixed — a link in the place of the approval file was followed
+
+In CI, pluvian writes `PLUVIAN_REQUIRES_APPROVAL=true` or `=false` to `pluvian.env`, or to the file in
+`PLUVIAN_ENV_FILE`. Up to 2.6.0, if a merge request added a link with that name, the check wrote that line over the
+file that the link led to, or made one there. Now pluvian puts a file in the place of the link, leaves alone what the
+link led to, and says so. The report and the exit code are the same as without a link.
+
+- A link in another place, such as `/dev/stdout`, works as before. `docs/user/how-to/read-the-output.md` says what
+  counts as your repository.
+- A link to a folder on the way to the file is still followed. Choose a path whose folders a merge request cannot
+  change.
+- If the file cannot be written, the message says so in plain words, and no longer as an "unexpected error". The exit
+  code is 2, as before.
+- A job with `rm -f pluvian.env` before the check, as in our GitLab template since 2.5.1, was not affected.
+- `init` made a file where a link named `pluvian.json` or `.pluvian/spec.ts` led, if nothing was there. Now it skips
+  the link, as it does with a file that is there.
+
+### Fixed — pluvian ran a copy of your spec from the temp folder
+
+Up to 2.6.0, pluvian kept the compiled spec in a folder named `jiti` in the system's temp folder, and ran that copy in
+the next check if the spec had not changed. Whoever could write there could put other rules, or other code, in place
+of yours. That needs a temp folder that others can write to: `/tmp` on a Linux machine with several users, a CI runner
+that keeps its temp folder from one job to the next, or a CI job that has its temp folder inside the repository. Now
+each run compiles the spec from its file. The VS Code extension has this fix too.
+
+A run of the CLI takes longer now, if the temp folder had a copy: about 0.1 seconds, and 0.24 seconds with a spec of
+1,000 rules. In the editor, a check after a save takes as long as before.
+
+**Before you upgrade:**
+
+- **Set `"version"` in `pluvian.json` to `2.6.1`**, and run `npx @erkos/pluvian@2.6.1 check`. If `package.json` has
+  pluvian too, run `npm i -D @erkos/pluvian@2.6.1`. Update the VS Code extension too: it checks with its own engine.
+- **If `pluvian.env` is a link in your repository on purpose**, you find a file in its place after a run in CI. A
+  later job that reads the file that the link led to finds an old value there, or no file, so an approval step can be
+  left out. Put the path that you want in `PLUVIAN_ENV_FILE`, and let both jobs use it. If the folder of the link
+  cannot be written to, the check ends with exit code 2, where it wrote through the link before.
+- **A script that looks for `##[`, `##vso[` or another `##name[` in the output**, or for `::` at the start of a line,
+  finds `\x23#[` or `\x3a:` there now, and `\u0023#[` in the text of JSON and SARIF. A rule message that you wrote as
+  a command for the runner is only text now.
+
 ## 2.6.0
 
 The report now shows what your ignore comments waived. Up to 2.5.9, a finding that a `# pluvian:ignore` comment

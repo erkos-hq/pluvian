@@ -30,7 +30,7 @@ Color when on a TTY (honors `NO_COLOR`), grouped by severity. Under a violation'
 
 If an [ignore comment](./handle-exceptions.md) waived a finding, there is a `WAIVED` section too, and the line with the verdict ends with the number: `✓ passed (12 checks), 1 waived` (up to 2.5.9, waived findings were in no report). They change neither the exit code nor the approval signal. A reason of more than 500 characters is cut here; JSON has all of it.
 
-CI runners take some of what a job prints as commands: GitHub Actions `::name::` at the start of a line and `##[name]`, Azure Pipelines `##vso[…]`, TeamCity `##teamcity[…]`. If text from your files has one of these forms, or starts a line with `::` at all, pluvian prints its first character as an escape, as in `\x23#vso[…]`, so that it is no command. In JSON and SARIF it is `\u0023#vso[…]`, and parsing gives the text as it is in your file: a step that prints values from the parsed JSON has to see to that itself. If `pluvian.json` pins an older version, that version prints, by its own rules.
+CI runners take some of what a job prints as commands: GitHub Actions `::name::` at the start of a line and `##[name]`, Azure Pipelines `##vso[…]`, TeamCity `##teamcity[…]`. Since 2.6.1, if text from your files has one of these forms, or starts a line with `::` at all, pluvian prints its first character as an escape, as in `\x23#vso[…]`, so that it is no command. In JSON and SARIF it is `\u0023#vso[…]`, and parsing gives the text as it is in your file: a step that prints values from the parsed JSON has to see to that itself. If `pluvian.json` pins an older version, that version prints, by its own rules.
 
 Use it for: local runs, pre-commit, human review.
 
@@ -121,7 +121,7 @@ When a `require_approval` rule fires, pluvian writes `PLUVIAN_REQUIRES_APPROVAL=
 - **GitLab CI** → a `dotenv` artifact (`pluvian.env`) a downstream job gates on.
 - **GitHub Actions** → appended to `$GITHUB_ENV`.
 
-In any CI (`CI` or `GITLAB_CI` is set), a check with the terminal or JSON output writes `pluvian.env` in the working directory, or the file that you name in `PLUVIAN_ENV_FILE`. If a link in your repository is in its place, pluvian puts a file there, leaves alone what the link led to, and says so. It follows a link in another place, such as `/dev/stdout`, and a link to a folder in the path that you name: choose a path whose folders a merge request cannot change. If the file cannot be written, the check ends with exit code 2.
+In any CI (`CI` or `GITLAB_CI` is set), a check with the terminal or JSON output writes `pluvian.env` in the working directory, or the file that you name in `PLUVIAN_ENV_FILE`. Since 2.6.1, if a link in your repository is in its place, pluvian puts a file there, leaves alone what the link led to, and says so. It follows a link in another place, such as `/dev/stdout`, and a link to a folder in the path that you name: choose a path whose folders a merge request cannot change. If the file cannot be written, the check ends with exit code 2.
 
 pluvian takes these as your repository: all below a folder with a `.git`, below the working directory, and below the project that it checks. If one of these is `/`, only the files directly in `/` count, so that `/dev/stdout` still works in a container that starts there. If your job removes `.git`, run the check from the top folder.
 

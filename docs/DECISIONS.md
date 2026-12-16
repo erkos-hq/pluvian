@@ -719,3 +719,12 @@ Why: what runs is what is in the repository. The memory is for a process that lo
 Cost, for a run of the CLI (medians, macOS, Node 26): the demo 132 ms to 211 ms, the spec of the `regulated` profile 176 ms to 254 ms, a spec with 1,000 rules 134 ms to 374 ms. For a small spec, most of it is the engine's own files. A CI job that starts with an empty temp folder loses nothing at its first check. A check after a save in one process takes 11 ms, as before.
 Rejected: off only in CI (the check would load the spec in two ways); a cache in a folder of pluvian's own (more code, and a place to look after, for 0.1 seconds); to give the spec the engine that already runs, without transpiling it again (a spec that changes a preset's rules would change them for the next check in the editor).
 Decided by the user; the memory came with the corpus test.
+
+## 2026-12-16 — release — 2.6.1 ships three security fixes of low severity
+Choice: tag 2.6.1 with what is on `main` at `fcfcb03`: text from the repository is no command for a CI runner (#174), the approval file replaces a link (#175), and no copy of the compiled spec is kept on disk (#176). The CHANGELOG says what each one let through up to 2.6.0.
+Why: the three pull requests have neutral text, because a fix is on `main` before anyone can install it. The release has the full text. The number is a patch: no vocabulary, no new field, and the same findings.
+Why low: the first needs a merge request that can change the Terraform and not the spec, as the spec is code that the check runs. The second can only replace a file with one fixed line. The third needs a temp folder that others can write to; the ROADMAP had it as an open item since 2026-12-13.
+Accepted: an older pin runs the older version, without the fixes, so the CHANGELOG says first to raise it. A link in the place of the approval file, in a folder that cannot be written to, stops a build that passed.
+Dogfood: 455 violations and 2,305 could-not-evaluate, the same findings as on `ae1d052` (2.6.0's engine). The baseline is recorded on `fcfcb03`.
+Also: both READMEs said what "2.6.0 plans". That version is out without it, so they say "a later version" now.
+Decided by the user (the three fixes in one release, 2.6.1).

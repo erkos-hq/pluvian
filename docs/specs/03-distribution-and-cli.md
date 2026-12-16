@@ -569,7 +569,7 @@ The engine supports three shipped formats:
 Each of them lists what an ignore comment waived (since 2.6.0). In SARIF it is in
 the properties of the run and not a result: GitHub has an alert for each result.
 
-Text from the repository is no command for a CI runner in any of them.
+Since 2.6.1, text from the repository is no command for a CI runner in any of them.
 `breakJobCommands` (`src/report/sanitize.ts`) breaks the forms of GitHub Actions,
 Azure Pipelines and TeamCity: for JSON and SARIF where they are written, with
 JSON's own escape, and for the rest in the one place where the CLI prints. It does

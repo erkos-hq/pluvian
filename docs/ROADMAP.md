@@ -6,14 +6,17 @@
 
 ## Status at a glance
 
-*(refreshed 2026-12-16 — 2.6.0)*
+*(refreshed 2026-12-16 — 2.6.1)*
+
+*Some open items below are marked **2.6.0**: that was the plan for the version that
+evaluates `count` and `for_each`. It did not ship as 2.6.0 and has no number yet.*
 
 **145 rules across 8 presets** (`coreSecurity`, `cisAws`, `cisAzure`,
 `cisGcp`, `pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~1,100
 resource/data types** (1,106 measured 2026-12-04; the "~3,200" printed here
 until then was wrong — the README and resource index now generate it)
-recognized across AWS, Azure, and GCP · **3,532 unit + 901 integration
-tests** · **dogfood, measured 2026-12-16 on 2.6.0** (`coreSecurity` + the
+recognized across AWS, Azure, and GCP · **3,573 unit + 930 integration
+tests** · **dogfood, measured 2026-12-16 on 2.6.1** (`coreSecurity` + the
 cloud's CIS preset): 455 violations on 26 public Terraform repos pinned to a
 commit (344 roots), the same ones as on 2.5.0 (classified 2026-12-08) — 256
 real, 194 on resources the root never creates, 3 debatable, 2 false
@@ -1239,7 +1242,7 @@ own-the-WASM future mitigation.
   from 4 active resources and 2 listeners to 204 and 202 over 200 checks.
   Fix: load the spec in a child process or worker that ends with the check, at
   the cost of starting one. (A third part, the copy of the compiled spec on disk,
-  is done: DECISIONS 2026-12-16, spec loading.)
+  is done in 2.6.1: DECISIONS 2026-12-16, spec loading.)
 - ✅ **`eslint-plugin-security` in the lint gate** — DONE in 2.5.0 (step
   8g): the agent's description is fixed. The plugin was dropped on purpose
   with the ESLint 10 upgrade (it does not support ESLint 10, and ESLint 10
@@ -1966,7 +1969,7 @@ How to read them on `main`:
   - **A root with such files takes more memory** — OPEN, LOW. Its scopes are
     built twice, so up to about twice as much for the values. A very large root
     that just fitted may not fit any more.
-- ✅ **A link is not written through** — DONE (`writeApprovalFile`,
+- ✅ **A link is not written through** — DONE in 2.6.1 (`writeApprovalFile`,
   `cli/approval.ts`; `isThere`, `cli/scaffold.ts`): the approval file in CI
   replaces a link in the repository, and `init` leaves one alone, also if it leads
   to nothing. What is left, by design:
@@ -1978,7 +1981,7 @@ How to read them on `main`:
     the repository, so a link in its place is followed.
   - **A committed `pluvian.env`** stays where pluvian writes none: with SARIF output,
     and if the check ends before that. The GitLab template removes it first.
-- ✅ **Text from the repository is no command for the CI runner** — DONE
+- ✅ **Text from the repository is no command for the CI runner** — DONE in 2.6.1
   (`breakJobCommands`, `report/sanitize.ts`): `##name[` anywhere and `::` at the
   start of a line are broken with an escape in what the CLI prints. What is left,
   by design:
