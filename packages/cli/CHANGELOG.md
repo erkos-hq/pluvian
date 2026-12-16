@@ -9,6 +9,109 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.5.9
+
+A correctness release of one fix: which folder pluvian reads for a local module. Up to 2.5.8 there were
+projects where Terraform and OpenTofu planned another one, so a module that breaks your rules could be
+planned while the report said `✓ passed`. In the cases below pluvian now reads the folder that is planned,
+or tells you that it did not read it. Read **Before you upgrade** if your repository has links
+(symlinks) to modules or roots, or to a folder above one, a `.terraform` folder in Git, a module `source`
+with `\`, a variable or `.terraform` in it, or a `terraform.tfvars` with a capital letter in its name: a
+build that passed can now fail, and one that failed can pass. No DSL vocabulary is added. The report types
+and the `--format json` `schemaVersion` (1) are unchanged; in the engine API, `EngineError` has a new kind,
+`DataFolderInvalid`. On the 26 public repositories pluvian is measured on, nothing changed.
+
+### Fixed — the module that was checked was not always the one that is planned
+
+`terraform init` keeps a list of the modules of a root in `.terraform/modules/modules.json`, with the folder
+of each. As long as the `source` of a local module in that list is the one in your code, Terraform and
+OpenTofu plan the folder in the list, and a plain `init` does not correct it while that folder exists. pluvian
+did not read the list. So with a `.terraform` folder in Git, a pull request could send the plan to another
+folder than the one that was checked. Now pluvian judges nothing then, and ends with exit code 2:
+
+```text
+✗ /work/infra/.terraform/modules/modules.json: module "web" has the source "./modules/web", but its folder is "modules/web-2" in this list.
+    Terraform and OpenTofu go by what is in the .terraform folder. Delete that folder, do not commit it, and run "terraform init" or "tofu init" again. If you use workspaces, select yours again after that.
+```
+
+The other cases need no `.terraform`:
+
+| In the project                                                                      | 2.5.8 read                               | Terraform and OpenTofu plan                                                                                      | Now                        |
+| ----------------------------------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| a module that is called by a link, and itself calls `../net`                        | `net` beside the link                    | `net` beside the module itself                                                                                   | the folder that is planned |
+| a root in `pluvian.json` that is a link, and calls `../web`                         | `web` beside the link                    | `web` beside the root itself                                                                                     | the folder that is planned |
+| a source with `\` after the `./`, as in `./modules\web`, on macOS and Linux         | a folder whose name has the `\` in it    | `modules/web`                                                                                                    | the folder that is planned |
+| a source with a variable in it, as in `./${var.name}`                               | a folder with that very text as its name | OpenTofu: the one that the value names. Terraform: the same if the variable has `const = true`, or else an error | could not evaluate         |
+| `Terraform.tfvars`, on a disk that ignores letter case (usual on macOS and Windows) | nothing from it                          | with the values in it                                                                                            | the values in it           |
+
+In the first four rows, 2.5.8 said "could not evaluate" if there was no such folder. If there was one, the
+verdict was on that one: a pass, or a violation in code that is not planned.
+
+The first two rows also go for a link to a folder above the module or the root, if the source goes up past that
+link. And the link can lead out of the folder of `pluvian.json`. The module or the root behind it is still
+checked, but `../net` or `../web` is could-not-evaluate now, which does not fail the build. (If that folder has
+a link in the project too, where 2.5.8 looked for it, it is checked as before.) To have it checked, put
+`pluvian.json` in a folder that has both your project and the linked folders in it.
+
+A source that starts with `.\` or `..\` was could-not-evaluate on every system. It is followed now.
+
+### Changed — the check stops where `.terraform` makes the result unsure
+
+It ends with exit code 2 and says what to do, also if:
+
+- the list has the same source and a folder that does not exist, has something twice, or cannot be read;
+- a link in `.terraform` would make `init` write to the files that pluvian reads, or delete them;
+- a `.tf` or `.tfvars` file that pluvian reads is itself a link into a `.terraform` folder;
+- pluvian cannot find this out, for example because `.terraform/providers` has more than 20,000 files.
+
+A `.terraform` folder as `init` writes it changes nothing, and an entry with another source does not count: it
+is from before you changed the call, and `init` writes it anew. `docs/specs/08-module-following.md` has the
+whole list, under "Which folder is planned".
+
+### Changed — other things that are reported
+
+- **A source that leads into a `.terraform` folder**, such as `./.terraform/modules/vpc/modules/subnets`, is
+  could-not-evaluate. Before `init`, that folder is not there, and `init` can replace it.
+- **A `.tf` file whose name is not valid text** (a byte that is not UTF-8, possible on Linux) is an error that
+  says so, with exit code 2. It was one before, "no such file", unless another file had the replacement
+  character `�` in that place: then that one was read twice, and this one not at all.
+- **The VS Code extension** shows the new error on the file or folder that it is about, and checks again when
+  the `.terraform` folder or the list of modules in it changes. It says "Terraform syntax error" only for an
+  error that has a place in the file.
+
+**Before you upgrade:**
+
+- **Try it before your CI does.** Set `"version"` in `pluvian.json` to `2.5.9` on a branch and run
+  `npx @erkos/pluvian@2.5.9 check` twice: on a fresh clone, and on a machine where `init` has run.
+- **The build can stop with exit code 2** where it passed or had violations: with a `.terraform` folder in
+  Git, or on a machine where a link to a module leads to another folder than when `init` ran. No rule is run
+  for any root then, and an ignore comment does not help. Delete the `.terraform` folder, in Git too, add
+  `.terraform/` to `.gitignore`, and run `init` again. The build can also stop for a `.tf` or `.tfvars` file
+  that is a link into `.terraform` (put the file itself in its place), and for a syntax error in a file that
+  pluvian did not read before.
+- **Before you delete `.terraform`**, note which workspace is selected (`terraform workspace show`), as that
+  choice is kept there. Run `init` with the options that you gave it before, such as `-backend-config`, and
+  select the workspace again.
+- **New violations (exit code 1)** in modules that are called with `../` from a module or a root that is a
+  link, or that is below one, in modules with `\` in the source, and from the values in `Terraform.tfvars`.
+- **A build that failed can pass:** a violation in a module with a source into `.terraform` was reported if
+  `init` had run. It is could-not-evaluate now, which does not fail the build. To have such a module checked,
+  copy it into your project and call it there. A violation that was in a folder that is not planned is gone
+  too, as is one that the values in `Terraform.tfvars` put right. And where a link leads out of the folder of
+  `pluvian.json`, one in `../net` or `../web` can be could-not-evaluate now (see below the table).
+- **What pluvian still does not read:** a folder that `TF_DATA_DIR` names in the place of `.terraform`, and
+  OpenTofu's own `.tofu` files (OPEN in the ROADMAP).
+- **Until you upgrade**, see to it that `.terraform` is not in Git, also for each pull request. This command
+  looks in the whole repository, but not in its submodules, and should print nothing:
+
+  ```bash
+  git ls-files ':/' | grep -iE '(^|/|")\.terraform(/|"|$)'
+  ```
+
+  It does not find the cases in the table above. For those, look for links to a module or a root, or to a
+  folder above one, for `\` or `${` in a module `source`, and for a `terraform.tfvars` with a capital letter in
+  its name.
+
 ## 2.5.8
 
 A correctness release of one fix: a spec with a misspelled enum member in a rule, or with one of the other

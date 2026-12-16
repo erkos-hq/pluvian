@@ -6,14 +6,14 @@
 
 ## Status at a glance
 
-*(refreshed 2026-12-15 — 2.5.8)*
+*(refreshed 2026-12-16 — 2.5.9)*
 
 **145 rules across 8 presets** (`coreSecurity`, `cisAws`, `cisAzure`,
 `cisGcp`, `pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~1,100
 resource/data types** (1,106 measured 2026-12-04; the "~3,200" printed here
 until then was wrong — the README and resource index now generate it)
-recognized across AWS, Azure, and GCP · **3,328 unit + 890 integration
-tests** · **dogfood, measured 2026-12-15 on 2.5.8** (`coreSecurity` + the
+recognized across AWS, Azure, and GCP · **3,509 unit + 897 integration
+tests** · **dogfood, measured 2026-12-16 on 2.5.9** (`coreSecurity` + the
 cloud's CIS preset): 455 violations on 26 public Terraform repos pinned to a
 commit (344 roots), the same ones as on 2.5.0 (classified 2026-12-08) — 256
 real, 194 on resources the root never creates, 3 debatable, 2 false
@@ -1981,7 +1981,7 @@ How to read them on `main`:
   - **A root with such files takes more memory** — OPEN, LOW. Its scopes are
     built twice, so up to about twice as much for the values. A very large root
     that just fitted may not fit any more.
-- ✅ **A local module is the folder that is planned** — DONE
+- ✅ **A local module is the folder that is planned** — DONE in 2.5.9
   (`module-folder.ts`, `installed-modules.ts`, `data-folder.ts`; spec 08, "Which
   folder is planned"). Where the `.terraform` folder can make Terraform or OpenTofu
   plan another one, the check stops with exit code 2. What is left:
@@ -1989,7 +1989,7 @@ How to read them on `main`:
   - **A `source` with a variable or a local in it is could-not-evaluate, also where
     its value is known** — OPEN, precision. Terraform and OpenTofu do not agree on
     it: Terraform wants `const = true` on the variable.
-- ✅ **Two `.tf` files whose names are no valid text** — DONE (`checkName`,
+- ✅ **Two `.tf` files whose names are no valid text** — DONE in 2.5.9 (`checkName`,
   `paths.ts`). Node gives U+FFFD for each byte that is not UTF-8, so on Linux
   `zz\xff.tf` had the name of another file, and only that one was read. Such a name is
   an error now (`ParseFailed`), as it is for a `.tfvars` file since 2.5.1.
