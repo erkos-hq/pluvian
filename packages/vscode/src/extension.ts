@@ -264,7 +264,20 @@ export function activate(context: vscode.ExtensionContext): void {
     const configWatcher = vscode.workspace.createFileSystemWatcher(
       new vscode.RelativePattern(folder, '**/pluvian.json'),
     )
-    context.subscriptions.push(tfWatcher, specWatcher, configWatcher)
+    // What is in `.terraform` can stop the check, and deleting that folder is
+    // what helps: that gives an event for the folder only.
+    const dataWatcher = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(
+        folder,
+        '{**/.terraform,**/.terraform/*,**/.terraform/modules/modules.json}',
+      ),
+    )
+    context.subscriptions.push(
+      tfWatcher,
+      specWatcher,
+      configWatcher,
+      dataWatcher,
+    )
     tfWatcher.onDidChange(schedule, null, context.subscriptions)
     tfWatcher.onDidCreate(schedule, null, context.subscriptions)
     tfWatcher.onDidDelete(schedule, null, context.subscriptions)
@@ -274,6 +287,9 @@ export function activate(context: vscode.ExtensionContext): void {
     configWatcher.onDidChange(schedule, null, context.subscriptions)
     configWatcher.onDidCreate(schedule, null, context.subscriptions)
     configWatcher.onDidDelete(schedule, null, context.subscriptions)
+    dataWatcher.onDidChange(schedule, null, context.subscriptions)
+    dataWatcher.onDidCreate(schedule, null, context.subscriptions)
+    dataWatcher.onDidDelete(schedule, null, context.subscriptions)
   }
   context.subscriptions.push(
     output,

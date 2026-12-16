@@ -23,6 +23,7 @@ pluvian reads HCL statically — no `terraform plan`, no cloud, no state. A rule
 - **A compound expression pluvian doesn't model.** pluvian evaluates common Terraform built-ins (`toset`, `concat`, `flatten`, `merge`, conservative ternaries, single-interpolation string concat) — but not everything. `length(var.x)`, a function call pluvian doesn't recognize, or arithmetic stays unresolved.
 - **A resource-attribute reference.** `member = google_service_account.x.email` — pluvian can't see the apply-time email address.
 - **A registry/remote module.** A `module {}` whose source pluvian can't read locally (`terraform-aws-modules/...`) surfaces its internals as could-not-evaluate under the stable rule id `pluvian.module-following` — never a silent `0 checks`.
+- **A local module whose `source` does not say which folder is used.** The same rule id reports a path with a variable in it (`source = "./${var.name}"`) and a path into a `.terraform` folder, where `terraform init` writes. Write the path of a folder of your project instead.
 
 ## Where the value of a variable comes from
 
@@ -35,10 +36,11 @@ pluvian takes the value that a plain `terraform plan` in that folder would take.
 
 The variables of a module get their values from the call, or from their defaults. A `.tfvars` file in the module's folder is ignored, as in Terraform.
 
-Three things to know:
+Four things to know:
 
 - **Other files are not read.** `prod.tfvars` only counts for Terraform when a command names it (`-var-file=prod.tfvars`), and pluvian cannot see that command. The same goes for `-var` and `TF_VAR_…`. If one of these sets a variable to something else, pluvian judges the value it knows.
 - **A file that is not committed is not there in CI.** Many projects keep `terraform.tfvars` out of Git. Then a check on your machine uses its values and CI does not, so the two can differ. If a rule depends on a variable, give that variable a default, or commit its value in a file without secrets.
+- **Write `terraform.tfvars` in small letters.** macOS and Windows usually find `Terraform.tfvars` by that name too. Terraform uses it there, and so does pluvian. Linux does not, and CI often runs on Linux.
 - **Rules on hardcoded secrets go by the `.tf` files.** A password in a `.tfvars` file is never a violation: pluvian cannot tell whether that file is committed. A secret scanner such as gitleaks can. The password can still be could-not-evaluate: this happens when only the `.tfvars` file has that element of a `for_each`. And a resource that such a file turns off (`count` is 0) is not checked, also not for a password in its `.tf` file.
 
 If pluvian cannot read one of these files, the check stops with an error. This happens when the file has a typing mistake, or when git-crypt has locked it.

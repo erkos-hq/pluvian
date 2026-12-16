@@ -9,6 +9,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { parse as hcl2json } from '@cdktf/hcl2json'
 import type { Hcl2JsonRoot, Scope } from './normalize'
+import { checkName } from './paths'
 import { toBool, toNumber } from './scalar'
 import { readVarsJson } from './tf-json'
 import { RESERVED_UNKNOWN_VARIABLE } from './unwritten'
@@ -19,8 +20,13 @@ export function findVarFiles(dir: string): string[] {
     .readdirSync(dir, { withFileTypes: true })
     .filter((e) => !e.isDirectory())
     .map((e) => e.name)
-  const always = ['terraform.tfvars', 'terraform.tfvars.json'].filter((name) =>
-    names.includes(name),
+  // Asked for by name, as Terraform does: some disks have `Terraform.tfvars`
+  // for it too.
+  const always = ['terraform.tfvars', 'terraform.tfvars.json'].filter(
+    (name) =>
+      fs
+        .lstatSync(path.join(dir, name), { throwIfNoEntry: false })
+        ?.isDirectory() === false,
   )
   const auto = names
     .filter((name) => /\.auto\.tfvars(?:\.json)?$/.test(name))
@@ -37,10 +43,7 @@ export async function readVarFile(
   file: string,
 ): Promise<Record<string, unknown>> {
   const name = path.basename(file)
-  // Node gives this character for each byte of a name that is no text. Another
-  // file can have the same name then, and this one would not be read.
-  if (name.includes('\ufffd'))
-    throw new Error('The name of this file has a character that is not valid.')
+  checkName(file)
   let text: string
   try {
     text = fs.readFileSync(file, 'utf8')

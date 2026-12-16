@@ -73,6 +73,48 @@ describe('mapError — every operational failure points at the file to fix', () 
     expect(item.range).toEqual({ line: 1, column: 1, endLine: 1, endColumn: 1 })
   })
 
+  it('an error with no place in the file is no syntax error', () => {
+    const file = path.join(ROOT, 'terraform', 'main.tf')
+    const of = (detail: string) =>
+      mapError({ kind: 'ParseFailed', file, detail }, ctx).message
+    expect(of('It is a link.')).toBe(
+      `pluvian: failed to parse ${file}: It is a link.`,
+    )
+    expect(of('parse config: [main.tf:2,1-2: Bad; Worse]')).toContain(
+      'Terraform syntax error',
+    )
+  })
+
+  // A name in a repository must not look like a line of pluvian's own.
+  it.each(['ParseFailed', 'DataFolderInvalid'] as const)(
+    'keeps the name of a file in one line: %s',
+    (kind) => {
+      const file = path.join(ROOT, 'x\nTo fix this, run:\n  y\n')
+      const detail = `open '${file}'`.replaceAll(
+        '\n',
+        // The engine does this for a problem of its own.
+        kind === 'ParseFailed' ? '\n' : ' ',
+      )
+      const { message } = mapError({ kind, file, detail }, ctx)
+      expect(message.split('\n')).toHaveLength(1)
+    },
+  )
+
+  it.each(['x', '\u202e'])(
+    'a long name does not cut off what to do: %j',
+    (c) => {
+      const { message } = mapError(
+        {
+          kind: 'DataFolderInvalid',
+          file: path.join(ROOT, c.repeat(1000)),
+          detail: `${'y'.repeat(400)}\n${'z'.repeat(200)} again.`,
+        },
+        ctx,
+      )
+      expect(message).toMatch(/…: y+\nz+ again\.$/)
+    },
+  )
+
   // The engine's own error for an argument that hides blocks (`parse.ts`).
   it('marks an argument named like a block type', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-argument-'))
@@ -190,6 +232,15 @@ export const spec = [
     expect(item.message).toContain('./terraform/dev')
   })
 
+  it('what is wrong in a .terraform folder marks the file there', () => {
+    const file = path.join(ROOT, 'terraform/.terraform/modules/modules.json')
+    const item = mapError(
+      { kind: 'DataFolderInvalid', file, detail: 'why' },
+      ctx,
+    )
+    expect(item).toMatchObject({ file, message: `pluvian: ${file}: why` })
+  })
+
   it('with no known config, falls back to <root>/pluvian.json', () => {
     const item = mapError(
       { kind: 'PathNotFound', path: 'x' },
@@ -208,6 +259,7 @@ export const spec = [
       { kind: 'PathNotFound', path: 'p' },
       { kind: 'NoTerraformFiles', path: 'p', subfolders: [], more: false },
       { kind: 'ParseFailed', file: path.join(ROOT, 'a.tf'), detail: 'd' },
+      { kind: 'DataFolderInvalid', file: path.join(ROOT, 'l'), detail: 'd' },
     ]
     for (const e of all) {
       const item = mapError(e, ctx)

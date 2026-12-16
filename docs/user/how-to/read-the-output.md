@@ -57,9 +57,31 @@ pluvian's exit code makes the three outcomes distinguishable for CI:
 | ----- | ----------------------------------------------------------------------------------------------------------------- |
 | **0** | Ok — no `block` violations (warnings / could-not-evaluate / require_approval do not fail)                         |
 | **1** | Ok run, but one or more `block` violations fired — **CI fails**                                                   |
-| **2** | Operational error (config not found, version mismatch it could not re-run past, spec invalid, no Terraform files in a `terraform` path, parse failure) — pluvian could not do its job |
+| **2** | Operational error (config not found, version mismatch it could not re-run past, spec invalid, no Terraform files in a `terraform` path, parse failure, [a `.terraform` folder that does not fit](#when-the-terraform-folder-stops-the-check)) — pluvian could not do its job |
 
 Note: `warn` and `require_approval` do **not** fail the build (exit 0). `require_approval` instead emits a signal for a downstream manual-approval gate (see below).
+
+### When the `.terraform` folder stops the check
+
+```
+✗ /path/to/your-project/terraform/.terraform/modules/modules.json: module "network" has the source "./network", but its folder is "old/network" in this list.
+    Terraform and OpenTofu go by what is in the .terraform folder. Delete that folder, do not commit it, and run "terraform init" or "tofu init" again. If you use workspaces, select yours again after that.
+```
+
+`init` keeps a list of the modules in `.terraform`, and Terraform plans the folder in that list. If it is not the folder that your code names, the code that pluvian checks is not the code that is planned, so the check stops with exit code 2. This can happen when a link to a module leads to another folder than it did when `init` ran.
+
+To fix it, do what the message says:
+
+1. If you use workspaces, look up which one is selected: `terraform workspace show`. That choice is kept in `.terraform` too, and without it you are back in `default`.
+2. Delete the `.terraform` folder.
+3. Run `terraform init` again, with the options that you gave it before, such as `-backend-config`.
+4. Select your workspace again: `terraform workspace select <name>`.
+
+With OpenTofu, the commands are the same with `tofu`. The folder belongs to one machine, so it should not be in Git: add `.terraform/` to your `.gitignore`.
+
+The check also stops if `init` could change or delete your Terraform files through a link in `.terraform`. If one of your files is itself a link into `.terraform`, put the file in the place of the link.
+
+An ignore comment does not help here: there is no finding to waive.
 
 ## Severity levels (effects)
 

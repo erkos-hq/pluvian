@@ -30,13 +30,22 @@ export interface ErrorContext {
 
 // What a person reads in a diagnostic: bounded, and repository text inert.
 const MAX_MESSAGE = 1000
+// So that what to do, at the end of a message, is not cut off.
+const MAX_PATH = 300
 
 /** Whether a "not found" is the spec file (named by pluvian.json's "spec"). */
 const isSpecPath = (p: string, ctx: ErrorContext | undefined): boolean =>
   ctx?.specPath !== undefined && path.resolve(p) === path.resolve(ctx.specPath)
 
-/** The name of a folder, which can have line breaks in it. */
-const folder = (name: string): string => inert(name, 200, { singleLine: true })
+/** A text in one line. The name of a file or a folder can have line breaks in it. */
+const inLine = (name: string, max = 200): string =>
+  inert(name, max, { singleLine: true })
+
+/** Cut once more: a character that is not shown as such takes up to nine. */
+const fileName = (file: string): string => {
+  const name = inLine(file, MAX_PATH)
+  return name.length > MAX_PATH ? `${name.slice(0, MAX_PATH)}…` : name
+}
 
 /**
  * The wording of a failure (output channel, diagnostics). With the project's
@@ -66,18 +75,20 @@ export function describeError(e: EngineError, ctx?: ErrorContext): string {
       return `pluvian: path not found: ${e.path}`
     case 'NoTerraformFiles':
       return (
-        `pluvian: no Terraform files in ${folder(e.path)}. pluvian reads only ` +
+        `pluvian: no Terraform files in ${inLine(e.path)}. pluvian reads only ` +
         'the .tf and .tf.json files directly in that folder, not in its subfolders.' +
         (e.subfolders.length === 0
           ? e.more
             ? ' They may have some: pluvian did not look in all of them.'
             : ''
-          : ` These subfolders have some. In pluvian.json, replace "${folder(e.path)}" ` +
-            `with those you want checked: ${e.subfolders.map(folder).join(', ')}` +
+          : ` These subfolders have some. In pluvian.json, replace "${inLine(e.path)}" ` +
+            `with those you want checked: ${e.subfolders.map((name) => inLine(name)).join(', ')}` +
             (e.more ? ' (there may be more)' : ''))
       )
     case 'ParseFailed':
-      return `pluvian: failed to parse ${e.file}: ${e.detail}`
+      return `pluvian: failed to parse ${fileName(e.file)}: ${e.detail}`
+    case 'DataFolderInvalid':
+      return `pluvian: ${fileName(e.file)}: ${e.detail}`
   }
 }
 
@@ -147,15 +158,25 @@ export function unexpectedError(projectRoot: string): ErrorItem {
 export function mapError(error: EngineError, ctx: ErrorContext): ErrorItem {
   const config = ctx.configPath ?? path.join(ctx.projectRoot, 'pluvian.json')
   switch (error.kind) {
-    case 'ParseFailed':
+    case 'ParseFailed': {
+      const range = hclRange(error.detail)
       return {
         file: absolute(ctx.projectRoot, error.file),
-        range: hclRange(error.detail) ?? START_OF_FILE,
-        message: inert(
-          'Terraform syntax error — pluvian cannot check this project until ' +
-            `this file parses. ${tidyParseDetail(error.detail)}`,
-          MAX_MESSAGE,
-        ),
+        range: range ?? START_OF_FILE,
+        message: range
+          ? inert(
+              'Terraform syntax error — pluvian cannot check this project until ' +
+                `this file parses. ${tidyParseDetail(error.detail)}`,
+              MAX_MESSAGE,
+            )
+          : inLine(describeError(error, ctx), MAX_MESSAGE),
+      }
+    }
+    case 'DataFolderInvalid':
+      return {
+        file: absolute(ctx.projectRoot, error.file),
+        range: START_OF_FILE,
+        message: inert(describeError(error, ctx), MAX_MESSAGE),
       }
     case 'ConfigInvalid':
     case 'SpecLoadFailed':

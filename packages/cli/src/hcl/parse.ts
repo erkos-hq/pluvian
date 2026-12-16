@@ -8,6 +8,15 @@ import { bindCallArguments, callFromOutside } from './call-args'
 import { ROOT_SCOPE } from './unwritten'
 import { SharedTexts, TEXTS } from './outside'
 import { Blocks, LineFinder, linesOf, readBlocks } from './block-lines'
+import { DataFolder, isInData, linkInto, wrongFile } from './data-folder'
+import { Installed, installedCall, installedModules } from './installed-modules'
+import {
+  isLocalSource,
+  ModuleFolder,
+  moduleFolder,
+  unknownSource,
+} from './module-folder'
+import { checkName, follow, isBelow } from './paths'
 import {
   findTfFiles,
   isOverrideFile,
@@ -55,9 +64,9 @@ const toPosix = (p: string): string => p.split(path.sep).join('/')
 /** A root with nothing to read. It is named from the folder that `pluvian.json`
  *  is in, as that file would name it. */
 function noTerraformFiles(dir: string, projectRoot: string): EngineError {
-  const rel = toPosix(path.relative(projectRoot, dir))
-  const inside = !rel.startsWith('..') && !path.isAbsolute(rel)
-  const root = rel === '' ? '.' : inside ? `./${rel}` : rel
+  const fromProject = path.relative(projectRoot, dir)
+  const rel = toPosix(fromProject)
+  const root = rel === '' ? '.' : isBelow(fromProject) ? `./${rel}` : rel
   const { names, more } = subfoldersWithTf(dir)
   return {
     kind: 'NoTerraformFiles',
@@ -84,7 +93,8 @@ const overridesLast = (files: readonly ParsedFile[]): ParsedFile[] =>
 /**
  * A `module {}` call pluvian did NOT follow (doc 08 DoD: never silently pass).
  * Surfaced as `couldNotEvaluate` (ruleId `pluvian.module-following`) by the
- * CLI so the user knows a gap exists — remote sources, escapes, missing dirs.
+ * CLI so the user knows a gap exists — remote sources, paths that do not tell
+ * what is planned, escapes, missing dirs.
  */
 export interface ModuleSkip {
   /** Module block label — the `"x"` in `module "x" {}`. */
@@ -332,12 +342,15 @@ const failed = (file: string, e: unknown): Result<never, EngineError> => {
 /** The values that the `.tfvars` files of a root give (`var-files.ts`). */
 async function parseVarFiles(
   dir: string,
+  data: DataFolder,
 ): Promise<Result<Map<string, unknown>, EngineError>> {
   const values = new Map<string, unknown>()
   let at = dir
   try {
     for (const file of findVarFiles(dir)) {
       at = file
+      const wrong = wrongFile(data, file)
+      if (wrong) return err(wrong)
       for (const [name, value] of Object.entries(await readVarFile(file)))
         values.set(name, value)
     }
@@ -350,6 +363,7 @@ async function parseVarFiles(
 /** Parse the files of `dir` that Terraform reads (no normalization). */
 async function parseDir(
   dir: string,
+  data: DataFolder,
 ): Promise<Result<ParsedFile[], EngineError>> {
   if (!fs.existsSync(dir)) return err({ kind: 'PathNotFound', path: dir })
   let names: string[]
@@ -361,6 +375,9 @@ async function parseDir(
   const out: ParsedFile[] = []
   for (const file of names) {
     try {
+      checkName(file)
+      const wrong = wrongFile(data, file)
+      if (wrong) return err(wrong)
       // The read rides inside the same guard as the parser: a vanished or
       // unreadable file (TOCTOU/EACCES) is a ParseFailed, never a raw
       // exception escaping the Result contract.
@@ -383,9 +400,39 @@ const MODULE_META = new Set([
   'lifecycle',
 ])
 
-// A local relative source we can follow (doc 08 v1: local sources only).
-const isLocalSource = (s: unknown): s is string =>
-  typeof s === 'string' && (s.startsWith('./') || s.startsWith('../'))
+/** A call of a module that can be followed (doc 08 v1: local sources only). */
+interface LocalCall {
+  readonly folder: ModuleFolder
+  /** What `init` has left of those that it calls. */
+  readonly installed: Installed
+}
+
+/** Where a call leads, or why that is not known. */
+function localCall(
+  callerDir: string,
+  label: string,
+  source: unknown,
+  projectRoot: string,
+  installed: Installed,
+): Result<LocalCall | string, EngineError> {
+  if (!isLocalSource(source)) return ok('remote or non-local source')
+  const unknown = unknownSource(source)
+  if (unknown !== undefined) return ok(unknown)
+  const folder = moduleFolder(callerDir, source, projectRoot)
+  const way = follow(folder.dir)
+  const link = linkInto(installed.data, way)
+  if (link) return err(link)
+  const below = installedCall(installed, label, source, folder)
+  if (!below.ok) return below
+  // As with a remote module, what is there depends on `init`.
+  if (isInData(installed.data, way))
+    return ok('source is in a .terraform folder, which init writes')
+  if (!way.isKnown)
+    return ok(
+      'source leads by a path that is too long, or another one for each program',
+    )
+  return ok({ folder, installed: below.value })
+}
 
 /** False also where the path cannot be followed, such as in a loop of links. */
 const isDirectory = (dir: string): boolean =>
@@ -394,27 +441,25 @@ const isDirectory = (dir: string): boolean =>
 /**
  * Reads the settings of a module that is off (`count = 0`), and of those it
  * calls, into `off`: Terraform installs their providers all the same. Nothing
- * else in them counts, so one that cannot be found gives no note, and each
- * directory is read once, whichever call it is.
+ * else in them counts, but for what the lists of `init` say of them. So one that
+ * cannot be found gives no note, and the settings of each directory are taken
+ * once, whichever call it is.
  */
 async function readWhenOff(
-  callerDir: string,
-  source: unknown,
+  { folder, installed }: LocalCall,
   projectRoot: string,
   off: Map<string, NormalizedTerraformSettings>,
   /** The real paths of the modules that lead here: a link can lead back to one
    *  by ever longer paths. */
   callers: ReadonlySet<string> = new Set(),
 ): Promise<Result<void, EngineError>> {
-  if (!isLocalSource(source)) return ok(undefined)
-  const dir = path.resolve(callerDir, source)
-  const rel = (file: string) => toPosix(path.relative(projectRoot, file))
-  if (off.has(dir) || rel(dir).startsWith('..') || !isDirectory(dir))
-    return ok(undefined)
-  const real = fs.realpathSync(dir)
-  if (callers.has(real)) return ok(undefined)
-  const files = await parseDir(dir)
+  const { dir, real, inProject } = folder
+  if (!inProject || !isDirectory(dir) || callers.has(real)) return ok(undefined)
+  // Another call of it has its own place in the lists, for what is below it too.
+  if (off.has(dir) && installed.lists.length === 0) return ok(undefined)
+  const files = await parseDir(dir, installed.data)
   if (!files.ok) return files
+  const rel = (file: string) => toPosix(path.relative(projectRoot, file))
   const settings = normalizeSettings(
     files.value.map((f) => ({ ...f, file: rel(f.file) })),
     { providers: providersIn(files.value), file: rel(dir), line: 1 },
@@ -422,10 +467,15 @@ async function readWhenOff(
   off.set(dir, { ...settings, off: true })
   const chain = new Set([...callers, real])
   for (const { parsed } of files.value) {
-    for (const call of Object.values(parsed.module ?? {}).flat()) {
-      const { source } = (call ?? {}) as Record<string, unknown>
-      const read = await readWhenOff(dir, source, projectRoot, off, chain)
-      if (!read.ok) return read
+    for (const [label, calls] of Object.entries(parsed.module ?? {})) {
+      for (const block of [calls].flat()) {
+        const { source } = (block ?? {}) as Record<string, unknown>
+        const call = localCall(dir, label, source, projectRoot, installed)
+        if (!call.ok) return call
+        if (typeof call.value === 'string') continue
+        const read = await readWhenOff(call.value, projectRoot, off, chain)
+        if (!read.ok) return read
+      }
     }
   }
   return ok(undefined)
@@ -443,9 +493,9 @@ async function readWhenOff(
  * `for_each` (resolvable literal map/var-list) expands per element, with
  * `each.value` / `each.key` threaded into the module scope; an unresolvable
  * `for_each` is followed once (honest; each.* degrades to could-not-evaluate).
- * Non-local sources, escapes, missing dirs, and cycles are recorded as
- * `ModuleSkip` notes per doc 08's DoD (never a silent pass) — the CLI
- * surfaces them as could-not-evaluate.
+ * Non-local sources, paths that do not tell what is planned, escapes, missing
+ * dirs, and cycles are recorded as `ModuleSkip` notes per doc 08's DoD (never a
+ * silent pass) — the CLI surfaces them as could-not-evaluate.
  *
  * Recursive (doc 08 tranche 5): a followed module's own `module {}` calls
  * are followed too, bounded by a path-stack of resolved module dirs (a cycle
@@ -465,7 +515,9 @@ async function followModules(
   environmentOverride: string | undefined,
   /** Filled with the settings of the modules that are off, by directory. */
   off: Map<string, NormalizedTerraformSettings>,
-  /** Resolved absolute dirs on the current follow-path (cycle bound). */
+  installed: Installed,
+  /** The real paths of the dirs on the current follow-path (cycle bound): a
+   *  link can lead back to one by ever longer paths. */
   pathStack: Set<string> = new Set(),
   /**
    * Provider default_tags/default_labels inherited from enclosing dirs. A
@@ -526,32 +578,42 @@ async function followModules(
           })
         }
 
-        const callerDir = path.dirname(file)
+        const local = localCall(
+          path.dirname(file),
+          label,
+          source,
+          projectRoot,
+          installed,
+        )
+        if (!local.ok) return local
+        const call = local.value
         // count = 0 (literal, or a var resolving to it) disables the module
         // — there are no resources to evaluate; skip silently (not a gap).
         if (
           block.count !== undefined &&
           countIsZero(block.count, callerScope)
         ) {
-          const read = await readWhenOff(callerDir, source, projectRoot, off)
+          if (typeof call === 'string') continue
+          const read = await readWhenOff(call, projectRoot, off)
           if (!read.ok) return read
           continue
         }
 
-        // v1: local relative paths only. Registry/git/archive → record + skip.
-        if (!isLocalSource(source)) {
-          skips.push(note('remote or non-local source'))
+        // v1: local relative paths only. Registry/git/archive, or a path that
+        // does not tell what is planned → record + skip.
+        if (typeof call === 'string') {
+          skips.push(note(call))
           continue
         }
 
-        const moduleDir = path.resolve(callerDir, source)
+        const { dir: moduleDir, real: realDir, inProject } = call.folder
         // Confine to the scanned project; never escape it.
-        if (path.relative(projectRoot, moduleDir).startsWith('..')) {
+        if (!inProject) {
           skips.push(note('source resolves outside the scanned project'))
           continue
         }
         // Cycle guard: never re-enter a dir already on the current path.
-        if (pathStack.has(moduleDir)) {
+        if (pathStack.has(realDir)) {
           skips.push(note('module cycle detected'))
           continue
         }
@@ -567,12 +629,12 @@ async function followModules(
         // An empty resolved collection (e.g. `for_each = toset([])`) →
         // no instances: skip silently (correct, like count=0).
         if (elements.length === 0) {
-          const read = await readWhenOff(callerDir, source, projectRoot, off)
+          const read = await readWhenOff(call, projectRoot, off)
           if (!read.ok) return read
           continue
         }
 
-        const parsedModule = await parseDir(moduleDir)
+        const parsedModule = await parseDir(moduleDir, installed.data)
         if (!parsedModule.ok) return parsedModule
         const providers = providersIn(parsedModule.value)
         const args = Object.entries(block).filter(
@@ -669,7 +731,8 @@ async function followModules(
             moduleScope,
             environmentOverride,
             off,
-            new Set([...pathStack, moduleDir]),
+            call.installed,
+            new Set([...pathStack, realDir]),
             childPd,
             childRegions,
           )
@@ -789,8 +852,8 @@ async function followModules(
  * A single `parseTf` call builds ONE scope, so calling it once per root
  * keeps each root's `var`/`local` values isolated. Local `module {}` calls
  * are followed (doc 08), evaluating the module's resources with the
- * caller's inputs threaded in as `var.*`. Non-followed modules (remote
- * source, project escape, missing dir) are returned as `skips` so the CLI
+ * caller's inputs threaded in as `var.*`. Non-followed modules (`ModuleSkip`)
+ * are returned as `skips` so the CLI
  * can surface them as could-not-evaluate (doc 08 DoD — never a silent pass).
  */
 export async function parseTf(
@@ -798,14 +861,17 @@ export async function parseTf(
   projectRoot: string = dir,
   environmentOverride?: string,
 ): Promise<Result<ParseOutput, EngineError>> {
-  const parsedFiles = await parseDir(dir)
+  const fromInit = installedModules(dir, projectRoot)
+  if (!fromInit.ok) return fromInit
+  const installed = fromInit.value
+  const parsedFiles = await parseDir(dir, installed.data)
   if (!parsedFiles.ok) return parsedFiles
   // Nothing to check is not a pass: the code may be one level down, in folders
   // that `pluvian.json` does not list.
   if (parsedFiles.value.length === 0)
     return err(noTerraformFiles(dir, projectRoot))
 
-  const values = await parseVarFiles(dir)
+  const values = await parseVarFiles(dir, installed.data)
   if (!values.ok) return values
 
   // Build the cross-file var/local scope, then normalize direct resources.
@@ -845,6 +911,7 @@ export async function parseTf(
     scope,
     environmentOverride,
     off,
+    installed,
     new Set(),
     pd,
     regions,

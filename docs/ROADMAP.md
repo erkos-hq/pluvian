@@ -1981,11 +1981,18 @@ How to read them on `main`:
   - **A root with such files takes more memory** — OPEN, LOW. Its scopes are
     built twice, so up to about twice as much for the values. A very large root
     that just fitted may not fit any more.
-- **Two `.tf` files whose names are no valid text** — OPEN, LOW (pre-existing;
-  security gate of the `.tfvars` fix). Node gives U+FFFD for each byte that is not
-  UTF-8, so on Linux `zz\xff.tf` has the name of another file, and only that one is
-  read. For a `.tfvars` file this is an error since 2.5.1 (`readVarFile`). Fix: the
-  same where `.tf` files are listed.
+- ✅ **A local module is the folder that is planned** — DONE
+  (`module-folder.ts`, `installed-modules.ts`, `data-folder.ts`; spec 08, "Which
+  folder is planned"). Where the `.terraform` folder can make Terraform or OpenTofu
+  plan another one, the check stops with exit code 2. What is left:
+  - **`TF_DATA_DIR`** — by design, as `TF_VAR_*`: it is not in the project.
+  - **A `source` with a variable or a local in it is could-not-evaluate, also where
+    its value is known** — OPEN, precision. Terraform and OpenTofu do not agree on
+    it: Terraform wants `const = true` on the variable.
+- ✅ **Two `.tf` files whose names are no valid text** — DONE (`checkName`,
+  `paths.ts`). Node gives U+FFFD for each byte that is not UTF-8, so on Linux
+  `zz\xff.tf` had the name of another file, and only that one was read. Such a name is
+  an error now (`ParseFailed`), as it is for a `.tfvars` file since 2.5.1.
 - **A map with a key `toString` can stop the check** — OPEN, LOW
   (pre-existing; same gate): "unexpected error: TypeError", exit code 2. Since
   2.5.1 the map can come from a `.tfvars` file too. The item on a module `source`
