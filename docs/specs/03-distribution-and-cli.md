@@ -76,6 +76,10 @@ for which version must run:
 }
 ```
 
+The file may also be in `.pluvian/`, and then paths in it start there. If both are
+there, the check stops (`ConfigInvalid`, exit 2) and names both, as only one of
+them can count. `init` adds no second one.
+
 `terraform` may also be an **array of roots**, for per-environment or
 multi-service layouts — each root is parsed independently with its **own**
 `var`/`local` scope (no cross-root collisions), and findings report paths
@@ -220,7 +224,7 @@ This is what makes `npx @erkos/pluvian@2` in CI true: the install floats within
 the major, `pluvian.json` decides what runs. That also means whoever can edit
 `pluvian.json` chooses which published engine runs the gate — including an older
 release with known bugs. Put `pluvian.json` under the same CODEOWNERS rule as
-`.pluvian/spec.ts`.
+`.pluvian/` (`docs/user/how-to/protect-the-rules.md`).
 
 **Trust boundary.** A repository's `.npmrc` (registry, scopes, auth) can
 substitute the package, so the re-run only honours it where the first hop

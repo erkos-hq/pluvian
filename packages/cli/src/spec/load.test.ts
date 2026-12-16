@@ -108,6 +108,107 @@ describe('importSpecModule', () => {
     }
   })
 
+  it('runs nothing when it is not clear which file an import means, and names them', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-spec-'))
+    const specPath = path.join(dir, 'spec.ts')
+    const ran = path.join(dir, 'ran')
+    const write = (name: string, text: string): void =>
+      fs.writeFileSync(path.join(dir, name), text)
+    write(
+      'spec.ts',
+      "import './first'\nexport { spec } from './rules'\nimport './data'\n",
+    )
+    write('data.json', '[]')
+    write(
+      'first.ts',
+      `import { writeFileSync } from 'fs'\nwriteFileSync(${JSON.stringify(ran)}, '')\n`,
+    )
+    write('rules.ts', 'export const spec = []\n')
+    write('rules.js', 'export const spec = []\n')
+    try {
+      const r = await importSpecModule(specPath)
+      expect(r).toEqual({
+        ok: false,
+        error: {
+          kind: 'SpecLoadFailed',
+          path: specPath,
+          detail:
+            'it is not clear which file an import means.\n' +
+            '"./rules" in spec.ts can be rules.js or rules.ts: delete or rename what is not meant.\n' +
+            '"./data" in spec.ts is found only as data.json: if it is an import, write that name in full.',
+        },
+      })
+      expect(fs.existsSync(ran)).toBe(false)
+      fs.rmSync(path.join(dir, 'rules.js'))
+      fs.writeFileSync(
+        specPath,
+        fs.readFileSync(specPath, 'utf8').replace('/data', '/data.json'),
+      )
+      expect((await importSpecModule(specPath)).ok).toBe(true)
+      expect(fs.existsSync(ran)).toBe(true)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('asks what would run for each file by itself, by its own list of extensions', async () => {
+    vi.stubEnv('JITI_EXTENSIONS', '[".json",".js"]')
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-spec-'))
+    fs.mkdirSync(path.join(dir, 'more'))
+    const write = (name: string, text: string): void =>
+      fs.writeFileSync(path.join(dir, name), text)
+    write('spec.ts', "export { spec } from './more/rules'\n")
+    write('more/rules.ts', "export { spec } from './all.js'\n")
+    write('more/all.ts', 'export const spec = []\n')
+    try {
+      const load = () => importSpecModule(path.join(dir, 'spec.ts'))
+      expect(await load()).toEqual({ ok: true, value: [] })
+      write('more/all.js.json', '{"spec":[]}')
+      expect(await load()).toMatchObject({
+        error: {
+          detail: expect.stringContaining('can be all.js.json or all.ts'),
+        },
+      })
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'names an import once, also if the spec is read by two paths',
+    async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-spec-'))
+      const folder = path.join(dir, 'real')
+      const linked = path.join(dir, 'linked')
+      fs.mkdirSync(folder)
+      fs.symlinkSync(folder, linked)
+      const write = (name: string, text: string): void =>
+        fs.writeFileSync(path.join(folder, name), text)
+      write('spec.ts', "import './a'\nimport './rules'\n")
+      write('a.ts', "import './spec'\n")
+      write('rules.ts', '')
+      write('rules.js', '')
+      try {
+        const r = await importSpecModule(path.join(linked, 'spec.ts'))
+        expect(r).toMatchObject({ error: { kind: 'SpecLoadFailed' } })
+        if (!r.ok && r.error.kind === 'SpecLoadFailed')
+          expect(r.error.detail.match(/"\.\/rules"/g)).toHaveLength(1)
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it('takes a folder with an index file for a spec', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-spec-'))
+    fs.writeFileSync(path.join(dir, 'index.ts'), 'export const spec = []\n')
+    try {
+      expect(await importSpecModule(dir)).toEqual({ ok: true, value: [] })
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   // An editor keeps one process and imports the spec again after each save
   // (spec 11: "spec edits must reflect immediately"). Each import reads the
   // files as they are now: the spec, and a TypeScript file it imports, here

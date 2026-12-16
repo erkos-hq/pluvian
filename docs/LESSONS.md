@@ -1590,3 +1590,19 @@ REST update verbs — the rulesets API is PUT-based.
   CI was reported as finished while it still ran.
   **KEEP:** no pipe behind a command whose exit code counts (or `set -o pipefail`), and read the conclusion of each
   check before saying that CI is green.
+
+## 2026-12-16 — engine — ask a tool what it does, and list only what is normal
+
+- **AVOID:** writing down where another program looks for a file, to find out which one it takes. The first draft
+  of the import check did that from jiti's list of extensions, and the review found places that were not in it.
+  **KEEP:** ask the program itself, with the same options as the real call, and compare its answer with the few
+  places that are normal. Stop at anything else. The list of normal places is short, and what is missing in it
+  stops a check, and passes none.
+- **AVOID:** giving a way out in an error message without trying it in the reader's editor. The message said to write
+  `./rules.ts`, which TypeScript reports as an error unless `allowImportingTsExtensions` is on.
+- **KEEP:** a test that adds one file to each of many layouts and compares what runs before and after. With 22
+  layouts and about 2,000 files it found those places, and showed that the next draft had closed them.
+- **AVOID:** a page that says which files to protect, written from the files that the code reads. The first draft left
+  out `node_modules/`, which decides which pluvian `npx` runs, and on GitLab a `CODEOWNERS` file at the top would have
+  replaced the one in the example.
+  **KEEP:** follow such a page to the letter, and then try to get past it.

@@ -188,6 +188,8 @@ pluvian:check:
 
 Want findings in the GitHub **Security tab** with file:line PR annotations? Emit SARIF and upload it — see [read the output](./how-to/read-the-output.md#sarif--github-security-tab).
 
+The check goes by the files of the branch, so have changes to `pluvian.json`, `.pluvian/` and the CI file reviewed: see [protect the rules](./how-to/protect-the-rules.md).
+
 Want them **in your editor, while the Terraform is being written**? Install the [VS Code extension](https://marketplace.visualstudio.com/items?itemName=erkos.pluvian-vscode) — the same engine, as squiggles on save. See [use the extension](./how-to/use-the-extension.md).
 
 ## You're done
