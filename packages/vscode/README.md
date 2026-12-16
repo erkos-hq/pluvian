@@ -70,7 +70,8 @@ of the extension, so there is nothing else to install.
 ## Good to know
 
 - **Same version as CI:** `pluvian.json` names the engine version CI uses. If the
-  extension has another one, it tells you once and still checks. Use the same
+  extension has another one, it still checks, and says so for as long as they
+  differ: point at pluvian in the status bar, or at a finding. Use the same
   version in both to get the same results.
 - **Your rules are code:** `.pluvian/spec.ts` is TypeScript that runs with every
   check, so open only projects you trust. In VS Code's Restricted Mode the

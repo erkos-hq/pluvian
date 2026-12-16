@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isExactPin } from './pin'
+import { isExactPin, pinStatus } from './pin'
 
 describe('isExactPin — the one grammar a pin may have', () => {
   it.each([
@@ -59,5 +59,30 @@ describe('isExactPin — the one grammar a pin may have', () => {
     expect(isExactPin('1.0.0-alpha.99999999999999999999')).toBe(false)
     // an alphanumeric identifier may be as long as it likes (up to the cap)
     expect(isExactPin('1.0.0-99999999999999999999a')).toBe(true)
+  })
+})
+
+describe('pinStatus', () => {
+  it.each([
+    ['2.7.0', '2.7.0', 'same'],
+    ['2.6.9', '2.7.0', 'older'],
+    ['2.9.0', '2.10.0', 'older'],
+    ['2.10.0', '2.9.0', 'newer'],
+    ['3.0.0', '2.99.99', 'newer'],
+    // A pre-release comes before its release (semver, §11).
+    ['2.7.0-rc.1', '2.7.0', 'older'],
+    ['2.7.0', '2.7.0-rc.1', 'newer'],
+    ['2.7.0-rc.2', '2.7.0-rc.10', 'older'],
+    ['2.7.0-alpha', '2.7.0-alpha.1', 'older'],
+    ['2.7.0-alpha.1', '2.7.0-alpha.beta', 'older'],
+    ['2.7.0-beta', '2.7.0-alpha', 'newer'],
+    ['2.7.0-9', '2.7.0-1a', 'older'],
+    ['2.7.0-rc-1', '2.7.0', 'older'],
+    ['2.7.0-rc.1', '2.6.9', 'newer'],
+    ['^2.7.0', '2.7.0', 'not exact'],
+    ['latest', '2.7.0', 'not exact'],
+    ['', '2.7.0', 'not exact'],
+  ])('a pin of %s, for %s: %s', (pinned, running, status) => {
+    expect(pinStatus(pinned, running)).toBe(status)
   })
 })

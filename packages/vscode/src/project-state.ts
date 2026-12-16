@@ -8,6 +8,7 @@ import * as path from 'path'
 import type { ErrorItem } from './errors'
 import { inert } from './inert'
 import type { FindingItem, MappedReport } from './diagnostics'
+import { pinNote, type PinMismatch } from './pin'
 
 export type RunReason = 'startup' | 'file change' | 'command'
 
@@ -34,23 +35,31 @@ export interface ProjectState {
   readonly hasResult: boolean
   /** Set when the most recent check failed to run. */
   readonly error?: ErrorItem
+  /** Set if `pluvian.json` pinned another version when it was last read. */
+  readonly pin?: PinMismatch
 }
 
 /** A check ran: its findings replace everything, and any error is gone. */
-export function succeeded(mapped: MappedReport, counts: Counts): ProjectState {
-  return { items: mapped.items, counts, hasResult: true }
+export function succeeded(
+  mapped: MappedReport,
+  counts: Counts,
+  pin?: PinMismatch,
+): ProjectState {
+  return { items: mapped.items, counts, hasResult: true, pin }
 }
 
 /** A check could not run: keep the last good result, record why. */
 export function failed(
   previous: ProjectState | undefined,
   error: ErrorItem,
+  pin?: PinMismatch,
 ): ProjectState {
   return {
     items: previous?.items ?? [],
     counts: previous?.counts ?? NO_COUNTS,
     hasResult: previous?.hasResult ?? false,
     error,
+    pin,
   }
 }
 
@@ -62,6 +71,29 @@ export interface StatusModel {
 }
 
 const firstLine = (s: string): string => s.split('\n', 1)[0] ?? ''
+
+const MAX_PIN_LINES = 5
+
+/** What the tooltip says about pins of another version. */
+function pinLines(
+  states: ReadonlyMap<string, ProjectState>,
+  labelOf: (root: string) => string,
+): string[] {
+  const pins = [...states].flatMap(([root, { pin }]) =>
+    pin === undefined ? [] : [{ root, note: pinNote(pin) }],
+  )
+  if (states.size === 1 || pins.length === 0) return pins.map((p) => p.note)
+  const label = (root: string): string =>
+    inert(labelOf(root), 100, { singleLine: true })
+  const more = pins.length - MAX_PIN_LINES
+  return [
+    `${pins.length} project(s) pin another version:`,
+    ...pins
+      .slice(0, MAX_PIN_LINES)
+      .map(({ root, note }) => `  ${label(root)}: ${note}`),
+    ...(more > 0 ? [`  and ${more} more`] : []),
+  ]
+}
 
 export function statusModel(
   states: ReadonlyMap<string, ProjectState>,
@@ -93,6 +125,7 @@ export function statusModel(
           `${waived} finding(s) waived by an ignore comment: see the pluvian output`,
         ]
       : []),
+    ...pinLines(states, labelOf),
   ]
   return {
     text:
@@ -128,6 +161,56 @@ export function failurePopup(
     `pluvian: the check could not run for ${failureCount === 1 ? 'this project' : `${failureCount} projects`}` +
     ' — see the Problems panel or the pluvian output.'
   )
+}
+
+/** The pin of another version of the project that a finding in `file` is of. */
+export function pinOfFinding(
+  states: ReadonlyMap<string, ProjectState>,
+  file: string,
+  finding: Pick<FindingItem, 'line' | 'ruleId'>,
+): PinMismatch | undefined {
+  for (const [root, { items, pin }] of states) {
+    const isIt = (item: FindingItem): boolean =>
+      item.line === finding.line &&
+      item.ruleId === finding.ruleId &&
+      path.relative(path.join(root, item.file), file) === ''
+    if (pin !== undefined && items.some(isIt)) return pin
+  }
+  return undefined
+}
+
+/** What the pop-up was shown for: the last notes of each project. */
+export type PinsShown = Readonly<Record<string, readonly string[]>>
+
+const MAX_PINS_SHOWN = 10
+
+const SEE_STATUS_BAR = 'Point at pluvian in the status bar to see'
+
+/**
+ * The pop-up about pins of another version, if there is one that it was not shown
+ * for yet. `shown` is what to remember, also after the editor is closed.
+ */
+export function pinPopup(
+  states: ReadonlyMap<string, ProjectState>,
+  before: PinsShown,
+): { readonly message: string; readonly shown: PinsShown } | undefined {
+  const shown: Record<string, readonly string[]> = { ...before }
+  const notes: string[] = []
+  for (const [root, { pin }] of states) {
+    const note = pin && pinNote(pin)
+    const seen = before[root] ?? []
+    if (note === undefined || seen.includes(note)) continue
+    notes.push(note)
+    shown[root] = [...seen, note].slice(-MAX_PINS_SHOWN)
+  }
+  if (notes.length === 0) return undefined
+  const message =
+    notes.length > 1
+      ? `${notes.length} projects pin another version than the one that the editor checks with. ${SEE_STATUS_BAR} them.`
+      : states.size > 1
+        ? `${notes[0]} (${SEE_STATUS_BAR} which project.)`
+        : notes[0]
+  return { message: `pluvian: ${message}`, shown }
 }
 
 const contains = (root: string, file: string): boolean => {

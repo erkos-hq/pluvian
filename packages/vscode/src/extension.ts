@@ -3,7 +3,7 @@
 // diagnostics, engine-bridge, serial-runner, inert, debounce, discover).
 import * as path from 'path'
 import * as vscode from 'vscode'
-import { initCommand, pinNotice, runCheck } from './engine-bridge'
+import { initCommand, runCheck } from './engine-bridge'
 import {
   isTerraformFile,
   isVarFile,
@@ -12,12 +12,16 @@ import {
 } from './diagnostics'
 import { describeThrown, type ErrorItem } from './errors'
 import { inert } from './inert'
+import { pinNoteMarkdown } from './pin'
 import { runProject } from './project-run'
 import { serialRunner } from './serial-runner'
 import {
   canOfferIgnore,
   failurePopup,
+  pinOfFinding,
+  pinPopup,
   statusModel,
+  type PinsShown,
   type ProjectState,
   type RunReason,
 } from './project-state'
@@ -26,6 +30,7 @@ import { discoverProjects } from './discover'
 import { ignorable, ignoreEdit } from './codeactions'
 
 const DEBOUNCE_MS = 500
+const PINS_SHOWN = 'pluvian.pinsShown'
 
 const SEVERITY: Record<Severity, vscode.DiagnosticSeverity> = {
   error: vscode.DiagnosticSeverity.Error,
@@ -86,7 +91,6 @@ export function activate(context: vscode.ExtensionContext): void {
   status.text = 'pluvian …'
   status.show()
 
-  let pinNotified = false
   // What each project last showed. Survives across checks so a check that
   // FAILS (a half-typed .tf) leaves the last good findings on screen.
   const states = new Map<string, ProjectState>()
@@ -202,16 +206,21 @@ export function activate(context: vscode.ExtensionContext): void {
         render()
         if (result.failed) failureCount++
         for (const line of result.log) output.appendLine(line)
-
-        // Never refuse over a pin mismatch — surface it once, run anyway.
-        if (result.pin && !pinNotified) {
-          pinNotified = true
-          void vscode.window.showInformationMessage(pinNotice(result.pin))
-        }
       }
     } finally {
       // Whatever happened above, the status bar says what `states` says.
       updateStatus()
+    }
+
+    // Never refuse over a pin of another version: say it once for each project and
+    // pair of versions. The tooltip and the hover say it for as long as it is so.
+    const pins = pinPopup(
+      states,
+      context.workspaceState.get<PinsShown>(PINS_SHOWN, {}),
+    )
+    if (pins) {
+      void context.workspaceState.update(PINS_SHOWN, pins.shown)
+      void vscode.window.showInformationMessage(pins.message)
     }
 
     const popup = failurePopup(reason, failureCount)
@@ -349,6 +358,27 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.languages.registerCodeActionsProvider(
       [{ language: 'terraform' }, { pattern: '**/*.tf' }],
       ignoreProvider,
+    ),
+    // Under a finding, so not in its message: the Problems panel would have it
+    // once for each of them.
+    vscode.languages.registerHoverProvider(
+      { scheme: 'file', pattern: '**/*.{tf,tf.json}' },
+      {
+        provideHover: (document, position) => {
+          for (const d of diagnostics.get(document.uri) ?? []) {
+            if (d.source !== 'pluvian' || !d.range.contains(position)) continue
+            const pin = pinOfFinding(states, document.uri.fsPath, {
+              line: d.range.start.line + 1,
+              ruleId: String(d.code),
+            })
+            if (pin)
+              return new vscode.Hover(
+                new vscode.MarkdownString(pinNoteMarkdown(pin)),
+              )
+          }
+          return undefined
+        },
+      },
     ),
   )
 

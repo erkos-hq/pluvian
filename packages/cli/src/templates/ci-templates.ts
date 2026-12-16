@@ -19,6 +19,14 @@ export const CHECK_COMMAND = 'npx @erkos/pluvian@2 check'
 export const CI_DOCS_URL =
   'https://github.com/erkos-hq/pluvian/blob/main/docs/user/tutorial.md#9-wire-it-to-ci'
 
+/** What is in each version (the npm tarball does not ship this file either). */
+export const CHANGELOG_URL =
+  'https://github.com/erkos-hq/pluvian/blob/main/packages/cli/CHANGELOG.md'
+
+/** The spec of a profile, with the rules of its own. */
+export const profileUrl = (profile: string): string =>
+  `https://github.com/erkos-hq/pluvian/blob/main/examples/${profile}/.pluvian/spec.ts`
+
 /** GitHub Actions workflow — `.github/workflows/pluvian.yml` */
 export const GITHUB_ACTIONS = `# pluvian governance check — runs on every PR / push to main.
 # No local install needed: npx pulls the pinned version. pluvian appends the

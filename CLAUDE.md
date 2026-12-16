@@ -306,7 +306,8 @@ caller-supplied values become concrete verdicts. Multi-root support:
 `terraform` in `pluvian.json` may be an array of roots, each parsed with
 isolated var/local scope. A `pluvian init` scaffolding command detects
 existing Terraform (incl. multi-root layouts) and writes a version-pinned
-`pluvian.json` + `.pluvian/spec.ts`.
+`pluvian.json` + `.pluvian/spec.ts`. `pluvian update` writes the version that
+runs as the pin (2.7.0).
 
 The `.tfvars` files that Terraform loads by itself set the variables of a root
 (v2.5.1); the rules on hardcoded secrets go by the `.tf` files only.

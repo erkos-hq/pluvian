@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process'
 import { afterEach, describe, it, expect } from 'vitest'
 import * as fs from 'fs'
 import * as os from 'os'
@@ -118,6 +119,22 @@ describe('readEngineConfig (the railway’s first stage)', () => {
     const r = readEngineConfig(root)
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error.kind).toBe('ConfigInvalid')
+  })
+
+  it.skipIf(process.platform === 'win32').each([
+    [
+      'a device, which has no end',
+      (p: string) => fs.symlinkSync('/dev/zero', p),
+    ],
+    ['a pipe, which waits', (p: string) => void execFileSync('mkfifo', [p])],
+  ])('reads only a file: %s', (_, make) => {
+    const root = dir()
+    make(path.join(root, 'pluvian.json'))
+    const r = readEngineConfig(root)
+    expect(r.ok ? undefined : r.error).toMatchObject({
+      kind: 'ConfigInvalid',
+      detail: 'it is not a file',
+    })
   })
 })
 

@@ -10,12 +10,9 @@ import {
   unexpectedError,
 } from './errors'
 import { mapReport, type VisibilityOptions } from './diagnostics'
-import {
-  pinMismatch,
-  type CheckOutcome,
-  type PinMismatch,
-} from './engine-bridge'
+import type { CheckOutcome } from './engine-bridge'
 import { inert } from './inert'
+import { pinMismatch } from './pin'
 import {
   failed as failedState,
   succeeded,
@@ -34,8 +31,6 @@ export interface ProjectRunResult {
   readonly failed: boolean
   /** Lines for the output channel. */
   readonly log: readonly string[]
-  /** Set when pluvian.json pins a different engine than the bundled one. */
-  readonly pin?: PinMismatch
 }
 
 const LOG_MAX = 4000
@@ -59,6 +54,7 @@ export async function runProject(
   const prefix = `[${reason}] ${oneLine(label, 100)}:`
   try {
     const outcome = await deps.runCheck(root)
+    const pin = pinMismatch(outcome.pinnedVersion, outcome.engineVersion)
 
     if (!outcome.ok) {
       // The last good findings stay; the file to fix gets an Error.
@@ -68,7 +64,12 @@ export async function runProject(
         specPath: outcome.specPath,
       }
       return {
-        state: failedState(previous, mapError(outcome.error, ctx)),
+        state: failedState(
+          previous,
+          mapError(outcome.error, ctx),
+          // Without a config to read, what it said last is all there is.
+          outcome.configPath === undefined ? previous?.pin : pin,
+        ),
         failed: true,
         log: [
           `${prefix} ${block(inert(describeError(outcome.error, ctx), LOG_MAX))}` +
@@ -82,12 +83,16 @@ export async function runProject(
     const report = outcome.report
     const mapped = mapReport(report, deps.visibility)
     return {
-      state: succeeded(mapped, {
-        violations: report.violations.length,
-        passed: report.passed,
-        couldNotEvaluate: report.couldNotEvaluate.length,
-        waived: report.waived.length,
-      }),
+      state: succeeded(
+        mapped,
+        {
+          violations: report.violations.length,
+          passed: report.passed,
+          couldNotEvaluate: report.couldNotEvaluate.length,
+          waived: report.waived.length,
+        },
+        pin,
+      ),
       failed: false,
       log: [
         `${prefix} ${report.violations.length} violation(s), ` +
@@ -113,13 +118,12 @@ export async function runProject(
           )
         }),
       ],
-      pin: pinMismatch(outcome.pinnedVersion, outcome.engineVersion),
     }
   } catch (e) {
     // The engine reports through Result, so this is a bug, not a verdict. It
     // must still show: a stale result presented as current is the worse failure.
     return {
-      state: failedState(previous, unexpectedError(root)),
+      state: failedState(previous, unexpectedError(root), previous?.pin),
       failed: true,
       log: [
         `${prefix} unexpected error: ${block(inert(describeThrown(e), LOG_MAX))}`,

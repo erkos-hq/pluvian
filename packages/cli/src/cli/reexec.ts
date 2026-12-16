@@ -2,7 +2,9 @@ import { spawnSync } from 'child_process'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { isExactPin } from '../version/pin'
+import { commandOf, isExactPin, pinStatus } from '../version/pin'
+import { parseArgs } from './args'
+import { runIn } from './text'
 
 /**
  * Pin re-exec (doc 03). `pluvian.json`'s `version` is the single source of
@@ -554,7 +556,11 @@ export function reexec(
     if (bin === undefined) return unavailable(`npm did not install ${spec}`)
 
     deps.stderr(
-      `pluvian ${running}: pluvian.json pins ${required} — re-running with ${spec} (set ${REEXEC_OPT_OUT}=1 to refuse instead)\n`,
+      `pluvian ${running}: pluvian.json pins ${required} — re-running with ${spec} (set ${REEXEC_OPT_OUT}=1 to refuse instead${
+        pinStatus(required, running) === 'older'
+          ? `; to raise the pin, ${runIn(parseArgs(argv).root, commandOf(running, 'update'))}`
+          : ''
+      })\n`,
     )
     // No shell, ever: the user's arguments go to node as an argv array, and the
     // same node that runs us runs the pinned engine (no PATH lookup of `node`).

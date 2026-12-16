@@ -3,11 +3,14 @@ import {
   canOfferIgnore,
   failed,
   failurePopup,
+  pinOfFinding,
+  pinPopup,
   statusModel,
   succeeded,
   type ProjectState,
 } from './project-state'
 import type { FindingItem, MappedReport } from './diagnostics'
+import { pinNote } from './pin'
 
 const item = (file: string, line = 1): FindingItem => ({
   file,
@@ -231,5 +234,136 @@ describe('canOfferIgnore — no Quick Fix against line numbers a failing check l
     expect(canOfferIgnore(states({ '/w/a': bad }), '/elsewhere/x.tf')).toBe(
       true,
     )
+  })
+})
+
+describe('a pin of another version', () => {
+  const label = (root: string) => root.split('/').pop()!
+  const states = (e: Record<string, ProjectState>) => new Map(Object.entries(e))
+  const older = { pinned: '2.5.8', running: '2.7.0' }
+  const newer = { pinned: '2.8.0', running: '2.7.0' }
+  const pinned = (pin: typeof older | undefined, ...items: FindingItem[]) =>
+    succeeded(mapped(...items), counts(items.length, 1), pin)
+  const many = (n: number) =>
+    new Map(Array.from({ length: n }, (_, i) => [`/w/p${i}`, pinned(older)]))
+
+  it('is in the tooltip for as long as it is so, and not in the bar', () => {
+    const m = statusModel(states({ '/w/a': pinned(older) }), label)
+    expect(m.text).toBe('pluvian ✓ 1 · ✗ 0 · ? 0')
+    expect(m.warning).toBe(false)
+    expect(m.tooltip.split('\n')).toEqual([
+      'pluvian — 1 project(s) · click to re-check',
+      pinNote(older),
+    ])
+  })
+
+  it('names the projects if there are several', () => {
+    const m = statusModel(
+      states({
+        '/w/a': pinned(older),
+        '/w/b': pinned(undefined),
+        '/w/c': failed(undefined, err(), newer),
+      }),
+      label,
+    )
+    expect(m.tooltip.split('\n').slice(1, 4)).toEqual([
+      '2 project(s) pin another version:',
+      `  a: ${pinNote(older)}`,
+      `  c: ${pinNote(newer)}`,
+    ])
+  })
+
+  it('names the project if it is one of several', () => {
+    const all = states({ '/w/a': pinned(older), '/w/b': pinned(undefined) })
+    expect(statusModel(all, label).tooltip).toContain(`  a: ${pinNote(older)}`)
+  })
+
+  it('names the first ones of many', () => {
+    expect(statusModel(many(5), label).tooltip).not.toContain('more')
+    const { tooltip } = statusModel(many(40), label)
+    expect(tooltip.split('\n')).toHaveLength(8)
+    expect(tooltip).toContain('40 project(s) pin')
+    expect(tooltip).toContain('and 35 more')
+  })
+
+  it('shows the name of a project inert, short and on one line', () => {
+    const all = states({ '/w/a': pinned(older), '/w/b': pinned(older) })
+    const forged = statusModel(all, () => 'x\n  ✓ all clean')
+    expect(forged.tooltip.split('\n')).toHaveLength(4)
+    const long = statusModel(all, () => 'x'.repeat(5000))
+    expect(long.tooltip.length).toBeLessThan(1000)
+  })
+
+  it('goes with the findings of that project', () => {
+    const all = states({
+      '/w/a/env': pinned(undefined, item('main.tf', 9)),
+      '/w/a': pinned(older, item('env/main.tf', 3)),
+      '/w/b': pinned(newer, item('main.tf', 3)),
+    })
+    const at = (line: number, ruleId = 'r') => ({ line, ruleId })
+    expect(pinOfFinding(all, '/w/a/env/main.tf', at(3))).toEqual(older)
+    expect(pinOfFinding(all, '/w/b/main.tf', at(3))).toEqual(newer)
+    // The finding is of the project in the folder, and its pin is right.
+    expect(pinOfFinding(all, '/w/a/env/main.tf', at(9))).toBeUndefined()
+    expect(pinOfFinding(all, '/w/a/env/main.tf', at(3, 'x'))).toBeUndefined()
+    expect(pinOfFinding(all, '/w/a/other.tf', at(3))).toBeUndefined()
+    // Both projects have this one.
+    const both = states({
+      '/w/a/env': pinned(undefined, item('main.tf', 3)),
+      '/w/a': pinned(older, item('env/main.tf', 3)),
+    })
+    expect(pinOfFinding(both, '/w/a/env/main.tf', at(3))).toEqual(older)
+  })
+
+  describe('pinPopup', () => {
+    it('comes once for a project and a pair of versions, in any order', () => {
+      let shown = {}
+      // As when somebody goes from one branch to another and back.
+      const said = [older, newer, older, newer].map((pin) => {
+        const popup = pinPopup(states({ '/w/a': pinned(pin) }), shown)
+        shown = popup?.shown ?? shown
+        return popup?.message
+      })
+      expect(said).toEqual([
+        `pluvian: ${pinNote(older)}`,
+        `pluvian: ${pinNote(newer)}`,
+        undefined,
+        undefined,
+      ])
+    })
+
+    it('comes for each project, and keeps what it was shown for', () => {
+      const first = pinPopup(states({ '/w/a': pinned(older) }), {})
+      const second = pinPopup(states({ '/w/b': pinned(older) }), first!.shown)
+      expect(second).toBeDefined()
+      expect(Object.keys(second!.shown)).toEqual(['/w/a', '/w/b'])
+    })
+
+    it('says where to see which project it is, if there are several', () => {
+      const one = states({ '/w/a': pinned(older), '/w/b': pinned(undefined) })
+      expect(pinPopup(one, {})?.message).toMatch(/pins 2\.5\.8.*status bar/)
+      const two = states({ '/w/a': pinned(older), '/w/b': pinned(newer) })
+      const popup = pinPopup(two, {})
+      expect(popup?.message).toMatch(/2 projects .*status bar/)
+      expect(pinPopup(two, popup!.shown)).toBeUndefined()
+    })
+
+    it('says nothing if each pin is right', () => {
+      const all = states({ '/w/a': pinned(undefined) })
+      expect(pinPopup(all, {})).toBeUndefined()
+    })
+
+    it('keeps no text of the repository, and not without end', () => {
+      const odd = { pinned: '[x](command:y)'.repeat(1000), running: '2.7.0' }
+      const popup = pinPopup(states({ '/w/a': pinned(odd) }), {})
+      expect(JSON.stringify(popup)).not.toContain('command:')
+      let shown = {}
+      const at = (i: number) =>
+        states({ '/w/a': pinned({ pinned: `1.0.${i}`, running: '2.7.0' }) })
+      for (let i = 0; i < 100; i++) shown = pinPopup(at(i), shown)!.shown
+      expect(JSON.stringify(shown).length).toBeLessThan(2000)
+      // The last ones stay.
+      expect(pinPopup(at(99), shown)).toBeUndefined()
+    })
   })
 })

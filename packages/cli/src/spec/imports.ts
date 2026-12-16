@@ -30,7 +30,7 @@ export interface UnclearImport {
 export type Resolver = (name: string) => string
 
 /** What cannot be looked up here, the loader cannot load from this path either. */
-function isFile(p: string): boolean {
+export function isFile(p: string): boolean {
   try {
     return fs.statSync(p).isFile()
   } catch {

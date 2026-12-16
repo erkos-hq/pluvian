@@ -201,6 +201,361 @@ describe('init output never points at an unversioned or unshipped thing', () => 
   )
 })
 
+const OWN = (
+  JSON.parse(fs.readFileSync(path.join(CLI_ROOT, 'package.json'), 'utf8')) as {
+    version: string
+  }
+).version
+const BASE = { spec: '.pluvian/spec.ts', terraform: '.' }
+
+describe('init in a project that is there (end-to-end)', () => {
+  const CORE = `import { coreSecurity } from '@erkos/pluvian'
+export const spec = [...coreSecurity]
+`
+  const withSpec = (spec = CORE, config: unknown = BASE): string => {
+    const dir = project(config)
+    fs.mkdirSync(path.join(dir, '.pluvian'))
+    fs.writeFileSync(path.join(dir, '.pluvian', 'spec.ts'), spec)
+    return dir
+  }
+  const files = (dir: string): string[] =>
+    (fs.readdirSync(dir, { recursive: true }) as string[]).sort()
+
+  it('prints the lines to add for a preset, and ends with 2', () => {
+    const r = run(withSpec(), ['init', '--presets', 'coreSecurity,nist80053'])
+    expect(r.code).toBe(2)
+    expect(r.stdout).toContain('"pluvian.json" (already exists)\n')
+    expect(r.stdout).toContain(
+      'spec.ts" (already exists, and names coreSecurity)\n',
+    )
+    expect(r.stderr).toContain('NOT added: nist80053')
+    expect(r.stderr).toContain('spec.ts" does not name it')
+    expect(r.stderr).toContain("import { nist80053 } from '@erkos/pluvian'")
+    expect(r.stderr).toMatch(
+      /\/\/ the rules that are there\n +\.\.\.nist80053,\n/,
+    )
+    expect(r.stderr).toMatch(/end of the list/)
+    expect(r.stderr).toContain('such as rule-12')
+    // It may come from a file that the spec imports.
+    expect(r.stderr).toMatch(/from another file/)
+    expect(r.stderr).not.toContain('...coreSecurity')
+    const two = run(withSpec(), ['init', '--presets', 'soc2,nist80053'])
+    expect(two.stderr).toContain('spec.ts" does not name them')
+  })
+
+  it.each([
+    ['is said if the spec does not name it', '[]', 'soc2', true],
+    ['is not if it does', '[...coreSecurity]', 'soc2', false],
+    ['is not if it is asked for', '[]', 'coreSecurity,soc2', false],
+  ])('that a preset goes on top of coreSecurity %s', (_, list, asked, said) => {
+    const dir = withSpec(`export const spec = ${list}\n`)
+    const r = run(dir, ['init', '--presets', asked])
+    expect(r.code).toBe(2)
+    expect(/on top of coreSecurity/.test(r.stderr)).toBe(said)
+  })
+
+  it('ends with 0 if the spec names each of them, and says so', () => {
+    const r = run(withSpec(), ['init', '--presets', 'coreSecurity'])
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain('and names coreSecurity')
+    expect(r.stderr).toBe('')
+  })
+
+  it('links the rules of its own that a profile has', () => {
+    const url =
+      'https://github.com/erkos-hq/pluvian/blob/main/examples/startup/.pluvian/spec.ts'
+    const named = run(withSpec(), ['init', '--profile', 'startup'])
+    expect(named.code).toBe(0)
+    expect(named.stdout).toContain(url)
+    const other = run(withSpec(), ['init', '--profile=regulated'])
+    expect(other.code).toBe(2)
+    expect(other.stderr).toContain(url.replace('startup', 'regulated'))
+    // A new spec has them.
+    const fresh = run(project(), ['init', '--profile', 'startup'])
+    expect(fresh.code).toBe(0)
+    expect(fresh.stdout).not.toContain(url)
+  })
+
+  it('makes the usual spec if pluvian.json names it, and goes by that file', () => {
+    const dir = project(BASE)
+    const r = run(dir, ['init'])
+    expect(r.code).toBe(0)
+    expect(files(dir)).toContain(path.join('.pluvian', 'spec.ts'))
+    // Which folders are checked is in that file, and not what init would pick.
+    expect(r.stdout).not.toMatch(/Using|terraform\//)
+    expect(r.stdout).toContain('Then run: npx @erkos/pluvian@2 check')
+    expect(r.stdout).toContain('created  ".pluvian')
+  })
+
+  it('names the spec that counts in the text on types', () => {
+    const r = run(withSpec('', { ...BASE, spec: '.pluvian/spec.ts' }), ['init'])
+    expect(r.stdout).toContain('spec.ts" (already exists)\n')
+    const dir = project({ ...BASE, spec: 'rules.ts' })
+    fs.writeFileSync(path.join(dir, 'rules.ts'), '')
+    expect(run(dir, ['init']).stdout).toContain('type-checking of "rules.ts"')
+  })
+
+  it('makes no other spec than pluvian.json names, and says what to do', () => {
+    const dir = project({ ...BASE, spec: 'rules/spec.ts' })
+    const r = run(dir, ['init'])
+    expect(r.code).toBe(0)
+    expect(r.stdout).toMatch(/"rules\/spec\.ts", which is not there/)
+    expect(r.stdout).toContain('Make that file')
+    expect(files(dir)).toEqual(['pluvian.json'])
+    // No check can run yet, and there is no .pluvian/spec.ts.
+    expect(r.stdout).not.toMatch(/Then run|\.pluvian\/spec\.ts/)
+  })
+
+  it('gives the lines of a whole spec if that one is not there', () => {
+    const dir = project({ ...BASE, spec: 'rules/spec.ts' })
+    const r = run(dir, ['init', '--presets', 'soc2'])
+    expect(r.code).toBe(2)
+    expect((r.stdout + r.stderr).match(/which is not there/g)).toHaveLength(1)
+    expect(r.stderr).not.toMatch(/end of the list|rules that are there/)
+    expect(r.stderr).toContain('Add coreSecurity too')
+  })
+
+  it.each([
+    [false, ['--presets', 'soc2']],
+    [true, ['--presets', 'soc2']],
+    [false, []],
+    [true, []],
+  ])(
+    'prints the name of that spec as inert text (it is there: %s; %s)',
+    (there, args) => {
+      const spec = `${ESC}]0;SPECPWN${String.fromCodePoint(7)}.ts`
+      const dir = project({ ...BASE, spec })
+      if (there) fs.writeFileSync(path.join(dir, spec), '')
+      const r = run(dir, ['init', ...args])
+      expect(r.code).toBe(args.length > 0 ? 2 : 0)
+      expect(r.stdout + r.stderr).not.toContain(ESC)
+      expect(r.stdout + r.stderr).toContain('\\x1b]0;SPECPWN')
+    },
+  )
+
+  it('makes nothing if pluvian.json cannot be read, as it cannot know the spec', () => {
+    const dir = project({ ...BASE, terraform: 5 })
+    const r = run(dir, ['init', '--presets', 'soc2'])
+    expect(r.code).toBe(2)
+    expect(r.stderr).toMatch(/invalid pluvian config.*"terraform"/)
+    expect(files(dir)).toEqual(['pluvian.json'])
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'makes nothing if pluvian.json is a link that leads nowhere',
+    () => {
+      const dir = project()
+      fs.symlinkSync('gone.json', path.join(dir, 'pluvian.json'))
+      const r = run(dir, ['init'])
+      expect(r.code).toBe(2)
+      expect(r.stderr).toMatch(/"pluvian\.json" is a link that leads nowhere/)
+      expect(files(dir)).toEqual(['pluvian.json'])
+    },
+  )
+
+  it('says that --terraform changes nothing in a pluvian.json that is there', () => {
+    const dir = project()
+    const config = path.join('.pluvian', 'pluvian.json')
+    fs.mkdirSync(path.join(dir, '.pluvian'))
+    fs.writeFileSync(path.join(dir, config), JSON.stringify(BASE))
+    const r = run(dir, ['init', '--terraform', './infra'])
+    expect(r.code).toBe(2)
+    expect(r.stderr).toContain('--terraform has no effect')
+    expect(r.stderr).toContain(`${config}" is there already`)
+    expect(r.stderr).toContain('Edit "terraform" in that file')
+    expect(files(dir)).toEqual(['.pluvian', config])
+  })
+
+  it('takes --terraform for a new project', () => {
+    const dir = project()
+    const r = run(dir, ['init', '--terraform', './infra'])
+    expect(r.code).toBe(0)
+    const text = fs.readFileSync(path.join(dir, 'pluvian.json'), 'utf8')
+    expect(JSON.parse(text)).toMatchObject({ terraform: './infra' })
+  })
+
+  it('works in the folder that it is given, and names it', () => {
+    const dir = project()
+    const r = run(dir, ['init', 'infra'])
+    expect(r.code).toBe(0)
+    expect(files(dir)).toContain(path.join('infra', 'pluvian.json'))
+    expect(r.stdout).toContain('run in "infra": npx @erkos/pluvian@2 check')
+    // With a config there, and with Terraform there.
+    fs.mkdirSync(path.join(dir, 'b'))
+    fs.writeFileSync(path.join(dir, 'b', 'main.tf'), '')
+    for (const folder of ['infra', 'b'])
+      expect(run(dir, ['init', folder]).stdout).toContain(
+        `Then run in "${folder}": npx @erkos/pluvian@2 check`,
+      )
+  })
+
+  it('names the version that ran for a local install', () => {
+    const r = run(project(), ['init'])
+    expect(r.stdout).toContain(`npm i -D @erkos/pluvian@${OWN} `)
+  })
+
+  it.each([
+    ['init', '--preset', 'nist80053'],
+    ['update', '--dry-run'],
+  ])('%s stops at an option that it does not know: %s', (...args) => {
+    const dir = project()
+    const r = run(dir, args)
+    expect(r.code).toBe(2)
+    expect(r.stderr).toContain(args[1])
+    expect(files(dir)).toEqual([])
+  })
+
+  it.each([
+    ['init', '--help'],
+    ['update', '-h'],
+  ])('%s %s prints how to call it, and does nothing', (...args) => {
+    const dir = project()
+    const r = run(dir, args)
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain('pluvian update [projectRoot]')
+    expect(files(dir)).toEqual([])
+  })
+})
+
+describe('update (end-to-end)', () => {
+  const pin = (dir: string): unknown =>
+    (
+      JSON.parse(fs.readFileSync(path.join(dir, 'pluvian.json'), 'utf8')) as {
+        version?: string
+      }
+    ).version
+
+  it('raises the pin, and says what to read and to run', () => {
+    const dir = project({ version: '2.5.8', ...BASE })
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      '{"devDependencies":{"@erkos/pluvian":"2.5.8"}}',
+    )
+    const r = run(dir, ['update'])
+    expect(r.code).toBe(0)
+    expect(pin(dir)).toBe(OWN)
+    expect(r.stdout).toContain(`2.5.8 → ${OWN}`)
+    expect(r.stdout).toContain(
+      'https://github.com/erkos-hq/pluvian/blob/main/packages/cli/CHANGELOG.md',
+    )
+    expect(r.stdout).toContain(`npm i -D @erkos/pluvian@${OWN}`)
+    expect(r.stdout).toContain('Then run: npx @erkos/pluvian@2 check')
+    expect(r.stdout).toContain('each version after 2.5.8, up to')
+    expect(r.stdout).toContain('"Before you upgrade"')
+    const again = run(dir, ['update'])
+    expect(again.code).toBe(0)
+    expect(again.stdout).toContain(`"pluvian.json" pins ${OWN} already`)
+    expect(again.stdout).toContain('npx @erkos/pluvian@x.y.z update')
+    expect(again.stdout).toContain('CHANGELOG.md')
+    expect(again.stdout).toContain('npm i -D')
+  })
+
+  it('takes the folder of the project', () => {
+    const dir = project({ version: '2.5.8', ...BASE })
+    const [parent, name] = [path.dirname(dir), path.basename(dir)]
+    const r = run(parent, ['update', name])
+    expect(r.code).toBe(0)
+    expect(pin(dir)).toBe(OWN)
+    expect(r.stdout).toContain(
+      `updated  "${path.join(name, 'pluvian.json')}": 2.5.8 → ${OWN}`,
+    )
+    expect(r.stdout).toContain(`Then run in "${name}": npx`)
+    expect(r.stdout).not.toContain('package.json')
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      '{"dependencies":{"@erkos/pluvian":"2.0.0"}}',
+    )
+    const again = run(parent, ['update', name])
+    expect(again.stdout).toContain(
+      `run in "${name}": npx @erkos/pluvian@x.y.z update`,
+    )
+    expect(again.stdout).toContain('an older pluvian, 2.0.0.')
+    expect(again.stdout).toContain(`run in "${name}": npm i -D`)
+  })
+
+  it('says so if there was no version', () => {
+    const dir = project(BASE)
+    const r = run(dir, ['update'])
+    expect(r.code).toBe(0)
+    expect(pin(dir)).toBe(OWN)
+    expect(r.stdout).toContain(`"pluvian.json": no version → ${OWN}`)
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'names the folder as inert text',
+    () => {
+      const dir = project()
+      const name = `${ESC}]0;x`
+      fs.mkdirSync(path.join(dir, name))
+      fs.writeFileSync(
+        path.join(dir, name, 'pluvian.json'),
+        JSON.stringify({ version: '2.5.8', ...BASE }),
+      )
+      const r = run(dir, ['update', name])
+      expect(r.code).toBe(0)
+      expect(r.stdout).toContain('updated  "\\x1b]0;x')
+      expect(r.stdout).not.toContain(ESC)
+    },
+  )
+
+  it.each([
+    ['2.5.8', 'To raise the pin, run'],
+    ['^2.5.8', 'To write one, run'],
+    ['99.0.0', undefined],
+  ])(
+    'is named if check refuses the pin, with the folder: %s',
+    (version, to) => {
+      const dir = project()
+      fs.mkdirSync(path.join(dir, 'infra'))
+      fs.writeFileSync(
+        path.join(dir, 'infra', 'pluvian.json'),
+        JSON.stringify({ version, ...BASE }),
+      )
+      const no = { PLUVIAN_NO_REEXEC: '1' }
+      const r = run(dir, ['check', 'infra'], no)
+      expect(r.code).toBe(2)
+      if (to === undefined) expect(r.stderr).not.toContain('update')
+      else
+        expect(r.stderr).toContain(
+          `${to} in "infra": npx @erkos/pluvian@${OWN} update`,
+        )
+    },
+  )
+
+  it('shows an old pin that is no version as inert text', () => {
+    const dir = project({ version: `${ESC}[2J${BIDI}`, ...BASE })
+    const r = run(dir, ['update'])
+    expect(r.code).toBe(0)
+    expect(pin(dir)).toBe(OWN)
+    expect(r.stdout).not.toContain(ESC)
+    expect(r.stdout).not.toContain(BIDI)
+    expect(r.stdout).not.toContain('each version after')
+    expect(r.stdout).toContain('What is in each version')
+  })
+
+  it.each([
+    ['a newer pin', { version: '99.0.0', ...BASE }, '99.0.0'],
+    ['no pluvian.json', undefined, 'init'],
+  ])('ends with 2 and changes nothing: %s', (_, config, named) => {
+    const dir = project(config)
+    const r = run(dir, ['update'])
+    expect(r.code).toBe(2)
+    expect(r.stderr).toContain(named)
+    if (config) expect(pin(dir)).toBe('99.0.0')
+    else expect(fs.readdirSync(dir)).toEqual([])
+  })
+
+  it('adds no preset, and names the command that says how', () => {
+    const dir = project({ version: '2.5.8', ...BASE })
+    const r = run(dir, ['update', '--presets', 'nist80053'])
+    expect(r.code).toBe(2)
+    expect(r.stderr).toContain(
+      `npx @erkos/pluvian@${OWN} init --presets nist80053`,
+    )
+    expect(pin(dir)).toBe('2.5.8')
+  })
+})
+
 // The GitHub Actions template has no step of its own for the approval signal:
 // it relies on pluvian appending it to $GITHUB_ENV (src/cli/main.ts).
 describe('the approval signal on GitHub Actions (end-to-end)', () => {

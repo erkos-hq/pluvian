@@ -470,6 +470,24 @@ describe('reexec — install the pinned engine, run it, or say why not', () => {
     expect(h.calls.map((c) => c.noticesSoFar)).toEqual([0, 1])
   })
 
+  it('names the command that raises the pin, unless the pin is newer', () => {
+    const older = harness({ status: 0 })
+    older.go('2.4.4')
+    expect(older.written[0]).toContain(
+      'to raise the pin, run: npx @erkos/pluvian@2.5.0 update',
+    )
+    // Without the folder it would raise the pin of another project.
+    const folder = harness({ status: 0 })
+    folder.go('2.4.4', ['check', '--format', 'json', 'infra'])
+    expect(folder.written[0]).toContain(
+      'to raise the pin, run in "infra": npx @erkos/pluvian@2.5.0 update',
+    )
+    const newer = harness({ status: 0 })
+    newer.go('2.6.0')
+    expect(newer.written[0]).toContain('2.6.0')
+    expect(newer.written[0]).not.toContain('update')
+  })
+
   it('hands npm and the pinned engine a PATH without repository-controlled entries, in either trust mode', () => {
     for (const [env, engine] of [
       [{ npm_command: 'exec' }, NPX_ENGINE],

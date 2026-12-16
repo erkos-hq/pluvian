@@ -12,8 +12,13 @@ import {
 } from '../report/report'
 import { breakJobCommands, sanitizeForTerminal } from '../report/sanitize'
 import { CheckReport } from '../engine/evaluate'
+import { readEngineConfig } from '../version/config'
+import { isExactPin } from '../version/pin'
 import { writeApprovalFile } from './approval'
-import { initProject } from './scaffold'
+import { argProblem, parseArgs } from './args'
+import { configIn, initProject, InitResult } from './scaffold'
+import { quoted, runIn } from './text'
+import { olderInPackageJson, toNewer, toRaise, updatePin } from './update'
 import {
   PRESET_NAMES,
   PROFILE_NAMES,
@@ -21,18 +26,18 @@ import {
   isValidPreset,
   isValidProfile,
 } from './profiles'
-import { CHECK_COMMAND, CI_TEMPLATE_HINT } from '../templates/ci-templates'
+import {
+  CHANGELOG_URL,
+  CHECK_COMMAND,
+  CI_TEMPLATE_HINT,
+  profileUrl,
+} from '../templates/ci-templates'
 import {
   defaultInstalledBin,
   defaultIsolatedDir,
   defaultSpawn,
   reexec,
 } from './reexec'
-
-/** The output format for `pluvian check`. `sarif` emits the SARIF 2.1.0
- *  interchange format for CI security dashboards (GitHub Code Scanning,
- *  GitLab security report artifacts, Azure DevOps, VS Code). */
-type Format = 'terminal' | 'json' | 'sarif'
 
 // All that this version prints goes through here (a test looks for another way
 // out). JSON and SARIF were done with their own escape, so they do not change.
@@ -85,57 +90,41 @@ function engineInfo(): { version: string; informationUri: string } {
   }
 }
 
-function parseArgs(argv: string[]): {
-  command?: string
-  root: string
-  format: Format
-  terraform?: string
-  profile?: string
-  presets?: string[]
-} {
-  const [command, ...rest] = argv
-  let root = '.'
-  let format: Format = 'terminal'
-  let terraform: string | undefined
-  let profile: string | undefined
-  let presets: string[] | undefined
-  for (let i = 0; i < rest.length; i++) {
-    const a = rest[i]
-    if (a === '--format') {
-      const v = rest[i + 1]
-      format = v === 'json' ? 'json' : v === 'sarif' ? 'sarif' : 'terminal'
-      i++
-    } else if (a === '--format=json') {
-      format = 'json'
-    } else if (a === '--format=sarif') {
-      format = 'sarif'
-    } else if (a === '--terraform') {
-      terraform = rest[i + 1]
-      i++
-    } else if (a?.startsWith('--terraform=')) {
-      terraform = a.slice('--terraform='.length)
-    } else if (a === '--profile') {
-      profile = rest[i + 1]
-      i++
-    } else if (a?.startsWith('--profile=')) {
-      profile = a.slice('--profile='.length)
-    } else if (a === '--presets') {
-      presets = (rest[i + 1] ?? '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-      i++
-    } else if (a?.startsWith('--presets=')) {
-      presets = a
-        .slice('--presets='.length)
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-    } else if (a && !a.startsWith('--')) {
-      root = a
-    }
-  }
-  return { command, root, format, terraform, profile, presets }
+/** What to add to a spec by hand, as `init` changes none that is there. */
+function howToAdd(res: InitResult): string {
+  const presets = res.notAdded
+  const lines = [
+    `    import { ${presets.join(', ')} } from '@erkos/pluvian'`,
+    ``,
+    `    export const spec = [`,
+    ...(res.missingSpec ? [] : [`      // the rules that are there`]),
+    ...presets.map((p) => `      ...${p},`),
+    `    ]`,
+    ``,
+  ]
+  const text = res.missingSpec
+    ? [
+        `pluvian.json names the spec ${quoted(res.spec)}, which is not there.`,
+        `  Make that file, with this in it:`,
+        ``,
+        ...lines,
+      ]
+    : [
+        `${quoted(res.spec)} does not name ${presets.length > 1 ? 'them' : 'it'}, and init changes no spec that is there.`,
+        `  If your rules come from another file that has ${presets.length > 1 ? 'them' : 'it'}, there is nothing to do.`,
+        `  If not, add this, at the end of the list:`,
+        ``,
+        ...lines,
+        `  Why at the end: a rule without an .id() gets its name from its place in the`,
+        `  list, such as rule-12, and an ignore comment uses that name.`,
+      ]
+  if (!res.namesCoreSecurity && !presets.includes('coreSecurity'))
+    text.push(
+      res.missingSpec
+        ? `  Add coreSecurity too: these presets go on top of it.`
+        : `  These presets go on top of coreSecurity, which that spec does not name.`,
+    )
+  return `✗ NOT added: ${presets.join(', ')}. ${text.join('\n')}\n`
 }
 
 function runInit(
@@ -156,26 +145,72 @@ function runInit(
     )
     return 2
   }
-  const res = initProject(dir, engineInfo().version, {
+  // What is in pluvian.json decides which spec counts, and init changes nothing
+  // in it: so no spec without reading it, and no option without an effect.
+  const config = configIn(dir)
+  const loaded = readEngineConfig(dir)
+  if (config !== undefined && !loaded.ok) {
+    printError(
+      loaded.error.kind === 'ConfigNotFound'
+        ? `✗ ${quoted(config)} is a link that leads nowhere, so nothing says which spec counts.\n`
+        : renderError(loaded.error) + '\n',
+    )
+    return 2
+  }
+  if (config !== undefined && opts.terraform !== undefined) {
+    printError(
+      `✗ --terraform has no effect: ${quoted(config)} is there already, and init does not change it.\n` +
+        `  Edit "terraform" in that file.\n`,
+    )
+    return 2
+  }
+  const { version } = engineInfo()
+  const res = initProject(dir, version, {
     terraform: opts.terraform,
     profile: opts.profile as ProfileName | undefined,
     presets: opts.presets,
   })
-  for (const c of res.created) print(`  created  ${c}\n`)
-  for (const s of res.skipped) print(`  skipped  ${s} (already exists)\n`)
+  for (const c of res.created) print(`  created  ${quoted(c)}\n`)
+  for (const s of res.skipped) {
+    const names = s === res.spec && res.named.length > 0
+    const also = names ? `, and names ${res.named.join(', ')}` : ''
+    print(`  skipped  ${quoted(s)} (already exists${also})\n`)
+  }
+  // Its own rules cannot be looked for: say where they are.
+  const ownRules =
+    opts.profile !== undefined && !res.created.includes(res.spec)
+      ? `  The profile "${opts.profile}" has rules of its own too: ${profileUrl(opts.profile)}\n`
+      : ''
+  if (res.notAdded.length > 0) {
+    printError(`\n${howToAdd(res)}${ownRules}`)
+    return 2
+  }
+  if (res.missingSpec) {
+    print(
+      `\nNo spec made: pluvian.json names ${quoted(res.spec)}, which is not there.\n` +
+        `Make that file, or name another one in pluvian.json.\n`,
+    )
+    return 0
+  }
+  if (ownRules) print(`\n${ownRules}`)
 
   print(
-    '\nFor editor autocomplete + type-checking of .pluvian/spec.ts, install the\n' +
-      'types locally:  npm i -D @erkos/pluvian   (and add node_modules/ to\n' +
+    `\nFor editor autocomplete + type-checking of ${quoted(res.spec)}, install the\n` +
+      `types locally:  npm i -D @erkos/pluvian@${version}   (and add node_modules/ to\n` +
       '.gitignore). Running `check` via npx needs no local install.\n',
   )
 
-  if (res.detected) {
+  if (!res.created.includes('pluvian.json')) {
+    print(
+      `\nThe folders to check are those that "terraform" in pluvian.json names.\n` +
+        `Then ${runIn(dir, CHECK_COMMAND)}\n`,
+    )
+  } else if (res.detected) {
     const roots = Array.isArray(res.terraform) ? res.terraform : [res.terraform]
     const fmt = (r: (typeof roots)[number]) =>
       typeof r === 'string'
-        ? `"${sanitizeForTerminal(r)}"`
-        : `"${sanitizeForTerminal(r.path)}" (${sanitizeForTerminal(String(r.environment))})`
+        ? quoted(r)
+        : `${quoted(r.path)} (${sanitizeForTerminal(String(r.environment))})`
     const label =
       roots.length > 1
         ? `${roots.length} Terraform roots: ${roots.map(fmt).join(', ')}`
@@ -183,28 +218,79 @@ function runInit(
     print(
       `\nUsing ${label} (from pluvian.json).\n` +
         `If that's not right, edit "terraform" in pluvian.json (or re-run with --terraform <path>).\n` +
-        `Then run: ${CHECK_COMMAND}\n`,
+        `Then ${runIn(dir, CHECK_COMMAND)}\n`,
     )
   } else {
     print(
-      `\nNext: add .tf files directly in terraform/, then run: ${CHECK_COMMAND}\n`,
+      `\nNext: add .tf files directly in terraform/, then ${runIn(dir, CHECK_COMMAND)}\n`,
     )
   }
   print(CI_TEMPLATE_HINT)
   return 0
 }
 
+function runUpdate(dir: string): number {
+  const running = engineInfo().version
+  const updated = updatePin(dir, running)
+  if (!updated.ok) {
+    printError(updated.error + '\n')
+    return 2
+  }
+  const { file, from, changed } = updated.value
+  const shown = quoted(file)
+  const older = olderInPackageJson(dir, running)
+  const local =
+    older === undefined
+      ? ''
+      : `package.json names an older pluvian, ${older}. To raise that too, ${runIn(dir, `npm i -D @erkos/pluvian@${running}`)}\n`
+  if (!changed) {
+    print(
+      `${shown} pins ${running} already, the version that runs now.\n` +
+        `  ${toNewer(dir)}\n` +
+        `  The versions: ${CHANGELOG_URL}\n` +
+        local,
+    )
+    return 0
+  }
+  const old = from ? sanitizeForTerminal(from) : 'no version'
+  print(
+    `  updated  ${shown}: ${old} → ${running}\n\n` +
+      (isExactPin(from)
+        ? `Read the notes of each version after ${from}, up to ${running}, and first "Before you upgrade":\n`
+        : `What is in each version:\n`) +
+      `  ${CHANGELOG_URL}\n` +
+      local +
+      `Then ${runIn(dir, CHECK_COMMAND)}\n`,
+  )
+  return 0
+}
+
+const USAGE =
+  'usage: pluvian check  [projectRoot] [--format json|sarif]\n' +
+  '       pluvian init   [projectRoot] [--profile startup|enterprise|regulated]\n' +
+  '                      [--presets coreSecurity,cisAws,...] [--terraform <path>]\n' +
+  '       pluvian update [projectRoot]\n'
+
 export async function run(argv: string[]): Promise<number> {
   const { command, root, format, terraform, profile, presets } = parseArgs(argv)
 
-  if (command === 'init') return runInit(root, { terraform, profile, presets })
+  if (command === 'init' || command === 'update') {
+    if (argv.includes('--help') || argv.includes('-h')) {
+      print(USAGE)
+      return 0
+    }
+    const problem = argProblem(argv, engineInfo().version)
+    if (problem !== undefined) {
+      printError(`✗ ${problem}\n`)
+      return 2
+    }
+    return command === 'update'
+      ? runUpdate(root)
+      : runInit(root, { terraform, profile, presets })
+  }
 
   if (command !== 'check') {
-    printError(
-      'usage: pluvian <check|init> [projectRoot] [--format json|sarif]\n' +
-        '       pluvian init [projectRoot] [--profile startup|enterprise|regulated]\n' +
-        '                                  [--presets coreSecurity,cisAws,...]\n',
-    )
+    printError(USAGE)
     return 2
   }
 
@@ -231,6 +317,8 @@ export async function run(argv: string[]): Promise<number> {
       })
       if (out.ran) return out.code
       printError(renderError(result.error) + '\n')
+      const raise = toRaise(root, result.error.required, info.version)
+      if (raise !== undefined) printError(`  ${raise}\n`)
       // `why` can quote the pin, which is repository content: print it inert.
       if (out.skip !== 'opted-out')
         printError(`  note: ${sanitizeForTerminal(out.why)}\n`)
