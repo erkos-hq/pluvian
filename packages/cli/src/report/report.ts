@@ -2,7 +2,12 @@ import { CheckReport, Violation, Waived } from '../engine/evaluate'
 import { EngineError } from '../result/errors'
 import { Effect } from '../vocabulary'
 import { isExactPin } from '../version/pin'
-import { sanitizeForTerminal, showHiddenInJson } from './sanitize'
+import {
+  breakJobCommands,
+  escapeInJson,
+  sanitizeForTerminal,
+  showHiddenInJson,
+} from './sanitize'
 
 const assertNever = (x: never): never => {
   throw new Error(`unhandled: ${JSON.stringify(x)}`)
@@ -203,8 +208,12 @@ export function renderJson(report: CheckReport): string {
   })
 }
 
+// Both kinds of escape are JSON's own: whoever parses it gets the same values.
 const jsonText = (value: unknown): string =>
-  showHiddenInJson(JSON.stringify(value, null, 2))
+  breakJobCommands(
+    showHiddenInJson(JSON.stringify(value, null, 2)),
+    escapeInJson,
+  )
 
 /**
  * Tool identity for the SARIF `runs[].tool.driver`. The renderer is pure

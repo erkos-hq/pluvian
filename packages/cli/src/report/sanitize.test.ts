@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { sanitizeForTerminal } from './sanitize'
+import { breakJobCommands, sanitizeForTerminal } from './sanitize'
 
 describe('sanitizeForTerminal — nothing from a repository file may drive the terminal', () => {
   it('leaves ordinary text, paths, punctuation and non-Latin letters alone', () => {
@@ -92,5 +92,77 @@ describe('sanitizeForTerminal — nothing from a repository file may drive the t
   it('keeps U+FE0F (emoji presentation) — it is not an attack surface', () => {
     const heart = '❤️'
     expect(sanitizeForTerminal(heart)).toBe(heart)
+  })
+})
+
+// CI runners read commands for themselves in what a job prints.
+describe('breakJobCommands — nothing that is printed is a command for the CI runner', () => {
+  it('breaks a name in brackets after ##, wherever it is in the line', () => {
+    expect(breakJobCommands('a ##vso[task.debug]b')).toBe(
+      'a \\x23#vso[task.debug]b',
+    )
+    expect(breakJobCommands('##[group]b')).toBe('\\x23#[group]b')
+    expect(breakJobCommands('##My_tool-2.x[a]')).toBe('\\x23#My_tool-2.x[a]')
+    expect(breakJobCommands("##teamcity[message text='b']")).toBe(
+      "\\x23#teamcity[message text='b']",
+    )
+  })
+
+  it('breaks each of them, also after another #', () => {
+    expect(
+      breakJobCommands('##[a]##[b]' + String.fromCharCode(10) + '###[c]'),
+    ).toBe('\\x23#[a]\\x23#[b]' + String.fromCharCode(10) + '#\\x23#[c]')
+  })
+
+  // GitHub's runner trims white space, and finds the second :: also with a
+  // character between the colons that it ignores. So the first one is enough.
+  it('breaks every :: at the start of a line, after white space too', () => {
+    const NEL = String.fromCodePoint(0x85)
+    const NO_BREAK = String.fromCodePoint(0xa0)
+    const IGNORED = String.fromCodePoint(0xfe0f)
+    for (const rest of [
+      'debug::b',
+      'error file=a,line=1::b',
+      `error:${IGNORED}:b`,
+      'a token',
+      '',
+    ])
+      for (const before of [
+        '',
+        '    ',
+        '\t',
+        NO_BREAK,
+        NEL,
+        ' \t ',
+        'a\n',
+        'a\n  ',
+      ])
+        expect(breakJobCommands(`${before}::${rest}`)).toBe(
+          `${before}\\x3a:${rest}`,
+        )
+  })
+
+  it('leaves other text as it is', () => {
+    for (const s of [
+      '## [a link]',
+      '# [a]',
+      'a # ## b',
+      'port 22 open to ::/0 and ::1::',
+      'git::ssh://example.com/a.git//b?ref=v1 [x]',
+      'std::vec::Vec',
+      '✗ 1 violation(s), 0 passed',
+    ])
+      expect(breakJobCommands(s)).toBe(s)
+  })
+
+  it('writes the escape that it is given', () => {
+    expect(breakJobCommands('##[a]', (c) => `<${c}>`)).toBe('<#>#[a]')
+  })
+
+  it('takes no longer than the text is', () => {
+    const start = Date.now()
+    for (const s of ['##', '##a', '::', ' ', '##[', ' ::'])
+      breakJobCommands(s.repeat(300_000))
+    expect(Date.now() - start).toBeLessThan(2_000)
   })
 })
