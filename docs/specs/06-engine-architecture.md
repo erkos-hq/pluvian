@@ -127,13 +127,16 @@ type EngineError =
   | { kind: 'PathNotFound';    path: string }
   | { kind: 'NoTerraformFiles'; path: string; subfolders: string[]; more: boolean }
   | { kind: 'ParseFailed';     file: string; detail: string }
+  | { kind: 'DataFolderInvalid'; file: string; detail: string }
 ```
 
 (`ConfigInvalid` — malformed or unreadable `pluvian.json` — was added in
 v2.2.0: the railway's first stage used to leak a raw `SyntaxError` past
 the `Result` contract. The compiler surfaced every consumer that had to
 handle the new variant — the exhaustiveness discipline working as
-designed.)
+designed. `DataFolderInvalid` is for a `.terraform` folder by which another
+module, or another file, can be planned than the one that is read: see
+`08-module-following.md`, "Which folder is planned".)
 
 Extend by adding a variant and letting the compiler surface every place
 that must handle it.
@@ -315,6 +318,7 @@ export type EngineError =
   | { kind: 'PathNotFound';    path: string }
   | { kind: 'NoTerraformFiles'; path: string; subfolders: string[]; more: boolean }
   | { kind: 'ParseFailed';     file: string; detail: string }
+  | { kind: 'DataFolderInvalid'; file: string; detail: string }
 ```
 
 ### `vocabulary/` — leaf module (from `02-spec-dsl.md`, unchanged)

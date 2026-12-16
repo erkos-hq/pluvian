@@ -1227,6 +1227,13 @@ describe('parseTf — direct (non-module) behavior', () => {
       })
     })
 
+    it('names one that starts with two dots', async () => {
+      expect(await errorOf({ '..m/x/main.tf': '' }, '..m')).toMatchObject({
+        path: './..m',
+        subfolders: ['./..m/x'],
+      })
+    })
+
     // With `.pluvian/pluvian.json`, paths start in `.pluvian`.
     it('names a root outside the config’s folder as the config does', async () => {
       const dir = scratch({ 'terraform/dev/main.tf': '', '.pluvian/x': '' })
@@ -1790,11 +1797,11 @@ describe("parseTf — a finding's line is the block's own", () => {
         expect(r.ok && r.value.settings.modules).toHaveLength(1)
       })
 
-      // `../n` is another directory from each of the two.
+      // A link is the folder it leads to: `../n` is beside that one.
       it.each([
         ['a', 'b'],
         ['b', 'a'],
-      ])('are read by each path to it, in any order', async (one, other) => {
+      ])('are those of the real folder, in any order', async (one, other) => {
         const dir = scratch({
           'main.tf':
             call(one, './x/link', OFF) + call(other, './shared/m', OFF),
@@ -1805,7 +1812,7 @@ describe("parseTf — a finding's line is the block's own", () => {
         fs.symlinkSync('../shared/m', path.join(dir, 'x/link'))
         expect(
           (await usedIn(dir)).filter((names) => names !== 'off: ').sort(),
-        ).toEqual(['', 'off: aws', 'off: google'])
+        ).toEqual(['', 'off: aws'])
       })
 
       it('are all that is read of it', async () => {
@@ -1853,13 +1860,16 @@ describe("parseTf — a finding's line is the block's own", () => {
       expect(await used({ 'main.tf': text })).toEqual(['x'])
     })
 
+    const TOO_LONG =
+      'source leads by a path that is too long, or another one for each program'
+
     it.each([
-      ['a file', './main.tf'],
-      ['below a file', './main.tf/m'],
-      ['a loop of links', './loop'],
-      ['a name that is too long', `./${'x'.repeat(300)}`],
-      ['no name of a file', './m\\u0000'],
-    ])('a module whose source is %s is not found', async (_, source) => {
+      ['a file', './main.tf', 'module path not found'],
+      ['below a file', './main.tf/m', 'module path not found'],
+      ['a loop of links', './loop', 'module path not found'],
+      ['a name that is too long', `./${'x'.repeat(300)}`, TOO_LONG],
+      ['no name of a file', './m\\u0000', 'module path not found'],
+    ])('a module whose source is %s is not found', async (_, source, why) => {
       const dir = scratch({
         'main.tf': call('m', source) + call('off', source, '  count = 0\n'),
       })
@@ -1867,10 +1877,41 @@ describe("parseTf — a finding's line is the block's own", () => {
       const r = await parseTf(dir, dir)
       expect(
         r.ok && r.value.skips.map((s) => `${s.label}: ${s.reason}`),
-      ).toEqual(['m: module path not found'])
+      ).toEqual([`m: ${why}`])
     })
 
+    // Node gives two such files the same name, and one of them is not read.
+    it.each(['a\ufffd.tf', 'm/a\ufffd.tf.json'])(
+      'a file whose name is no valid text is an error: %j',
+      async (name) => {
+        const dir = scratch({ 'main.tf': call('m', './m'), 'm/b.tf': '' })
+        const file = path.join(dir, name)
+        fs.writeFileSync(file, '{}')
+        const detail =
+          'The name of this file has a character that is not valid.'
+        expect(await parseTf(dir, dir)).toMatchObject({
+          ok: false,
+          error: { kind: 'ParseFailed', file, detail },
+        })
+      },
+    )
+
     // Permissions do not stop root.
+    it.skipIf(process.getuid?.() === 0)(
+      'a root that cannot be read is an error',
+      async () => {
+        const dir = scratch({ 'env/main.tf': '' })
+        const root = path.join(dir, 'env')
+        fs.chmodSync(root, 0)
+        try {
+          const error = { kind: 'ParseFailed', file: root }
+          expect(await parseTf(root, dir)).toMatchObject({ ok: false, error })
+        } finally {
+          fs.chmodSync(root, 0o755)
+        }
+      },
+    )
+
     it.skipIf(process.getuid?.() === 0)(
       'a module in a directory that cannot be read is an error',
       async () => {

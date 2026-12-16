@@ -58,6 +58,13 @@ describe('report', () => {
     ).toMatch(/parse/i)
   })
 
+  it('says what is wrong in the .terraform folder', () => {
+    const detail = 'module "m" is elsewhere.\nDelete the .terraform folder.'
+    expect(renderError({ kind: 'DataFolderInvalid', file: 'f', detail })).toBe(
+      '✗ f: module "m" is elsewhere.\n    Delete the .terraform folder.',
+    )
+  })
+
   describe('a "terraform" path with no Terraform files', () => {
     const reads = [
       '✗ no Terraform files in ./terraform',
@@ -257,6 +264,7 @@ describe('renderError — text from pluvian.json is data, not a command or a ter
       { kind: 'NoTerraformFiles', path: evil, subfolders: ['s'], more: false },
       { kind: 'NoTerraformFiles', path: 'p', subfolders: [evil], more: true },
       { kind: 'ParseFailed', file: evil, detail: evil },
+      { kind: 'DataFolderInvalid', file: evil, detail: evil },
     ] as const
     for (const e of errors) {
       const out = renderError(e as unknown as Parameters<typeof renderError>[0])

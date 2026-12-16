@@ -87,6 +87,9 @@ committed is missing in CI, and then the two can differ
   subfolders are not read: replace the path with the subfolders you want
   checked, as in `"terraform": ["./terraform/dev", "./terraform/prod"]`. In a
   new project the error goes away with the first `.tf` file.
+- **An error on `.terraform` or a file in it** — what `terraform init` left
+  there does not fit your code. Delete the `.terraform` folder and run `init`
+  again ([how, and what to note first](./read-the-output.md#when-the-terraform-folder-stops-the-check)).
 - **Import squiggle in `spec.ts`** (`TS2307: Cannot find module
   '@erkos/pluvian'`) — that's the TypeScript language server, not pluvian;
   the check runs regardless. For autocomplete on the DSL, install the

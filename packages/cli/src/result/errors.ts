@@ -44,3 +44,10 @@ export type EngineError =
       readonly file: string
       readonly detail: string
     }
+  | {
+      /** What is in a root's `.terraform` folder can lead the plan to other files
+       *  than those that are checked (`data-folder.ts`). */
+      readonly kind: 'DataFolderInvalid'
+      readonly file: string
+      readonly detail: string
+    }

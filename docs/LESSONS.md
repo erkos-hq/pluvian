@@ -1491,3 +1491,31 @@ REST update verbs — the rulesets API is PUT-based.
   and that rule still flagged one for all traffic.
   **KEEP:** for each row of such a table, install the published version, read its whole output in the
   text and in JSON, and try more than one shape of Terraform, the broadest one too.
+
+## 2026-12-16 — engine — what a path leads to depends on who asks
+
+- **AVOID:** taking any error of a lookup for "not there". A fix on this branch counted `ELOOP` (too
+  many links on the way) as such. The system counts the links from where a program starts, so
+  pluvian found nothing where the tools, which start in the root, still read a file. The security gate
+  found it one round after the quality gate had passed the line.
+  The same mistake was left in one more place, for a path that is too long (`ENAMETOOLONG`): the system
+  gets to such a file by the short text of a link. It took two more rounds to find.
+  **KEEP:** only `ENOENT` and `ENOTDIR` mean "not there". For any other error, stop, unless the tools
+  would meet it too (`EACCES`). When one `catch` turns out wrong, read every other one for the same
+  mistake, and ask the next reviewer that question: it found three more places.
+- **AVOID:** comparing two paths as texts, or by `realpath` alone. `realpath` fails for a file that is
+  not there yet, which is the case that counts for what `init` is about to write. macOS has a second name
+  for a folder (`/System/Volumes/Data/…`), a disk may ignore letter case, and `/proc/self/cwd` is another
+  folder for each program.
+  **KEEP:** go through the links one by one (`follow` in `hcl/paths.ts`), and compare each real place on
+  the way as well as the end.
+- **AVOID:** stopping a search at the depth that a layout has on paper. `init` unpacks a provider below
+  the last folder of `<host>/<namespace>/<name>/<version>/<system>`, through a link that is there.
+  **KEEP:** look through all of it, with a limit on the number of files, and stop the check at the limit.
+- **KEEP:** run both tools for each claim on what they do, in each order (`plan` alone, `init` and
+  `plan`, `get`), and keep the scripts: after each fix, replay those of the earlier rounds too.
+- **AVOID:** telling people to delete a folder of another tool because "it can be made again". `.terraform`
+  also keeps which workspace is selected, so the next `plan` would have been for `default`. The review of
+  the docs found it by running it, after several gate rounds that had read the message.
+  **KEEP:** before a message says to delete something, do it on a project that uses all of it, and say what
+  has to be set again.

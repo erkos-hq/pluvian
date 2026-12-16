@@ -91,6 +91,7 @@ not committed is not there in CI, and then the two can differ.
 |---|---|
 | `.tf` or `.tf.json` file save/open (debounced ~500ms) | full `check()` run on the workspace project; diagnostics pushed to all open editors of such files |
 | `.tfvars` or `.tfvars.json` file change | re-run (it can set the variables of a root) |
+| Change of a `.terraform` folder, of what is directly in it, or of its list of modules | re-run (it can stop the check, and deleting the folder helps) |
 | `.pluvian/spec.ts` or `pluvian.json` change | re-run (spec edits must reflect immediately) |
 | Command: `<name>: Check Project` | force run; summary in output channel |
 
@@ -130,7 +131,7 @@ not "no findings", and must not look like it. State is kept per project
   the file is being edited), so one broken file never blanks the workspace;
 - puts an **Error on the file to fix** (`errors.ts`): the failing `.tf` at the
   range HCL reports (`file:line,col-line,col`), or `pluvian.json` / the spec file
-  for config and spec failures. Its `source` is `pluvian (check failed)` — not
+  for config and spec failures, or what is wrong in a `.terraform` folder. Its `source` is `pluvian (check failed)` — not
   `pluvian`, so the ignore Quick Fix (which acts only on `pluvian` findings and
   rule ids) never offers to ignore a syntax error;
 - shows `⚠ n` on the status bar, with the project and reason in the tooltip and

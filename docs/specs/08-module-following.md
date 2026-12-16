@@ -44,7 +44,8 @@ Per `module` block found in a scanned root:
 1. **Resolve `source`.** Local relative paths only (`./`, `../`),
    resolved relative to the calling file and confined to the repo.
    Registry / git / archive sources → **skipped** (emit one
-   `could-not-evaluate` noting the module was not followed).
+   `could-not-evaluate` noting the module was not followed). The folder is
+   the one that Terraform and OpenTofu plan (see "Which folder is planned").
 2. **Find the module's `.tf` and `.tf.json` files** (existing `findTfFiles`).
 3. **Build the module's scope.** Start from the module's own `variable`
    defaults + `locals` (existing `buildScope`), then **overlay the
@@ -67,7 +68,7 @@ as today's multi-root isolated scopes). Findings are per-instantiation.
 
 | Implemented | Degrades to could-not-evaluate / skip |
 |---|---|
-| Local relative `source` | Registry / git / archive sources (surfaced) |
+| Local relative `source` | Registry / git / archive sources (surfaced); a path with an expression or an invalid character in it, or into a `.terraform` folder (surfaced) |
 | Literal caller inputs → `var.*`; sole-ref caller inputs (`var.y`) | Caller inputs that are unresolved compound expressions |
 | One level + **nested modules** (recursive, cycle-bounded) | Re-entering a dir already on the current path (surfaced) |
 | `count = 0` skip (literal or var-resolving-to-0) | `count` per-index expansion **on a module call** (followed once, honest — resource-level `count = N` does expand, v1.9.1) |
@@ -77,6 +78,73 @@ as today's multi-root isolated scopes). Findings are per-instantiation.
 Every out-of-scope case degrades to **could-not-evaluate** (or a skip
 note) — never a false verdict. Nesting may be extended to a bounded depth
 in a later tranche.
+
+## Which folder is planned
+
+pluvian reads for a local module the folder that Terraform and OpenTofu plan. What
+is said here was tried with Terraform 1.17.3 and OpenTofu 1.13.11, which agree
+unless it says otherwise.
+
+**From the `source`** (`hcl/module-folder.ts`):
+
+- The path starts in the **real folder of the caller**. So `../n`, in a module that
+  is called by a link, is beside the module and not beside the link.
+- `\` in a source is `/`, on every system.
+- A source with an expression in it (`"./${var.name}"`) is could-not-evaluate, also
+  if there is a folder with that very name. OpenTofu puts in the value of a
+  variable; Terraform does so only for one with `const = true`. An expression with
+  only constants in it is worked out by the parser, and is followed. An escaped
+  `$${` counts as an expression.
+- A source with a character that is no valid text is could-not-evaluate.
+- A link by `/proc/self/…` or `/dev/fd/…` leads to another place for each program. And
+  where a whole path is longer than the system takes, a link on it cannot be read, but
+  the system can still follow it. So it is with a link whose own text has bytes that are
+  no valid text. In these cases a module is could-not-evaluate. For a root, or for a
+  file that is read, the check stops (`ParseFailed`).
+
+**From what `init` has left** (`hcl/installed-modules.ts`). `init` keeps a list of the
+modules of a root in `.terraform/modules/modules.json`, with the folder of each. The
+tools go by the folder in that list for as long as the `source` in it is the one in
+the call. `init` does not correct such a folder if it exists; `init -upgrade` and
+`get -update` do. So for each call that pluvian follows:
+
+| The list has for the module | Then |
+|---|---|
+| the same source and the same folder, or nothing | it is followed |
+| the same source and **another folder**, whether that one is there or not | the check stops |
+| another source | it is followed: the entry is from before the call was changed, and `init` writes it anew. It does not count |
+
+What the list has below a module counts only if the module itself is in it with the
+same source.
+
+The check also stops for a list that the tools could not read, or that has something
+twice, and for a folder that is not written in its shortest form (but for a `/` at the
+end): `init` writes no other. Letter case in the names of the fields does not count, as
+in the tools.
+
+**From what `init` writes** (`hcl/data-folder.ts`). `init` writes and deletes files in
+`.terraform`, also through a link. So the check stops if `init` would write through a link
+there to what is read, or delete it: a module, the root, or a `.tf` or `.tfvars` file in
+one of them. A link in `modules` with the name of a module does not count, as `init`
+deletes the link and not what it leads to. The check stops too:
+
+- if a file that is read is a link into a `.terraform` folder;
+- if that cannot be found out: there are too many links on the way, a path is too long or
+  no valid text, there are more than 20,000 files in `providers`, or a link in
+  `.terraform` goes by `/proc/self/…`.
+
+A `source` that leads into a `.terraform` folder is could-not-evaluate, before `init` and
+after it.
+
+To stop is an error of its own (`DataFolderInvalid`, exit code 2), not a finding: no
+rule is behind it, and an ignore comment cannot waive it. The message names what is
+wrong and what to do: delete `.terraform`, do not commit it, run `init` again, and select
+the workspace again, as that choice is kept there too. For a file that is a link into
+that folder it says to put the file itself in its place. A project without `.terraform`,
+or with one as `init` writes it, gives the same verdicts.
+
+`TF_DATA_DIR` gives `.terraform` another place. It is set outside the project, as
+`TF_VAR_*` is, and pluvian does not know it.
 
 ## The genuinely hard parts (where the risk lives)
 
@@ -126,7 +194,8 @@ in a later tranche.
 
 - Only **local** module sources are followed; remote sources are reported
   as not-followed (could-not-evaluate, ruleId `pluvian.module-following`),
-  not silently passed.
+  not silently passed. So is a local one that does not tell which folder is
+  planned ("Which folder is planned", above).
 - A caller input that can't be resolved leaves the module's `var`
   unresolved → the dependent check stays could-not-evaluate.
 - `count` **on a module call** is honored only as a presence gate (`0` →

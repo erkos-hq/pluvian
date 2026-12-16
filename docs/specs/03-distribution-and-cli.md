@@ -97,6 +97,11 @@ an error (`NoTerraformFiles`, exit 2) that names up to ten folders below it that
 have some. Before 2.5.1 such a check read nothing and passed, unless a rule was
 about the project as a whole.
 
+What `init` leaves in the `.terraform` folder of a root is not checked. But if
+something in it can make Terraform or OpenTofu plan another module or file than the
+one that pluvian reads, the check stops (`DataFolderInvalid`, exit 2): see
+`/docs/specs/08-module-following.md` §"Which folder is planned".
+
 A root entry may also be an object that **declares its environment**, so
 `.environment(X)` rule scoping is driven by the *folder* rather than by an
 `environment` tag on each resource (see `/docs/specs/02-spec-dsl.md`):

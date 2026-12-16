@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest'
+import * as fs from 'fs'
+import * as os from 'os'
 import * as path from 'path'
 import { check } from '../../src/cli/check'
 import { renderSarif } from '../../src/report/report'
@@ -65,6 +67,48 @@ describe('check (end-to-end)', () => {
       expect(r.value.violations).toHaveLength(1)
       expect(r.value.violations[0]?.file).toMatch(/env[/\\]prd/)
       expect(r.value.couldNotEvaluate).toHaveLength(0)
+    }
+  })
+
+  // Port 22 is open in terraform/open, and that is what is planned. The check
+  // said "✓ passed". No comment can waive it.
+  it('does not pass a module that is planned from another folder', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-check-'))
+    const group = (cidr: string) =>
+      `resource "aws_security_group" "g" {\n  ingress {\n    from_port   = 22\n    to_port     = 22\n    protocol    = "tcp"\n    cidr_blocks = ["${cidr}"]\n  }\n}\n`
+    const files: Record<string, string> = {
+      'pluvian.json': '{ "spec": "spec.ts", "terraform": "terraform" }',
+      'spec.ts':
+        "import { rule, AwsResource, Port } from '@erkos/pluvian'\nexport const spec = [rule().resource(AwsResource.SecurityGroup).denyIngress(Port.SSH).message('m')]\n",
+      'terraform/main.tf':
+        '# pluvian:ignore: x\nmodule "m" {\n  source = "./safe"\n}\n',
+      'terraform/safe/main.tf': group('10.0.0.0/8'),
+      'terraform/open/main.tf': group('0.0.0.0/0'),
+    }
+    const list = path.join(dir, 'terraform/.terraform/modules/modules.json')
+    try {
+      for (const [file, text] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
+        fs.writeFileSync(path.join(dir, file), text)
+      }
+      fs.mkdirSync(path.dirname(list), { recursive: true })
+      const listed = (folder: string) =>
+        fs.writeFileSync(
+          list,
+          `{"Modules":[{"Key":"","Source":"","Dir":"."},{"Key":"m","Source":"./safe","Dir":"${folder}"}]}`,
+        )
+      listed('safe')
+      expect(await check(dir, '0.0.1')).toMatchObject({
+        ok: true,
+        value: { violations: [], passed: 1, couldNotEvaluate: [] },
+      })
+      listed('open')
+      expect(await check(dir, '0.0.1')).toMatchObject({
+        ok: false,
+        error: { kind: 'DataFolderInvalid', file: list },
+      })
+    } finally {
+      fs.rmSync(dir, { recursive: true })
     }
   })
 

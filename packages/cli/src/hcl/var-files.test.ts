@@ -123,6 +123,21 @@ describe('the files Terraform loads the values of variables from', () => {
     )
   })
 
+  // The tools ask the disk for the first two by name, so it decides. They look
+  // through the names of the folder for the others.
+  it.each([
+    ['Terraform.TFVARS', 'x = "two"', 'terraform.tfvars'],
+    ['terraform.tfvars.JSON', '{"x": "two"}', 'terraform.tfvars.json'],
+    ['a.AUTO.tfvars', 'x = "two"', undefined],
+  ])('%s is one if the disk says so', async (name, text, asked) => {
+    const dir = project({ [`env/${name}`]: text })
+    const found =
+      asked !== undefined && fs.existsSync(path.join(dir, 'env', asked))
+    expect(await valueOf(X, { [`env/${name}`]: text })).toBe(
+      found ? 'two' : 'unresolved',
+    )
+  })
+
   it('may be reached by a link', async () => {
     const dir = project({
       'env/main.tf': `${X}\nresource "aws_instance" "i" {\n  ami = var.x\n}\n`,

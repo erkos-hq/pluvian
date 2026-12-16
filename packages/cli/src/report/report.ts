@@ -409,6 +409,8 @@ export function renderError(error: EngineError): string {
       ].join('\n')
     case 'ParseFailed':
       return `✗ failed to parse ${line(error.file)}: ${detail(error.detail)}`
+    case 'DataFolderInvalid':
+      return `✗ ${line(error.file)}: ${detail(error.detail)}`
     default:
       return assertNever(error)
   }
