@@ -1519,3 +1519,15 @@ REST update verbs — the rulesets API is PUT-based.
   the docs found it by running it, after several gate rounds that had read the message.
   **KEEP:** before a message says to delete something, do it on a project that uses all of it, and say what
   has to be set again.
+
+## 2026-12-16 — release — a fix can also take findings away, and a command in the text is run elsewhere
+
+- **AVOID:** writing "Before you upgrade" only for builds that can now fail. 2.5.9 reads another folder for
+  some modules, so a violation in the old one is gone. The draft said that a build that failed can pass in
+  one case; there were several.
+  **KEEP:** if a fix changes what is read, go through each case both ways: what is found now, and what is not
+  found any more.
+- **AVOID:** giving a command that was tried in the top folder only. `git ls-files` lists what is below the
+  folder it runs in, so in `app/` it shows nothing of `infra/.terraform`.
+  **KEEP:** run such a command in a subfolder too, and on names that Git puts in quotes (`größe/`) or that
+  differ in letter case. `git ls-files ':/'` looks in the whole repository.
