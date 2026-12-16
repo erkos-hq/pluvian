@@ -229,6 +229,8 @@ Such an exception is:
   (`✓ passed (12 checks), 2 waived`). Up to 2.5.9 no report had them. The code
   can also be searched for the comments (`git grep -i "pluvian:ignore"`, from
   the top of the repository), and Git history keeps the ones that were removed.
+  The search does not find a comment in a `.tf.json` file that has a letter
+  written as a JSON escape; the report lists what it waives.
 
 Two things are left to the team's process, as the engine does not do them:
 
