@@ -767,3 +767,10 @@ Accepted: a job whose disk is full can fail now where it passed. The check waits
 Result: the output of 71 projects of this repository, in three formats, is the same as on 2.7.0 to the byte, but for the one report that 2.7.0 cut. Tried on macOS with Node 26, and on Linux with Node 18 and 26; not on Windows, where Node writes to a pipe at once.
 Rejected: `process.exitCode` alone, so that Node ends by itself (a timer that the spec leaves running would keep it from ending); `fs.writeFileSync(1, …)` for pipes too (a pipe in non-blocking mode gives EAGAIN); a time limit (it would cut the report again); exit code 2 for a reader that left (`| head` is normal use).
 Decided by the user ("go ahead with all four recommendations"); (4) came with the review.
+
+## 2026-12-17 — release — 2.7.1 ships the whole report alone
+Choice: tag 2.7.1 with what is on `main` at `1cc4e12` (#186): a large report arrives whole through a pipe, a report that cannot be written is exit code 2, and the approval signal comes after the report.
+Why a patch of its own: a program that reads the JSON or SARIF report gets a broken file on a large project, and nothing says so. No vocabulary, no new field, and the same findings.
+Accepted: a program that waits for the end of pluvian before it reads now waits for good with a large report, and a job whose disk is full can fail. "Before you upgrade" names both, and both were run on 2.7.0 and on 2.7.1.
+Dogfood: 455 violations and 2,305 could-not-evaluate, the same findings as on `14a591d` (2.7.0's engine). The baseline is recorded on `1cc4e12`.
+Decided by the user (a release of its own, before the next follow-up).
