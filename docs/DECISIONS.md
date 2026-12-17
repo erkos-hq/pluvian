@@ -784,3 +784,10 @@ Accepted: a spec that loaded can be refused, also where the second call was mean
 Result: the 71 projects of this repository give the same output as on 2.7.1 to the byte, in all three formats.
 Rejected: to refuse every second call, the presets included (26 of their 145 rules set an effect themselves, so the `map` above would stop); to refuse only a second target or filter (`.onViolation(Effect.Block).onViolation(Effect.Warn)` would be accepted, and it is not clear what it means); `instanceof RuleBuilder` for (4) (the spec has another copy of the class); the word `undefined` alone as a compared value (someone may mean it).
 Decided by the user ("all as recommended"); the empty count in `validate()` came with the review.
+
+## 2026-12-17 — release — 2.7.2 ships the second check of a spec alone
+Choice: tag 2.7.2 with what is on `main` at `4424a2c` (#189): a setting given twice, a spec with no rules, a port that does not exist, the word `undefined` inside a longer text, and an entry that is not a rule are exit code 2, each with a message that names the mistake.
+Why a patch: no vocabulary and no new field, and a spec of the shipped presets gives the same findings. Why soon after the merge: most of these let a rule find nothing without a word, and the fix in a public repository shows how.
+Accepted: a spec that ran can stop. "Before you upgrade" names the cases that we know where the spec did what its author meant: a setting that is changed later (in a shared file, over a whole list, or a second time on a preset), `-1` as a port for all traffic, an empty spec, and `undefined` inside a name or a compared value. It also says that a spec that loads is no proof that its rules find what is meant.
+Dogfood: 455 violations and 2,305 could-not-evaluate, the same findings as on `1cc4e12` (2.7.1's engine). It runs the presets only, so it shows that none of their rules is refused, not the fix. The baseline is recorded on `4424a2c`.
+Decided by the user (a release of its own for these checks, 2.7.2).

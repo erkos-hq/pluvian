@@ -6,7 +6,7 @@
 
 ## Status at a glance
 
-*(refreshed 2026-12-17 — 2.7.1)*
+*(refreshed 2026-12-17 — 2.7.2)*
 
 *Some open items below are marked **2.6.0**: that was the plan for the version that
 evaluates `count` and `for_each`. It did not ship as 2.6.0 and has no number yet.*
@@ -15,8 +15,8 @@ evaluates `count` and `for_each`. It did not ship as 2.6.0 and has no number yet
 `cisGcp`, `pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~1,100
 resource/data types** (1,106 measured 2026-12-04; the "~3,200" printed here
 until then was wrong — the README and resource index now generate it)
-recognized across AWS, Azure, and GCP · **3,823 unit + 983 integration
-tests** · **dogfood, measured 2026-12-17 on 2.7.1** (`coreSecurity` + the
+recognized across AWS, Azure, and GCP · **3,869 unit + 983 integration
+tests** · **dogfood, measured 2026-12-17 on 2.7.2** (`coreSecurity` + the
 cloud's CIS preset): 455 violations on 26 public Terraform repos pinned to a
 commit (344 roots), the same ones as on 2.5.0 (classified 2026-12-08) — 256
 real, 194 on resources the root never creates, 3 debatable, 2 false
@@ -2605,6 +2605,15 @@ How to read them on `main`:
   an invalid spec (exit code 2). What it refuses is in
   `docs/user/reference/dsl.md`. A name that is not in the vocabulary is still
   taken as it is, as a spec may name a type that pluvian does not know.
+- ✅ **Other mistakes in a spec load without a word** — DONE in 2.7.2 (left over
+  from the item above; `src/spec/arguments.ts`, `rule.ts` and `load.ts`). A
+  setting or a target given twice kept the last one only, so
+  `.resource(A).resource(B)` did not check `A`. A spec with no rules passed
+  everything. A port such as 70000 found only rules for all traffic. The word
+  `undefined` was not seen next to a letter or a digit in a name, nor in a
+  compared value. All of these are exit code 2 now, and an entry of `spec` that
+  is not a rule is named instead of ending in a `TypeError`. A typo in plain
+  text still loads, as above.
 - **A value of an object, tuple or `any` type is compared as written** — OPEN,
   MEDIUM (pre-existing on `main`; 7c gates round 21, a01–a17). pluvian applies
   a declared type's conversion for `string`, `number`, `bool` and a list, set

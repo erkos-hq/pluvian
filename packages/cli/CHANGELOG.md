@@ -9,6 +9,122 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.7.2
+
+A correctness release of one fix: pluvian refuses more of the mistakes that a spec can have. Up to 2.7.1, most of the
+mistakes below did not stop the check, and a rule could then find nothing, or less than it says, with nothing in the
+report to say so. Read **Before you upgrade** if you have rules of your own: a spec that ran can now stop with exit
+code 2, and a rule can find violations once you correct it. A spec of the shipped presets alone gives the same results
+as before. No DSL vocabulary is added. On the 26 public repositories that we test each release on, no finding changes,
+but they run the presets only.
+
+**The version in `pluvian.json` decides which pluvian the CLI runs.** While it pins an older version, that version loads
+the spec, without these checks. So raise it to `2.7.2`.
+
+### Fixed — a setting given twice: only the last one counted
+
+A rule has one target and one of each setting, so a second call replaced the first one:
+
+```ts
+rule()
+  .id('no-public-ssh')
+  .resource(AwsResource.SecurityGroup)
+  .resource(AwsResource.SecurityGroupRule) // only this one counted
+  .denyIngress(Port.SSH)
+  .message('No SSH from the internet')
+```
+
+This rule checked no `aws_security_group`. Now pluvian judges nothing, and ends with exit code 2:
+
+```text
+✗ spec has invalid rules:
+  rule 1 (no-public-ssh): .resource() is given twice: only the last one would count. Give all of them in one call
+```
+
+| Given twice                                     | What the rule did up to 2.7.1                                                      |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `.resource`, or `.resource` and `.allResources` | applied to the last one only                                                       |
+| `.environment`, `.region`, `.providerAlias`     | applied to the last one only                                                       |
+| `.onViolation`                                  | had the last effect: with `.onViolation(Effect.Warn)` last, the build did not fail |
+| `.approvers`                                    | named the last approvers only                                                      |
+| `.id`, `.message`, `.rationale`                 | had the last text                                                                  |
+
+The same value twice is refused too. Conditions can be repeated, as before. And you can still give a rule of a shipped
+preset its `.id()`, `.message()`, `.rationale()` or `.onViolation()` once more, as in
+`...cisAws.map((r) => r.onViolation(Effect.Warn))`.
+
+### Fixed — a spec with no rules passed everything
+
+`export const spec = []` ended with `✓ passed (0 checks)` and exit code 0. Now it is exit code 2:
+
+```text
+✗ could not load spec /work/infra/.pluvian/spec.ts: its `spec` array has no rules, so nothing would be checked
+```
+
+### Fixed — a port that does not exist
+
+A port is a whole number from 0 to 65535. `.denyIngress(70000)` and `.denyIngress(-1)` found only rules for all
+traffic, such as `protocol = "-1"` in AWS, and in Azure not even those. `.denyIngress(22.5)` found rules for all
+traffic and ranges of ports around it, but no rule for port 22 alone. `.denyEgress` takes the same ports. All of these
+are refused now.
+
+### Fixed — a misspelled enum member inside a longer text
+
+If you misspell a member of an enum inside a longer text, the word `undefined` takes its place. Since 2.5.8, pluvian
+refuses a name with that word in it, but it did not see the word next to a letter or a digit, or in a value that a
+condition compares:
+
+- ``.denyWhenTrue(`x${AwsAttribute.Nope}`)`` looked for an attribute named `xundefined`, and passed everything.
+- ``.denyValue(attribute, `${Team.Nope}@example.com`)`` compared with `undefined@example.com`, and passed everything.
+
+Now both are refused. An id may have the word in it (`no-undefined-tags`), and a value may be the word alone.
+
+### Changed — an entry that is not a rule is named
+
+A list without its `...` (`cisAws` where `...cisAws` is meant), an imported name that does not exist (`cisAwz`, not
+`...cisAwz`) or a comma too many ended in `✗ unexpected error: TypeError: b.validate is not a function`, or a similar
+text. The exit code was 2, and still is. Now the message says which entry it is, together with the problems of the
+other rules:
+
+```text
+✗ spec has invalid rules:
+  rule 2: is a list, not a rule. Is "..." missing?
+```
+
+[What the builder refuses](https://github.com/erkos-hq/pluvian/blob/main/docs/user/reference/dsl.md#what-the-builder-refuses)
+has more on each of these checks.
+
+**Before you upgrade:**
+
+- **Run `npx @erkos/pluvian@2.7.2 update`** in the project's folder, on a branch, and then
+  `npx @erkos/pluvian@2 check`. If a rule has any of these mistakes, the build stops with exit code 2 and no rule is
+  run. The output lists the problems of all rules together, and an ignore comment does not help.
+- **New violations.** A rule that had only its last target, region or effect does all of its work once you correct it. If
+  it blocks, the build can then fail with exit code 1.
+- **A setting that you change later.** A rule of your own that has an effect cannot get another one. So a spec is
+  refused if it changes the effect of a rule from a file that your projects share, or if it puts
+  `.map((r) => r.onViolation(Effect.Warn))` on a list with such a rule in it. Leave the effect out of the rule (a rule
+  without one blocks), or share a function that takes it:
+  `export const house = (effect: Effect) => [rule()….onViolation(effect)]`. The same goes for the other settings. In a
+  rule of a shipped preset, the effect, id, message and rationale can each be changed once, not twice: if your shared
+  file has changed the effect, the spec cannot change it again.
+- **`.denyIngress(-1)` and `.denyEgress(-1)` for "all traffic" are refused.** `.denyIngress(-1)` did find the AWS and
+  GCP rules for all traffic, but not the Azure ones (`*`). Write a port instead. `.denyIngress(Port.SSH)` finds all of
+  those, but also a rule for that port alone, or for a range with that port in it. So you can get new violations.
+  `.denyEgress(Port.SSH)` does the same for what `.denyEgress` reads, which is only the `egress` block of an AWS
+  security group and `aws_vpc_security_group_egress_rule`, as before.
+- **A project with an empty spec on purpose** stops now. Take the check out of its CI until it has a rule.
+- **`undefined` inside a longer text** is refused, even if it is what you mean: in a name (a tag `isundefined`), and
+  in a value to compare (`.denyValue(attribute, 'undefined@example.com')`). A value that is only the word `undefined`
+  is still taken.
+- **The VS Code extension checks with its own version,** whatever `pluvian.json` pins. So after its update, the editor can
+  refuse a spec that your CI still takes. If the spec imports rules from a `.cjs`, `.mjs` or similar file that Node keeps in
+  memory, reload the window after you correct one of them: until then the editor can still show the old mistake, or miss
+  a second setting that you add.
+- **A spec that loads is still no proof that each rule finds what you mean.** Try a new rule on Terraform that breaks it.
+  A typo in plain text (`.resource('aws_secuirty_groop')`) or in a compared value (`.denyValue(attribute, 'mysqll')`), for
+  example, still passes with nothing in the report. Use the enums.
+
 ## 2.7.1
 
 A fix for large reports. On macOS and Linux, a report of more than about 64 KB was often cut when another program read
