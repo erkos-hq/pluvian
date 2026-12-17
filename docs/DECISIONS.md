@@ -813,3 +813,10 @@ Not refused: a rule that is milder about a violation than about a gap (`.onViola
 Result: 455 violations and 2,305 could-not-evaluate on the 26 dogfood repositories, as before.
 Rejected: a violation in place of the finding (nothing shows that the rule is broken); a flag or a field in `pluvian.json` (all rules or none, and outside the spec that says what the rules are); on by default for `Block` rules (the presets give about five times as many gaps as violations).
 Decided by the user ("all as recommended").
+
+## 2026-12-17 — release — 2.8.0 ships both changes for could-not-evaluate
+Choice: tag 2.8.0 with what is on `main` at `003f4fd`: the line that names the missing value (#191) and `.onCouldNotEvaluate()` (#193), in one release, as decided for these two changes.
+Why a feature release: `.onCouldNotEvaluate()` is new DSL vocabulary, and the JSON report gets three new optional fields (`detail`, `effect`, `approvers`). `schemaVersion` stays `1`, as the fields are added and none is changed.
+Accepted: a spec that calls the method stops with exit code 2 on an older pinned version, as that version does not know it. The CHANGELOG says to raise the pin first.
+Dogfood: 455 violations and 2,305 could-not-evaluate, the same findings as on `4424a2c` (2.7.2's engine). It runs the presets only, and they do not call the method, so it shows that nothing changes without it. The baseline is recorded on `003f4fd`.
+Decided by the user ("prepare the 2.8.0 release and open the PR").
