@@ -609,7 +609,7 @@ The reasons for each choice are in `docs/DECISIONS.md`, and what each fix let th
 
 **Next resume step (STOP after each step for its gate and PR):**
 1. ~~[Opus] The next engine follow-up, agreed with the user: ask them which. It starts with the design decisions, before any code.~~ (done — #179, released in 2.6.2, 2026-12-16)
-2. [Opus] 2.7.0, agreed with the user: a command `update` that raises the pin in `pluvian.json`, and a note in VS Code that stays while the pin and the extension differ. Design decisions first.
+2. ~~[Opus] 2.7.0, agreed with the user: a command `update` that raises the pin in `pluvian.json`, and a note in VS Code that stays while the pin and the extension differ. Design decisions first.~~ (done — #182, released in 2.7.0, 2026-12-16)
 3. Then the other engine follow-ups, in the order agreed with the user, and N+13's steps 2 to 6, unchanged.
 
 Start with `npm run context` from `packages/cli/`.
@@ -638,7 +638,39 @@ The reasons for each choice are in `docs/DECISIONS.md` (two entries of 2026-12-1
 - Windows was not tested.
 
 **Next resume step (STOP after each step for its gate and PR):**
-1. [Opus] 2.7.0, agreed with the user: a command `update` that raises the pin in `pluvian.json`; `init --presets` in a project that has a spec says that the preset was not added, and prints the lines to add; and a note in VS Code that stays while the pin and the extension differ. Design decisions first, before any code.
+1. ~~[Opus] 2.7.0, agreed with the user: a command `update` that raises the pin in `pluvian.json`; `init --presets` in a project that has a spec says that the preset was not added, and prints the lines to add; and a note in VS Code that stays while the pin and the extension differ. Design decisions first, before any code.~~ (done — #182, released in 2.7.0, 2026-12-16)
+2. Then the other engine follow-ups, in the order agreed with the user, and N+13's steps 2 to 6, unchanged.
+
+Start with `npm run context` from `packages/cli/`.
+
+## Session N+22 — 2026-12-17 — a command that raises the pin, and 2.7.0 released with it
+
+**Goal:** N+21's step 1: `pluvian update`, an `init` that says what it did not do, and a note in VS Code that stays while the pin and the extension differ.
+
+**Shipped:**
+- **#182 (`14a591d`):**
+  - `pluvian update` writes the version that runs as the pin in `pluvian.json`, and changes nothing else in that file. It never lowers a pin (`packages/cli/src/cli/update.ts`). Where `check` runs an older pinned version, or refuses to, it names the command.
+  - `init` and `update` stop with exit code 2 at arguments that they do not know (`src/cli/args.ts`). `init --presets` in a project with a spec prints the lines to add, and ends with exit code 2 if the spec does not name the pack (`src/cli/scaffold.ts`).
+  - The extension shows a pin that differs in the tooltip of the status bar and under a finding (`packages/vscode/src/pin.ts`). It goes by `pinStatus`, which the package index exports now.
+  - `check` stops at a `pluvian.json` that is a pipe or a device (`readTextFile` in `src/version/config.ts`).
+- **A new page in the user docs:** `docs/user/how-to/raise-the-version.md`.
+- **#183 (`f171bed`), tag `v2.7.0`:** released to npm, the VS Code Marketplace and Open VSX (run 49946806157, all seven jobs passed), all three serving 2.7.0, npm as `latest`. Checked on the published package: the violating and clean fixtures, the re-run on a pin both ways, the refusal with `PLUVIAN_NO_REEXEC=1`, `update` with an older, the same and a newer pin, `init` in a new project and in one with a spec, and the provenance. The VSIX on Open VSX is the same file as the one on the GitHub release.
+- **Dogfood on `14a591d`:** the same findings as on 2.6.2 (455 violations, 2,305 could-not-evaluate).
+
+The reasons for each choice are in `docs/DECISIONS.md` (the last two entries of 2026-12-16), and what went wrong on the way is in `docs/LESSONS.md` (the last entry of 2026-12-16).
+
+**Gotchas:**
+- A script that runs `init` can end with exit code 2 now, where it ended with 0. "Before you upgrade" in the CHANGELOG lists the cases.
+- `update` writes the version that runs, so the command needs the whole version: `npx @erkos/pluvian@2.7.0 update`. With `@2`, npm can start an older 2.x from its cache or from the project.
+- CodeQL runs only in CI, not in the local gate. On #182 it found two points after the local gate had passed.
+- A byte comparison with 2.6.2 shows one new line in the refusal on a pin, besides the version number.
+
+**Deferred / open:**
+- The check in VS Code is still not done, for 2.7.0 now: N+20's steps, with `erkos.pluvian-vscode@2.7.0`. Then add an older version to `demo/pluvian.json`, such as `"version": "2.6.2"` (do not commit it): the tooltip of the status bar and the hover of the finding say so, with the command, and the pop-up comes once.
+- Windows was not tested: CI runs on Linux, and the local gate ran on macOS.
+
+**Next resume step (STOP after each step for its gate and PR):**
+1. [Opus] The next engine follow-up, agreed with the user: ask them which. It starts with the design decisions, before any code.
 2. Then the other engine follow-ups, in the order agreed with the user, and N+13's steps 2 to 6, unchanged.
 
 Start with `npm run context` from `packages/cli/`.
