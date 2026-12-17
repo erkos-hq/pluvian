@@ -9,7 +9,15 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
-## 2.8.0 (unreleased)
+## 2.8.0
+
+A feature release about the checks that pluvian could not evaluate. A rule can now fail the check, or ask for approval,
+when it could not be evaluated, with the new method `.onCouldNotEvaluate()`. And each of these checks says which value is
+missing, where pluvian can tell. A spec that does not call the method gives the same verdicts, counts and exit codes as
+on 2.7.2. On the 26 public repositories that we test each release on, no finding changes.
+
+**The version in `pluvian.json` decides which pluvian the CLI runs.** To use the method or to see the new line, raise it
+to `2.8.0`.
 
 ### Added — a rule can fail the check when it could not be evaluated
 
@@ -50,12 +58,6 @@ r.onCouldNotEvaluate(Effect.RequireApproval))`. Look first at how many checks co
 
 [How to use it](https://github.com/erkos-hq/pluvian/blob/main/docs/user/how-to/understand-could-not-evaluate.md#make-a-gap-stop-the-check).
 
-### Migration
-
-A spec that does not call `.onCouldNotEvaluate()` gives the same findings and the same exit code as before. No shipped
-preset calls it. To use it, raise the version in `pluvian.json` to `2.8.0`: an older version stops with exit code 2, as
-it does not know the method.
-
 ### Added — a check that could not be evaluated says which value is missing
 
 Up to 2.7.2, a variable that nothing sets and a misspelled name gave the same line:
@@ -85,6 +87,15 @@ Now a line below each says what is behind it:
   at the end of the message. In VS Code, it is the second line of the hint.
 
 [What each of these lines means](https://github.com/erkos-hq/pluvian/blob/main/docs/user/how-to/understand-could-not-evaluate.md#how-to-read-a-could-not-evaluate-finding).
+
+### Migration
+
+- **Specs.** A spec that does not call `.onCouldNotEvaluate()` gives the same findings and the same exit code as
+  before. No shipped preset calls it. To use it, raise the version in `pluvian.json` to `2.8.0`: an older version stops
+  with exit code 2, as it does not know the method.
+- **Tools that read the JSON report.** `schemaVersion` is still `1`. An entry of `couldNotEvaluate` or of `waived` can
+  have the new optional fields `detail`, `effect` and `approvers`. A reader that refuses fields it does not know has to
+  allow them.
 
 ## 2.7.2
 

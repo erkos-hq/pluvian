@@ -103,7 +103,7 @@ To begin with one rule, write that rule yourself instead, with `.onCouldNotEvalu
 `init` changes no spec that is there. If you run it with `--presets`, it prints what to add (since 2.7.0), and stops with exit code 2 if a pack is missing:
 
 ```bash
-npx @erkos/pluvian@2.7.2 init --presets soc2
+npx @erkos/pluvian@2.8.0 init --presets soc2
 ```
 
 Add the pack to the import, and spread it **at the end of the list**, after your own rules:
