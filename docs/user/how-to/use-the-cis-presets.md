@@ -112,7 +112,7 @@ Why at the end? A rule without an `.id()` gets its name from its place in the li
 
 Two options:
 
-1. **Override the effect** in your own spec by adding a rule with the same target + a different `.onViolation(Effect.Warn)` — but preset rules don't auto-dedupe, so this is clumsy.
+1. **Change how it is reported.** Write `...cisAws.map((r) => r.onViolation(Effect.Warn))` in the list in place of `...cisAws`, and every rule of that preset is a warning. What they check stays the same. The [reference](../reference/dsl.md#what-the-builder-refuses) says what else you can change in a preset rule.
 2. **Don't spread that preset.** Fork the relevant lines into your own spec and edit. The presets are plain TS — copy what you want, drop what you don't, and you own the policy.
 
 pluvian deliberately does not provide a "disable rule X from preset Y" knob — the clean, reviewable path is to compose explicitly from the source.

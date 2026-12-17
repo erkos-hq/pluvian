@@ -15,10 +15,10 @@
  *   import { coreSecurity, cisAws, pciDss } from '@erkos/pluvian'
  *   export const spec = [...coreSecurity, ...cisAws, ...pciDss]
  */
-import { rule } from '../spec/rule'
+import { pack, rule } from '../spec/rule'
 import { AwsResource, AwsAttribute, Block, Port, Effect } from '../vocabulary'
 
-export const cisAws = [
+export const cisAws = pack([
   // ── CloudTrail log file validation (CIS §3.4 — not in core) ────────────
   rule()
     .resource(AwsResource.Cloudtrail)
@@ -243,4 +243,4 @@ export const cisAws = [
       'CIS AWS — block public access per bucket (an account-wide ' +
         '`aws_s3_account_public_access_block` is not read as one)',
     ),
-] as const
+])

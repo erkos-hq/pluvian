@@ -320,7 +320,8 @@ function loadSpec(rules: RuleBuilder[]): RuleBuilder[] {
 > loading" and the ROP rules for the actual contract. It also checks what
 > every method was given, as jiti strips the types: the table is
 > `packages/cli/src/spec/arguments.ts`, and a new method does not compile
-> until it is there.
+> until it is there. The same file has the settings that a rule can have
+> only one of. `loadSpec` also reports an entry that is not a rule.
 
 ## Worked example: a realistic starter spec
 

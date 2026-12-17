@@ -1637,3 +1637,15 @@ REST update verbs — the rulesets API is PUT-based.
 - **AVOID:** starting on a fault without looking for it in the ROADMAP. This one had been there as an open item since
   `.tf.json` support, with the cause and the fix, and with a wrong note that Linux was safe.
   **KEEP:** `grep` the ROADMAP first, and measure what it says about other systems.
+
+## 2026-12-17 — spec — an object can outlive the load that made it
+
+- **AVOID:** a check that counts calls on an object, with the thought that each load makes a new one. A rule in a `.cjs`
+  or `.mjs` file that the spec imports is the same object in each check of one process, so the second check in an editor
+  saw every call "twice". All tests passed, as they loaded the spec once, or with `.ts` files only.
+  **KEEP:** for anything that the spec loader touches, test two loads in one process, with a file that Node keeps too.
+  The comment on `loaderFor` (`packages/cli/src/spec/load.ts`) says which files those are.
+- **KEEP:** before a check refuses something, look for who does it on purpose. "Refuse every second call" was the first
+  idea, and a count over the presets showed that it would stop `cisAws.map((r) => r.onViolation(Effect.Warn))`.
+- **KEEP:** find the methods that a check is for by what they do, in the test. The list in the code can miss a new one;
+  the test then fails.

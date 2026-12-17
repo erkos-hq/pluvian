@@ -15,14 +15,22 @@ interface Argument {
   readonly one?: string
 }
 
-/** Compared or printed as it is. */
+/** Printed as it is. */
 const TEXT: Argument = {
   what: 'text',
   ok: (value) => typeof value === 'string',
 }
 
 /** What a misspelled member leaves in a text: `${AwsAttribute.Pasword}_id`. */
-const UNDEFINED = /(?<![a-z0-9])undefined(?![a-z0-9])/i
+const UNDEFINED = /undefined/i
+
+/** Compared as it is. One that is only the word may be meant. */
+const VALUE: Argument = {
+  what: 'text',
+  ok: (value) =>
+    typeof value === 'string' &&
+    (!UNDEFINED.test(value) || value.toLowerCase() === 'undefined'),
+}
 
 /** A type, an attribute, a tag, …: any text that can be one, known or not. */
 const NAME: Argument = {
@@ -49,9 +57,16 @@ const PROVIDER: Argument = {
 
 const NUMBER: Argument = { what: 'a number', ok: Number.isFinite }
 
-const TEXT_OR_NUMBER: Argument = {
+const VALUE_OR_NUMBER: Argument = {
   what: 'text or a number',
-  ok: (value) => TEXT.ok(value) || NUMBER.ok(value),
+  ok: (value) => VALUE.ok(value) || NUMBER.ok(value),
+}
+
+/** No traffic has another one, so no rule can name it. */
+const PORT: Argument = {
+  what: 'a port, a whole number from 0 to 65535',
+  ok: (value) =>
+    Number.isInteger(value) && Number(value) >= 0 && Number(value) <= 65535,
 }
 
 // For a parameter that takes a few texts only. If a new method has `NAME` there
@@ -66,8 +81,8 @@ const DIRECTION = oneOf(['forward', 'reverse', 'both'])
 const some = (one: string, of = NAME): Argument => ({ ...of, list: true, one })
 
 const ATTRIBUTES = [some('attribute')]
-const PORTS = [some('port', NUMBER)]
-const VALUES = [NAME, some('value', TEXT)]
+const PORTS = [some('port', PORT)]
+const VALUES = [NAME, some('value', VALUE)]
 
 export type Method = Exclude<keyof RuleBuilder, 'validate'>
 
@@ -95,7 +110,7 @@ export const ARGUMENTS: Readonly<Record<Method, readonly Argument[]>> = {
   mustBeSet: ATTRIBUTES,
   denyWhenTrue: ATTRIBUTES,
   denyAcl: [some('ACL')],
-  mustEqual: [NAME, TEXT],
+  mustEqual: [NAME, VALUE],
   mustBeAtLeast: [NAME, NUMBER],
   mustBeAtMost: [NAME, NUMBER],
   denyIamWildcard: [],
@@ -132,11 +147,11 @@ export const ARGUMENTS: Readonly<Record<Method, readonly Argument[]>> = {
     { ...DIRECTION, ok: (v) => v === undefined || DIRECTION.ok(v) },
   ],
   denyIfSharedWith: [NAME, NAME],
-  denyIfReachableAttr: [NAME, NAME, some('value', TEXT_OR_NUMBER)],
+  denyIfReachableAttr: [NAME, NAME, some('value', VALUE_OR_NUMBER)],
 }
 
 /** A wrong value, in a few words. */
-const show = (value: unknown): string => {
+export const show = (value: unknown): string => {
   if (typeof value === 'string') return JSON.stringify(value)
   if (value === null || ['number', 'boolean'].includes(typeof value))
     return String(value)
@@ -148,10 +163,14 @@ const MISSPELLED = 'Is an enum member misspelled, or no longer there?'
 
 const wrong = (value: unknown, what: string): string => {
   if (value === undefined) return `is undefined. ${MISSPELLED}`
-  const problem = `must be ${what} (got ${show(value)})`
-  return typeof value === 'string' && UNDEFINED.test(value)
-    ? `${problem}. ${MISSPELLED}`
-    : problem
+  const got = `(got ${show(value)})`
+  if (typeof value !== 'string' || !UNDEFINED.test(value))
+    return `must be ${what} ${got}`
+  // Text was asked for, and it is text: the word in it is what is wrong.
+  const problem = what.startsWith('text')
+    ? 'has "undefined" in its text'
+    : `must be ${what}`
+  return `${problem} ${got}. ${MISSPELLED}`
 }
 
 /** What is wrong with the arguments `given` to `method`. */
@@ -178,4 +197,35 @@ export function argumentProblems(
       ? []
       : [`.${method}(): argument ${i + 1} ${wrong(given[i], what)}`],
   )
+}
+
+/** What a rule has one of: a second call replaces what the first one gave. */
+const SETTINGS: readonly Method[] = [
+  'resource',
+  'allResources',
+  'id',
+  'environment',
+  'providerAlias',
+  'region',
+  'onViolation',
+  'approvers',
+  'message',
+  'rationale',
+]
+
+/** What is wrong with a call of `method` after the calls `before` it. */
+export function repeatProblem(
+  method: Method,
+  before: readonly Method[],
+): string | undefined {
+  if (!SETTINGS.includes(method)) return undefined
+  const lost = 'only the last one would count'
+  if (before.includes(method)) {
+    const list = ARGUMENTS[method].at(-1)?.list
+    return `.${method}() is given twice: ${lost}${list ? '. Give all of them in one call' : ''}`
+  }
+  return (method === 'resource' && before.includes('allResources')) ||
+    (method === 'allResources' && before.includes('resource'))
+    ? `.resource() and .allResources() are both given: ${lost}`
+    : undefined
 }

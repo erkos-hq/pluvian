@@ -289,7 +289,9 @@ Caveats to carry into implementation:
   compile error, and `validate()` refuses the rule for it, as for a
   missing target, message or condition
   (`packages/cli/src/spec/arguments.ts` has what each method takes). This
-  is part of why Layer 6 is non-negotiable even with a loader.
+  is part of why Layer 6 is non-negotiable even with a loader. The list
+  itself is not checked by the loader either: `loadSpec` reports an entry
+  that is not a rule, and `check` refuses a spec with no rules.
 - **Executing the spec = running the org's own code**, authored in the
   org's own private repo — the same trust model that lets v1 defer WASM
   sandboxing (see `05-future-cloud-layer.md`). No sandbox needed for v1.
@@ -433,7 +435,7 @@ export const rule: () => RuleBuilder
 
 // Two stages, split so the OPEN loader decision is isolated:
 export const importSpecModule: (path: string)             => Result<RuleBuilder[], EngineError>  // loader TBD
-export const loadSpec:         (builders: RuleBuilder[])  => Result<Rule[], EngineError>
+export const loadSpec:         (entries: readonly unknown[])  => Result<Rule[], EngineError>
 //   loadSpec folds builder.validate() via combineWithAllErrors →
 //   Err({ kind: 'SpecInvalid', errors }) reporting EVERY bad rule at once (Rule 3)
 ```

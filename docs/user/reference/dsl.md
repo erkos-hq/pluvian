@@ -57,7 +57,14 @@ It refuses:
 - **No value where the method takes a list**, as in `.denyIngress()` or `.region()`. Only `.approvers()` may be empty, which is the same as leaving it out.
 - **More arguments than the method has.**
 - **An effect or a direction that does not exist.**
-- **A name that cannot be one:** empty text, or text with the word `undefined` in it, which is what a misspelled member leaves in `` `aws_db_instance.${…}` ``. This goes for types, attributes, tags, regions and the like. An id may have the word in it, but may not be empty. The same goes for a message and for the reason of `.couldNotEvaluateWhenLeftOut(…)`. The values that a condition compares and the text of `.rationale(…)` may be any text.
+- **A port that does not exist.** A port is a whole number from 0 to 65535. There is no number for "all traffic", and none is needed: a security group rule for all traffic opens every port, so `.denyIngress(Port.SSH)` finds it too.
+- **A name that cannot be one:** empty text, or text with the word `undefined` anywhere in it, which is what a misspelled member leaves in `` `aws_db_instance.${…}` ``. This goes for types, attributes, tags, regions and the like. An id may have the word in it, but may not be empty. The same goes for a message and for the reason of `.couldNotEvaluateWhenLeftOut(…)`. The text of `.rationale(…)` may be any text.
+- **A value to compare that has the word `undefined` next to other text**, as in `undefined@example.com`. Any other text is taken as it is, also empty text and the word alone.
+- **The same setting twice,** as in `.resource(A).resource(B)`, because only the last one would count. A rule has one target (`.resource(…)` or `.allResources()`), and one of each of these: `.id()`, `.environment()`, `.providerAlias()`, `.region()`, `.onViolation()`, `.approvers()`, `.message()` and `.rationale()`. Give all types, regions or approvers in one call: `.resource(A, B)`. Conditions can be repeated.
+- **An entry of `spec` that is not a rule:** a list without its `...` (`cisAws` where `...cisAws` is meant), a misspelled name, or a comma too many.
+- **A `spec` with no rules.** It would pass everything.
+
+There is one exception to "the same setting twice". You can give a rule of a shipped preset its `.id()`, `.message()`, `.rationale()` or `.onViolation()` once more, to report it in your own way. To make a whole preset a warning, write `...cisAws.map((r) => r.onViolation(Effect.Warn))` in the list in place of `...cisAws`.
 
 It does **not** refuse a name that pluvian does not know, as a provider may have a type that the vocabulary does not have yet. So a typo in plain text (`.resource("aws_secuirty_groop")`) matches nothing, and nothing says so. Use the enums.
 

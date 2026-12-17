@@ -84,17 +84,28 @@ const CALLS: {
 const METHODS = Object.keys(CALLS) as Method[]
 
 /** The problems of a rule that is complete, plus this call, as untyped code. */
-const problemsOf = (method: Method, args: readonly unknown[]): string[] => {
-  const b = rule()
-    .resource(AwsResource.DbInstance)
-    .message('m')
-    .mustEqual(AwsAttribute.Protocol, 'HTTPS')
+const problemsOf = (method: Method, args: readonly unknown[]): string[] =>
+  problemsAfter([method, args])
+
+type Call = readonly [Method, readonly unknown[]]
+
+/** A complete rule with these calls: one of them may set the target or message. */
+const ruleWith = (calls: readonly Call[]): RuleBuilder => {
+  const sets = calls.map(([method]) => method)
+  const b = rule().mustEqual(AwsAttribute.Protocol, 'HTTPS')
+  if (!sets.includes('resource') && !sets.includes('allResources'))
+    b.resource(AwsResource.DbInstance)
+  if (!sets.includes('message')) b.message('m')
   const untyped = b as unknown as Record<
     Method,
     (...args: readonly unknown[]) => unknown
   >
-  untyped[method](...args)
-  const r = b.validate(0)
+  for (const [method, args] of calls) untyped[method](...args)
+  return b
+}
+
+const problemsAfter = (...calls: readonly Call[]): string[] => {
+  const r = ruleWith(calls).validate(0)
   return r.ok ? [] : r.error.map((e) => e.problem)
 }
 
@@ -155,11 +166,13 @@ describe('the arguments of every method of the builder', () => {
               ? 'text or a number'
               : method === 'denyFloatingProviderVersion'
                 ? 'a name as in required_providers, such as "aws"'
-                : typeof good === 'number'
-                  ? 'a number'
-                  : nth >= (FREE[method] ?? Infinity)
-                    ? 'text'
-                    : 'a name'
+                : method === 'denyIngress' || method === 'denyEgress'
+                  ? 'a port, a whole number from 0 to 65535'
+                  : typeof good === 'number'
+                    ? 'a number'
+                    : nth >= (FREE[method] ?? Infinity)
+                      ? 'text'
+                      : 'a name'
       return { method, nth, good, what }
     }),
   )
@@ -198,11 +211,13 @@ describe('the arguments of every method of the builder', () => {
         [null, 'null'],
         [true, 'true'],
         [[p.good], 'a list'],
+        [['undefined_x'], 'a list'],
         [{ good: p.good }, 'an object'],
         [NaN, 'NaN'],
         [() => p.good, 'a function'],
       ]
-      if (p.what === 'a number') wrong.push(['22', '"22"'])
+      if (typeof p.good === 'number' && p.what !== 'text or a number')
+        wrong.push(['22', '"22"'])
       else if (p.what !== 'text or a number') wrong.push([5, '5'])
       for (const [value, got] of wrong)
         refuses(p, value, `must be ${p.what} (got ${got})`)
@@ -265,24 +280,134 @@ describe('a name put together from the vocabulary', () => {
     'aws_undefined',
     'undefined_enabled',
     'org:undefined',
+    'xundefined',
+    'undefined2',
+    'undefinedundefined',
   ])('%s is refused: a member of it is undefined', (name) => {
     expect(problemsOf('denyInsensitiveSecretOutput', [name])).toEqual([
       `.denyInsensitiveSecretOutput(): argument 1 must be a name (got "${name}"). ${MISSPELLED}`,
     ])
   })
 
-  it('a word that only contains it is another word', () => {
-    expect(problemsOf('mustHaveTags', ['undefinedness'])).toEqual([])
-  })
-
   it('an id may have the word in it', () => {
     expect(problemsOf('id', ['no-undefined-tags'])).toEqual([])
   })
 
-  it('a compared value is taken as it is', () => {
+  it('a compared value that is empty, or only the word, is taken as it is', () => {
     expect(
       problemsOf('denyValue', [AwsAttribute.Protocol, '', 'undefined']),
     ).toEqual([])
+  })
+
+  it.each([
+    ['mustEqual', 2],
+    ['listContains', 3],
+    ['listMustInclude', 2],
+    ['denyValue', 2],
+    ['mustBeOneOf', 3],
+    ['denyIfReachableAttr', 4],
+  ] as [Method, number][])(
+    '.%s() refuses a compared value with the word next to other text',
+    (method, nth) => {
+      for (const text of ['undefined@example.com', 'xundefined']) {
+        const args: unknown[] = [...CALLS[method]]
+        args[nth - 1] = text
+        expect(problemsOf(method, args)).toEqual([
+          `.${method}(): argument ${nth} has "undefined" in its text (got "${text}"). ${MISSPELLED}`,
+        ])
+      }
+    },
+  )
+
+  it('what is only printed may have the word in it', () => {
+    expect(problemsOf('message', ['no undefined tags'])).toEqual([])
+    expect(problemsOf('rationale', ['no undefined tags'])).toEqual([])
+    expect(
+      problemsOf('couldNotEvaluateWhenLeftOut', ['undefined before 5.0']),
+    ).toEqual([])
+  })
+})
+
+describe('a port', () => {
+  it.each(['denyIngress', 'denyEgress'] as const)(
+    '.%s() takes the ones that exist, 0 and 65535 too',
+    (method) => {
+      expect(problemsOf(method, [0, 8080, 65535])).toEqual([])
+    },
+  )
+
+  it.each([-1, 65536, 70000, 22.5, Infinity])('%d is refused', (port) => {
+    for (const method of ['denyIngress', 'denyEgress'] as const)
+      expect(problemsOf(method, [Port.SSH, port])).toEqual([
+        `.${method}(): argument 2 must be a port, a whole number from 0 to 65535 (got ${port})`,
+      ])
+  })
+
+  it('any other number may be less than 0, or not whole', () => {
+    expect(problemsOf('mustBeAtLeast', ['min', -1])).toEqual([])
+    expect(problemsOf('mustBeAtMost', ['max', 0.5])).toEqual([])
+  })
+})
+
+describe('what a rule can have only one of', () => {
+  // Found by what they do, so that a new method is not forgotten: they add no
+  // condition. The reason for a left-out value belongs to a condition.
+  const SETTINGS = METHODS.filter((method) => {
+    const r = ruleWith([[method, CALLS[method]]]).validate(0)
+    if (!r.ok) throw new Error(`.${method}()`)
+    return (
+      r.value.conditions.length === 1 &&
+      method !== 'couldNotEvaluateWhenLeftOut'
+    )
+  })
+
+  it('is its target, its filters, its effect and its texts', () => {
+    expect(SETTINGS).toEqual([
+      'resource',
+      'allResources',
+      'id',
+      'environment',
+      'providerAlias',
+      'region',
+      'onViolation',
+      'approvers',
+      'message',
+      'rationale',
+    ])
+  })
+
+  it.each(SETTINGS)('.%s() is refused when it is given again', (method) => {
+    const call: Call = [method, CALLS[method]]
+    const problem = `.${method}() is given twice: only the last one would count${
+      LISTS.includes(method) ? '. Give all of them in one call' : ''
+    }`
+    expect(problemsAfter(call, call)).toEqual([problem])
+    expect(problemsAfter(call, call, call)).toEqual([problem])
+  })
+
+  it('a target is one of the two', () => {
+    const both =
+      '.resource() and .allResources() are both given: only the last one would count'
+    const resource: Call = ['resource', [AwsResource.S3Bucket]]
+    const all: Call = ['allResources', []]
+    expect(problemsAfter(resource, all)).toEqual([both])
+    expect(problemsAfter(all, resource)).toEqual([both])
+  })
+
+  it('is refused on each check, also if the rule itself is kept', () => {
+    const call: Call = ['environment', [Environment.Production]]
+    const b = ruleWith([call, call])
+    const first = b.validate(0)
+    expect(first.ok).toBe(false)
+    expect(b.validate(0)).toEqual(first)
+  })
+
+  it('a condition may be given again', () => {
+    for (const method of METHODS.filter((m) => !SETTINGS.includes(m)))
+      if (method !== 'couldNotEvaluateWhenLeftOut')
+        expect(
+          problemsAfter([method, CALLS[method]], [method, CALLS[method]]),
+        ).toEqual([])
   })
 })
 

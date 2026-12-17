@@ -75,6 +75,47 @@ describe('loadSpec', () => {
       },
     })
   })
+
+  const ssh = () =>
+    rule()
+      .resource(AwsResource.SecurityGroup)
+      .denyIngress(Port.SSH)
+      .message('m')
+
+  const NOTHING =
+    'is undefined, not a rule. Is a name misspelled, or a comma too many?'
+
+  it.each([
+    ['a list', [ssh()], 'is a list, not a rule. Is "..." missing?'],
+    ['undefined', undefined, NOTHING],
+    ['null', null, 'is not a rule (got null)'],
+    ['an object', { id: 'x' }, 'is not a rule (got an object)'],
+    ['a function', rule, 'is not a rule (got a function)'],
+    ['a number', 5, 'is not a rule (got 5)'],
+    ['text', 'no ssh', 'is not a rule (got "no ssh")'],
+  ])('names an entry that is %s, not a rule', (_, entry, problem) => {
+    expect(loadSpec([ssh(), entry, ssh()])).toEqual({
+      ok: false,
+      error: { kind: 'SpecInvalid', errors: [{ ruleIndex: 1, problem }] },
+    })
+  })
+
+  it('names an entry that is left out by a comma too many', () => {
+    expect(loadSpec([ssh(), , ssh()])).toEqual({
+      ok: false,
+      error: {
+        kind: 'SpecInvalid',
+        errors: [{ ruleIndex: 1, problem: NOTHING }],
+      },
+    })
+  })
+
+  it('reports what is not a rule with the problems of the rules', () => {
+    const r = loadSpec([undefined, ssh().id('Not Valid'), [ssh()]])
+    expect(r.ok).toBe(false)
+    if (!r.ok && r.error.kind === 'SpecInvalid')
+      expect(r.error.errors.map((e) => e.ruleIndex)).toEqual([0, 1, 2])
+  })
 })
 
 describe('importSpecModule', () => {
@@ -260,6 +301,40 @@ describe('importSpecModule', () => {
         message: 'second',
         approvers: ['sre', 'platform-team'],
       })
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // Node's own loader keeps a `.cjs` file, so the rules in it stay the same
+  // objects, and the spec makes its calls on them again.
+  it('takes a rule that Node keeps between two checks in one process', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-spec-'))
+    const specPath = path.join(dir, 'spec.ts')
+    fs.writeFileSync(
+      path.join(dir, 'house.cjs'),
+      'module.exports = { rules: [] }\n',
+    )
+    fs.writeFileSync(
+      specPath,
+      "import { rule, AwsResource, Effect, Environment, Port } from '@erkos/pluvian'\n" +
+        "import { rules } from './house.cjs'\n" +
+        'if (rules.length === 0)\n' +
+        '  rules.push(rule().resource(AwsResource.SecurityGroup).denyIngress(Port.SSH).message("m"))\n' +
+        'export const spec = rules.map((r) =>\n' +
+        '  r.environment(Environment.Production).onViolation(Effect.Warn),\n' +
+        ')\n',
+    )
+    try {
+      let before: unknown
+      for (let time = 0; time < 3; time++) {
+        const r = await importSpecModule(specPath)
+        if (!r.ok) throw new Error(JSON.stringify(r.error))
+        if (time > 0) expect(r.value[0]).toBe(before)
+        before = r.value[0]
+        const loaded = loadSpec(r.value)
+        expect(loaded.ok ? [] : loaded.error).toEqual([])
+      }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

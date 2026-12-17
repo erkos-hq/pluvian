@@ -1,5 +1,5 @@
 import * as path from 'path'
-import { Result, ok } from '../result/result'
+import { Result, ok, err } from '../result/result'
 import { EngineError } from '../result/errors'
 import { readEngineConfig, enforceVersion } from '../version/config'
 import { importSpecModule, loadSpec } from '../spec/load'
@@ -54,8 +54,15 @@ export async function check(
   const { baseDir } = loaded.value
   const { spec, terraform } = loaded.value.config
 
-  const builders = await importSpecModule(path.resolve(baseDir, spec))
+  const specPath = path.resolve(baseDir, spec)
+  const builders = await importSpecModule(specPath)
   if (!builders.ok) return builders
+  if (builders.value.length === 0)
+    return err({
+      kind: 'SpecLoadFailed',
+      path: specPath,
+      detail: 'its `spec` array has no rules, so nothing would be checked',
+    })
 
   const rules = loadSpec(builders.value)
   if (!rules.ok) return rules

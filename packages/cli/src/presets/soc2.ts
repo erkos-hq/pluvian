@@ -9,10 +9,10 @@
  *   import { coreSecurity, soc2 } from '@erkos/pluvian'
  *   export const spec = [...coreSecurity, ...soc2]
  */
-import { rule } from '../spec/rule'
+import { pack, rule } from '../spec/rule'
 import { AwsResource, AwsAttribute } from '../vocabulary'
 
-export const soc2 = [
+export const soc2 = pack([
   // ── Change management (SOC CC8.1) ──────────────────────────────────────
   rule()
     .allResources()
@@ -68,4 +68,4 @@ export const soc2 = [
       'CloudTrail must enable log file validation (SOC CC7.2 — log integrity)',
     )
     .rationale('SOC 2 CC7.2 — detect tampering of audit logs'),
-] as const
+])

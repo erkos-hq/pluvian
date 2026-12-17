@@ -13,7 +13,7 @@ import {
 } from '../vocabulary'
 import { Result, ok, err } from '../result/result'
 import { RuleValidationError } from '../result/errors'
-import { ARGUMENTS, Method, argumentProblems } from './arguments'
+import { ARGUMENTS, Method, argumentProblems, repeatProblem } from './arguments'
 
 export type ResourceTarget =
   | { readonly kind: 'resource'; readonly types: AnyResource[] }
@@ -293,9 +293,11 @@ export class RuleBuilder {
   private _approvers: Approver[] = []
   /** Misuse found while building, reported by `validate()`. */
   private _problems: string[] = []
+  /** The methods called since the last `validate()`. `pack()` takes some out. */
+  private _called: Method[] = []
 
-  // Every method but `validate()` has its arguments checked before it runs, in
-  // one place: none can be without it, and an argument that a method does not
+  // Every method but `validate()` has its call checked before it runs, in one
+  // place: none can be without it, and an argument that a method does not
   // declare is seen.
   static {
     for (const name of Object.keys(ARGUMENTS) as Method[]) {
@@ -303,6 +305,10 @@ export class RuleBuilder {
       Object.defineProperty(this.prototype, name, {
         value: function (this: RuleBuilder, ...args: unknown[]) {
           this._problems.push(...argumentProblems(name, args))
+          const repeat = repeatProblem(name, this._called)
+          if (repeat !== undefined && !this._problems.includes(repeat))
+            this._problems.push(repeat)
+          this._called.push(name)
           return method.apply(this, args)
         },
       })
@@ -838,6 +844,10 @@ export class RuleBuilder {
     const problems: RuleValidationError[] = []
     const fail = (problem: string) =>
       problems.push({ ruleIndex: index, ruleId, problem })
+    // An editor checks again in the same process, and a rule from a file that
+    // Node keeps (`loaderFor`) is the same object then: the spec makes the same
+    // calls on it, which are no second ones. A problem found before stays.
+    this._called = []
 
     const hasTarget =
       this._target &&
@@ -869,3 +879,22 @@ export class RuleBuilder {
 }
 
 export const rule = (): RuleBuilder => new RuleBuilder()
+
+/** What a spec may change in a rule of a pack: how it is reported. */
+const CHANGEABLE: readonly Method[] = [
+  'onViolation',
+  'id',
+  'message',
+  'rationale',
+]
+
+/**
+ * Marks the rules of a pack that pluvian ships, and gives them back. What the
+ * pack itself called does not count against the spec: it may give each of
+ * `CHANGEABLE` once more, as in `cisAws.map((r) => r.onViolation(Effect.Warn))`.
+ */
+export const pack = <const T extends readonly RuleBuilder[]>(rules: T): T => {
+  for (const r of rules)
+    r['_called'] = r['_called'].filter((name) => !CHANGEABLE.includes(name))
+  return rules
+}
