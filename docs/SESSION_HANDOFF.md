@@ -670,7 +670,39 @@ The reasons for each choice are in `docs/DECISIONS.md` (the last two entries of 
 - Windows was not tested: CI runs on Linux, and the local gate ran on macOS.
 
 **Next resume step (STOP after each step for its gate and PR):**
-1. [Opus] The next engine follow-up, agreed with the user: ask them which. It starts with the design decisions, before any code.
+1. ~~[Opus] The next engine follow-up, agreed with the user: ask them which. It starts with the design decisions, before any code.~~ (done — #186, released in 2.7.1, 2026-12-17)
+2. Then the other engine follow-ups, in the order agreed with the user, and N+13's steps 2 to 6, unchanged.
+
+Start with `npm run context` from `packages/cli/`.
+
+## Session N+23 — 2026-12-17 — a large report arrives whole, and 2.7.1 released with it
+
+**Goal:** the next engine follow-up after 2.7.0: a report of more than about 64 KB was cut when another program read it, in all three formats (ROADMAP, "A long report is cut off in a pipe").
+
+**Shipped:**
+- **#186 (`1cc4e12`):**
+  - The CLI waits until stdout and stderr took all of its output, and then ends (`packages/cli/src/cli/output.ts`, `leave` in `src/cli/main.ts`). There is no time limit. A reader that leaves early (`| head`) changes nothing about the exit code.
+  - If stdout cannot take all of it, such as on a full disk, the exit code is 2, with the reason on stderr.
+  - A text waits for the ones before it, on whichever of stdout and stderr, and the approval signal comes after the report.
+- **A new section in the user docs:** "Read the report in another program" in `docs/user/how-to/read-the-output.md`.
+- **#187 (`28be6d9`), tag `v2.7.1`:** released to npm, the VS Code Marketplace and Open VSX (run 49987327635, all seven jobs passed), all three serving 2.7.1, npm as `latest`. Checked on the published package: the violating and clean fixtures, a large report through a pipe in all three formats (2.7.0 cuts each one, 2.7.1 none), `| head`, a file that is full in the middle, the approval line on stdout, the re-run on a pin both ways, the refusal with `PLUVIAN_NO_REEXEC=1`, `update`, and the provenance. The VSIX on Open VSX is the same file as the one on the GitHub release.
+- **Dogfood on `1cc4e12`:** the same findings as on 2.7.0 (455 violations, 2,305 could-not-evaluate).
+
+The reasons for each choice are in `docs/DECISIONS.md` (two entries of 2026-12-17), and what went wrong on the way is in `docs/LESSONS.md` (the entry of 2026-12-17).
+
+**Gotchas:**
+- Print only with `print` / `printError`, and end the process with `leave`, not with `process.exit`. Before writing to a file that a job can point at stdout, wait for `output.written()`. The `pluvian-engine-dev` skill says so too.
+- A program that starts pluvian has to read its output while it runs. One that waits for the end first waits for good if the report is larger than a pipe holds.
+- A byte comparison with 2.7.0 through a pipe shows one other output: the SARIF report of `packages/cli/examples/ai-generated` (96 KB), which 2.7.0 cuts.
+- `tests/integration/whole-output.test.ts` starts the CLI many times on a large project. CI's `test` job took 252 to 467 seconds in the six runs with it, and 195 to 363 in the ten before: about a minute more on average, with a large spread between runners. A single test took 9 seconds at most, and the limit is 30.
+
+**Deferred / open:**
+- The check in VS Code is still not done, for 2.7.1 now: N+20's steps, and the one of N+22 with an older pin, with `erkos.pluvian-vscode@2.7.1`.
+- #185 (Renovate: Prettier 3.10.3) is open and was not looked at.
+- Windows was not tested.
+
+**Next resume step (STOP after each step for its gate and PR):**
+1. [Sonnet] The next engine follow-up, agreed with the user: ask them which. It starts with the design decisions, before any code.
 2. Then the other engine follow-ups, in the order agreed with the user, and N+13's steps 2 to 6, unchanged.
 
 Start with `npm run context` from `packages/cli/`.
