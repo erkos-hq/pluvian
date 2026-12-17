@@ -9,6 +9,56 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.7.1
+
+A fix for large reports. On macOS and Linux, a report of more than about 64 KB was often cut when another program read
+it, in all three formats. Now it arrives whole. On the 26 public repositories that we test each release on, no finding
+changes. No DSL vocabulary is added, and you need not read your spec again. If a program of yours starts pluvian, or if
+a disk can be full in your CI, read **Before you upgrade**.
+
+**The version in `pluvian.json` decides which pluvian the CLI runs.** While it pins an older version, that version
+prints the report, and a large one can still be cut. So raise it to `2.7.1`.
+
+### Fixed — a large report was cut when another program read it
+
+`pluvian check --format json | jq` got the first 65,536 bytes or little more, so `jq` stopped at broken JSON. SARIF and
+the terminal report were cut in the same way, and nothing said so. The exit code was right, and a report that was
+written to a file (`> pluvian.sarif`) was whole, unless the disk was full.
+
+pluvian ended before the other program had taken all of the report. Now it waits for that, however slow the other
+program is. If that program stops reading early, as `head` does, pluvian still ends with the exit code of the check.
+
+### Fixed — a report that could not be written was not an error
+
+If the disk was full, the file had a part of the report, and nothing said so. A check without `block` violations ended
+with 0. Now pluvian ends with exit code 2, and says why:
+
+```text
+✗ cannot write all of the output: ENOSPC: no space left on device, write
+```
+
+### Fixed — the approval signal could be inside a line of the report
+
+With `PLUVIAN_ENV_FILE=/dev/stdout`, the line `PLUVIAN_REQUIRES_APPROVAL=…` goes into the same pipe as the report. With a
+large report, it could land in the middle of a line, so a job that looks for it at the start of one did not find it. Now
+it comes after the report, on a line of its own.
+
+### Docs
+
+[Read the report in another program](https://github.com/erkos-hq/pluvian/blob/main/docs/user/how-to/read-the-output.md#read-the-report-in-another-program)
+is a new section: how to use a pipe in CI so that a violation still fails the job, and what a program that starts
+pluvian has to do.
+
+**Before you upgrade:**
+
+- **Run `npx @erkos/pluvian@2.7.1 update`** in the project's folder, and then `npx @erkos/pluvian@2 check`.
+- **A program that starts pluvian has to read its output while it runs,** stdout and stderr both. If it first waits for
+  pluvian to end, and reads only then, it now waits for good if the report is larger than about 64 KB. Up to 2.7.0, it
+  got a cut report. In Python, for example, use `communicate()`, and not `wait()` before `read()`.
+- **A job whose disk is full can fail now,** with exit code 2. Up to 2.7.0, it ended with 0 if there were no `block`
+  violations.
+- **A program that reads the report can find more in it,** as the end is no longer missing.
+
 ## 2.7.0
 
 A new command, `pluvian update`, raises the version in `pluvian.json`. `init` now says what it did not do, and how you
