@@ -56,6 +56,16 @@ import {
 } from './expression'
 import { lineFinder, LineFinder } from './block-lines'
 import { objectKeys } from './object-keys'
+import {
+  joinReasons,
+  MAX_TEXT,
+  NAMES,
+  nothingSaid,
+  SAID,
+  saidIn,
+  whyOfText,
+  whyUnknown,
+} from './why-unknown'
 
 /** hcl2json emits `{ resource: { type: { name: [block, ...] } } }`. */
 export interface Hcl2JsonRoot {
@@ -71,6 +81,8 @@ export interface Hcl2JsonRoot {
   /** `data "aws_ami" "x" {}` → `{ aws_ami: { x: [{ … }] } }` (same shape as
    *  `resource`, under the `data` key). Normalized with type `data.<t>`. */
   data?: Record<string, Record<string, unknown[]>>
+  /** `check "x" { data "http" "y" {} }` → `{ x: [{ data: { http: { y: … } } }] }`. */
+  check?: Record<string, unknown>
   /** `terraform { required_version = …; required_providers { … } }` →
    *  `[{ required_version, required_providers: [{ <name>: { source, version } }] }]`. */
   terraform?: unknown[]
@@ -692,6 +704,21 @@ function resolveValue(
   return toValue(raw)
 }
 
+/** What `raw` is, and why it is not known if it is not (`why-unknown.ts`). */
+function explained(
+  raw: unknown,
+  scope: Scope,
+  value: NormalizedValue,
+): NormalizedValue {
+  if (value.kind === 'literal') return value
+  const because = whyUnknown(raw, scope)
+  return because === undefined ? value : { ...value, because }
+}
+
+/** A value that a finding can be about: `resolveValue`, `explained`. */
+const valueOf = (raw: unknown, scope: Scope): NormalizedValue =>
+  explained(raw, scope, resolveValue(raw, scope))
+
 /**
  * Resolve a list of raw cidr/source-range or port values to `NormalizedValue[]`,
  * spreading any list-yielding result (a whole-list ref or a `concat`/`toset`/
@@ -718,7 +745,7 @@ function resolveCidrList(
       // value that holds the whole list: no rule would find an address in it.
       list = listIn(value)
       if (!list) {
-        out.push(value)
+        out.push(explained(raw, scope, value))
         continue
       }
     }
@@ -728,9 +755,17 @@ function resolveCidrList(
         strict && canBeCallers(c, scope)
           ? toValue(c)
           : resolveValue(c, scope, undefined, strict)
-      // `flatten(local.lists)`: an entry can be a list again. Not known.
+      // `flatten(local.lists)`: an entry can be a list again. Not known. Only
+      // in a root is it certain that the list is written there. An entry that
+      // is a list or a map has no name: then that of the whole.
       out.push(
-        listIn(value) ? { kind: 'unresolved', expr: String(raw) } : value,
+        listIn(value)
+          ? explained(raw, scope, { kind: 'unresolved', expr: String(raw) })
+          : explained(
+              scope.has(ROOT_SCOPE) && typeof c === 'string' ? c : raw,
+              scope,
+              value,
+            ),
       )
     }
   }
@@ -941,26 +976,37 @@ export function resolveListExpr(
 
 export { RESERVED_UNKNOWN_VARIABLE }
 
+/** Add the address of each block of `{ <type>: { <name>: … } }`. */
+function addAddresses(to: Set<string>, prefix: string, byType: unknown): void {
+  for (const [type, byName] of Object.entries(asObject(byType)))
+    for (const name of Object.keys(asObject(byName)))
+      to.add(`${prefix}${type}.${name}`)
+}
+
 /**
  * Collect `variable` defaults and `locals` from all parsed files, and which
  * resources and data sources the module declares (`unwritten.ts`).
  */
 export function buildScope(roots: Hcl2JsonRoot[]): Scope {
   const scope: Scope = new Map()
-  // Both shared by the copies made per instance, never copied entry by entry.
+  // Shared by the copies made per instance, never copied entry by entry.
   scope.set(MEMO, new Map())
+  scope.set(SAID, nothingSaid())
   const declarations = new Set<string>()
   scope.set(DECLARED, declarations)
+  const names = new Set<string>()
+  scope.set(NAMES, names)
   for (const root of roots) {
-    for (const [kind, prefix] of [
-      ['resource', ''],
-      ['data', 'data.'],
-    ] as const)
-      for (const [type, byName] of Object.entries(asObject(root[kind])))
-        for (const name of Object.keys(asObject(byName)))
-          declarations.add(`${prefix}${type}.${name}`)
+    addAddresses(declarations, '', root.resource)
+    addAddresses(declarations, 'data.', root.data)
+    for (const name of Object.keys(root.module ?? {}))
+      names.add(`module.${name}`)
+    for (const blocks of Object.values(asObject(root.check)))
+      for (const check of Array.isArray(blocks) ? blocks : [])
+        addAddresses(names, 'data.', asObject(check).data)
     for (const [name, blocks] of Object.entries(root.variable ?? {})) {
       if (name === RESERVED_UNKNOWN_VARIABLE) continue
+      names.add(`var.${name}`)
       const b = asObject(Array.isArray(blocks) ? blocks[0] : undefined)
       if ('default' in b) scope.set(`var.${name}`, b.default)
     }
@@ -1116,7 +1162,7 @@ const valuesIn = (
   )
 
 const strictly = (raw: unknown, scope: Scope): NormalizedValue =>
-  resolveValue(raw, scope, undefined, true)
+  explained(raw, scope, resolveValue(raw, scope, undefined, true))
 
 /** The protocol of a rule, in the argument `name`, if that is there. */
 const protocolIn = (
@@ -1151,8 +1197,8 @@ const mapIngressObj = (
   o: Record<string, unknown>,
   scope: Scope,
 ): IngressRule => ({
-  fromPort: resolveValue(o.from_port, scope),
-  toPort: resolveValue(o.to_port, scope),
+  fromPort: valueOf(o.from_port, scope),
+  toPort: valueOf(o.to_port, scope),
   cidrBlocks: valuesIn(o, ['cidr_blocks', 'ipv6_cidr_blocks'], scope),
   ...protocolIn(o, 'protocol', scope),
 })
@@ -1525,8 +1571,8 @@ const ruleResource = (
 ): IngressRule[] => [
   withSource(
     {
-      fromPort: resolveValue(block.from_port, scope),
-      toPort: resolveValue(block.to_port, scope),
+      fromPort: valueOf(block.from_port, scope),
+      toPort: valueOf(block.to_port, scope),
       cidrBlocks: valuesIn(block, ['cidr_ipv4', 'cidr_ipv6'], scope),
       ...protocolIn(block, 'ip_protocol', scope),
     },
@@ -2029,21 +2075,109 @@ function tagsOf(
   scope: Scope,
   pd?: ProviderDefaults,
 ): TagsInfo {
-  const r = tagKeys(block?.[tagField(type)], scope)
+  const raw = block?.[tagField(type)]
+  const r = tagKeys(raw, scope)
+  const why = () => {
+    const because = whyTagsUnknown(raw, scope)
+    return because === undefined ? {} : { because }
+  }
   const pdKeys = pd?.tagKeys ?? []
   if (r === null) {
     // Resource tags unresolvable — but provider defaults may still supply
     // the required key(s). Upgrade to `partial` with the proven-present
     // provider keys (absence is NOT provable → honest degradation preserved).
     return pdKeys.length > 0
-      ? { kind: 'partial', keys: pdKeys }
-      : { kind: 'unresolved' }
+      ? { kind: 'partial', keys: pdKeys, ...why() }
+      : { kind: 'unresolved', ...why() }
   }
   const keys = pdKeys.length > 0 ? [...new Set([...r.keys, ...pdKeys])] : r.keys
   if (r.complete) return { kind: 'resolved', keys }
   return r.unknownPrefixes === undefined
-    ? { kind: 'partial', keys }
-    : { kind: 'partial', keys, unknownPrefixes: r.unknownPrefixes }
+    ? { kind: 'partial', keys, ...why() }
+    : { kind: 'partial', keys, unknownPrefixes: r.unknownPrefixes, ...why() }
+}
+
+/** The arguments, if a text is a `merge` and nothing more. Most are none, and can
+ *  be long: those are not read. */
+function mergeArgs(text: string, scope: Scope): readonly string[] | null {
+  if (text.length > MAX_TEXT || !/^\s*\$\{\s*merge\b/.test(text)) return null
+  const said = saidIn(scope).merged
+  const had = said.get(text)
+  if (had !== undefined) return had
+  const args = callArgs(expressionIn(text)?.code ?? '', 'merge')
+  said.set(text, args)
+  return args
+}
+
+/** A longer row of locals is not followed to its end: the stack would be full. */
+const MAX_ROW = 500
+/** A text with more `merge` calls is not read: each is read again for the one that
+ *  it is in. */
+const MAX_CALLS = 20
+
+/**
+ * Whether pluvian knows every key of an argument of a `merge`: what
+ * `resolveMergeArg` says in `complete`, without the maps, which can be large and
+ * of which each has all of those that it is made from. Also yes where it stops
+ * reading, and for a row of `merge` calls that is too long for `resolveMergeArg`:
+ * then nothing is said of the argument.
+ */
+function keysKnown(arg: string, scope: Scope, depth = MAX_ROW): boolean {
+  const said = saidIn(scope).keysKnown
+  const had = said.get(arg)
+  if (had !== undefined || depth === 0) return had ?? true
+  said.set(arg, false) // What a local in a circle finds of itself.
+  const every = (args: readonly string[] | null): boolean =>
+    !!args?.every((a) => keysKnown(a, scope, depth - 1))
+  const known = (): boolean => {
+    if (arg[0] === '{') return objectKeys(arg)?.unknown.length === 0
+    const ref = ARG_REF.exec(arg)
+    if (!ref) {
+      if (!arg.startsWith('merge')) return false
+      if (arg.length > MAX_TEXT) return true
+      if ([...arg.matchAll(/\bmerge\s*\(/g)].length > MAX_CALLS) return true
+      return every(callArgs(arg, 'merge'))
+    }
+    const key = `${ref[1]}.${ref[2]}`
+    const held = scope.get(key)
+    if (typeof held === 'string') {
+      const inner = /^\$\{([^{].*)\}$/s.exec(held)?.[1]?.trim()
+      return every(inner ? [inner] : null)
+    }
+    if (held === undefined) return scope.has(key)
+    return held !== null && typeof held === 'object' && !Array.isArray(held)
+  }
+  const answer = known()
+  said.set(arg, answer)
+  return answer
+}
+
+/**
+ * Why a map of tags may have other keys than those that are known: of a `merge`,
+ * what its arguments say of which not every key is known.
+ */
+function whyTagsUnknown(map: unknown, scope: Scope): string | undefined {
+  const reasons = new Set<string>()
+  // Each text once: many calls can share a local that is a `merge` itself.
+  const seen = new Set<string>()
+  const read = (raw: unknown, via: string, depth: number): void => {
+    const answer = whyOfText(raw, scope)
+    if (!answer) return
+    const through = via || answer.through
+    const args = depth > 0 ? mergeArgs(answer.text, scope) : null
+    if (args === null) reasons.add(answer.why + through)
+    for (const arg of args ?? []) {
+      if (seen.has(arg)) continue
+      seen.add(arg)
+      if (keysKnown(arg, scope)) continue
+      if (arg.startsWith('{'))
+        reasons.add('a key that pluvian does not work out')
+      else read(`\${${arg}}`, through, depth - 1)
+    }
+  }
+  read(map, '', 8)
+  // None: locals in a circle, or `merge` calls that are too many or too long.
+  return joinReasons(reasons) ?? whyUnknown(map, scope)
 }
 
 /**
@@ -2231,7 +2365,7 @@ function collectNestedBlocks(
 
 /** A resource attribute's value, marked when it is shown not written (`unwritten.ts`). */
 function attributeValue(raw: unknown, scope: Scope): NormalizedValue {
-  const v = resolveValue(raw, scope)
+  const v = valueOf(raw, scope)
   return v.kind === 'unresolved' && isUnwritten(raw, scope)
     ? { ...v, notWritten: true }
     : v
@@ -2260,7 +2394,12 @@ function collect(
     } else if (Array.isArray(v)) {
       out.lists[key] = {
         kind: 'resolved',
-        items: v.map((x) => attributeValue(x, scope)),
+        // What `ignore_changes` names are attributes, and no references.
+        items: v.map((x) =>
+          key === 'lifecycle.ignore_changes'
+            ? resolveValue(x, scope)
+            : attributeValue(x, scope),
+        ),
       }
     } else if (typeof v !== 'object') {
       // A scalar-typed raw value (string/number/boolean). Usually resolves to
@@ -2894,7 +3033,7 @@ const withoutCallersText = (scope: Scope): Scope =>
       ([name, value]) =>
         !name.startsWith('var.') || !isInterpolated(JSON.stringify(value)),
     ),
-  )
+  ).set(SAID, nothingSaid())
 
 /** Whether hcl2json gives a block here, or a list with one. */
 const hasBlock = (v: unknown): boolean =>

@@ -35,7 +35,7 @@ describe('normalize — scalar attributes', () => {
   })
 
   it('marks interpolated attributes as unresolved', () => {
-    expect(d?.attributes.multi_az).toEqual({
+    expect(d?.attributes.multi_az).toMatchObject({
       kind: 'unresolved',
       expr: '${var.multi_az}',
     })

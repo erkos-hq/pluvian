@@ -46,7 +46,7 @@ import {
   type ForEachElement,
   type Scope,
 } from './normalize'
-import { argumentVerdict, isUnwritten } from './unwritten'
+import { argumentVerdict, isUnwritten, SOLE_SCOPE_REF } from './unwritten'
 import {
   argumentFromOutside,
   ELEMENT_FROM_OUTSIDE,
@@ -69,8 +69,6 @@ const UNKNOWN_KEY = `var.${RESERVED_UNKNOWN_VARIABLE}`
 const EACH_REF = /(?<!\$)\$\{\s*each\.(key|value)(?:\.([A-Za-z0-9_-]+))?\s*\}/g
 /** The same reference as the whole value. */
 const EACH_REF_WHOLE = /^\$\{\s*each\.(key|value)(?:\.([A-Za-z0-9_-]+))?\s*\}$/
-/** A sole `var.x` / `local.y` reference — the forms whose meaning depends on the scope. */
-const SOLE_SCOPE_REF = /^\$\{\s*(?:var|local)\.[A-Za-z0-9_-]+\s*\}$/
 
 /**
  * The largest value one argument may expand to, counting every scalar, list

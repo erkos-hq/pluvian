@@ -46,6 +46,9 @@ export type NormalizedValue =
        * from those. Set on resource attributes; `denyLiteral` passes only these.
        */
       readonly notWritten?: true
+      /** Why it is not known, as a finding says it (`why-unknown.ts`). Not for
+       *  every value: the parts of a policy have none. */
+      readonly because?: string
     }
 
 export interface IngressRule {
@@ -79,8 +82,9 @@ export type TagsInfo =
       readonly kind: 'partial'
       readonly keys: string[]
       readonly unknownPrefixes?: readonly string[]
+      readonly because?: string
     }
-  | { readonly kind: 'unresolved' }
+  | { readonly kind: 'unresolved'; readonly because?: string }
 
 /** A value that is not known, with the text of its expression. */
 export type Unresolved = Extract<NormalizedValue, { kind: 'unresolved' }>

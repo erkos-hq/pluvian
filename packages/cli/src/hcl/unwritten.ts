@@ -34,6 +34,13 @@ import type { Scope } from './normalize'
  */
 export const RESERVED_UNKNOWN_VARIABLE = '__pluvian_unknown_module_argument__'
 
+/**
+ * A sole `var.x` / `local.y` reference — the forms whose meaning depends on the
+ * scope. A module call never passes one on (`call-args.ts`): in a module, such a
+ * text is its own.
+ */
+export const SOLE_SCOPE_REF = /^\$\{\s*(?:var|local)\.[A-Za-z0-9_-]+\s*\}$/
+
 // Scope keys pluvian adds. A `:` cannot appear in a Terraform reference, so
 // none of them can be named by one.
 
@@ -47,7 +54,7 @@ export const ROOT_SCOPE = 'pluvian:root'
  */
 export const DECLARED = 'pluvian:declared'
 
-function isDeclared(scope: Scope, address: string): boolean {
+export function isDeclared(scope: Scope, address: string): boolean {
   const set = scope.get(DECLARED)
   return set instanceof Set && set.has(address)
 }

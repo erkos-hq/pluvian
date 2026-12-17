@@ -231,7 +231,7 @@ describe('normalize — resource for_each per-element expansion', () => {
     const res = normalize(parsed, 'main.tf', raw, scope)
     expect(res).toHaveLength(1)
     expect(res[0]?.instanceKey).toBeUndefined()
-    expect(res[0]?.attributes.bucket).toEqual({
+    expect(res[0]?.attributes.bucket).toMatchObject({
       kind: 'unresolved',
       expr: '${each.value}',
     })
@@ -306,7 +306,7 @@ describe('normalize — resource for_each per-element expansion', () => {
       const res = normalize(parsed, 'main.tf', raw, scope)
       expect(res).toHaveLength(1)
       expect(res[0]?.instanceKey).toBeUndefined()
-      expect(res[0]?.attributes.bucket).toEqual({
+      expect(res[0]?.attributes.bucket).toMatchObject({
         kind: 'unresolved',
         expr: '${count.index}',
       })
@@ -408,7 +408,7 @@ describe('normalize — resource for_each per-element expansion', () => {
         },
       }
       const res = normalize(parsed, 'main.tf', raw)
-      expect(res[0]?.attributes.bucket).toEqual({
+      expect(res[0]?.attributes.bucket).toMatchObject({
         kind: 'unresolved',
         expr: '${each.value.missing}',
       })
@@ -430,7 +430,7 @@ describe('normalize — resource for_each per-element expansion', () => {
         },
       }
       const res = normalize(parsed, 'main.tf', raw)
-      expect(res[0]?.attributes.bucket).toEqual({
+      expect(res[0]?.attributes.bucket).toMatchObject({
         kind: 'unresolved',
         expr: '${each.value.port}',
       })

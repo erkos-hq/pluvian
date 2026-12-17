@@ -106,6 +106,19 @@ describe('renderSarif — SARIF 2.1.0 output', () => {
     expect(driver.informationUri).toBe('https://example/pluvian')
   })
 
+  it('says what is behind a value that is not known', () => {
+    const text = (detail?: string) => {
+      const gap = { ...full.couldNotEvaluate[0]!, ...(detail && { detail }) }
+      const report = { ...full, violations: [], couldNotEvaluate: [gap] }
+      const doc = JSON.parse(renderSarif(report, TOOL)) as SarifDoc
+      return doc.runs[0]!.results[0]!.message.text
+    }
+    expect(text('var.tags has no value in the project')).toBe(
+      'could not evaluate: tags unresolved: var.tags has no value in the project',
+    )
+    expect(text()).toBe('could not evaluate: tags unresolved')
+  })
+
   it('deduplicates rules by id (one entry per unique ruleId)', () => {
     const rules = sarif().runs[0]!.tool.driver.rules
     const ids = rules.map((r) => r.id).sort()

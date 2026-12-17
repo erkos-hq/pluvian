@@ -26,6 +26,10 @@ export const findTfFiles = (dir: string): string[] =>
     .filter(isTfEntry)
     .map((e) => path.join(dir, e.name))
 
+/** Whether OpenTofu would read files in a folder that pluvian does not read. */
+export const hasTofuFiles = (dir: string): boolean =>
+  fs.readdirSync(dir).some((name) => /\.tofu(?:\.json)?$/.test(name))
+
 /** Terraform puts what such a file says over what the other files say. */
 export const isOverrideFile = (name: string): boolean =>
   /(?:^|_)override\.tf(?:\.json)?$/.test(name)

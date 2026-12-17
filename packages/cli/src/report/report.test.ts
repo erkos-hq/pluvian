@@ -132,6 +132,39 @@ describe('report', () => {
     expect(out).toMatch(/could not be evaluated/)
   })
 
+  it('renderTerminal says what is behind an unknown value, as text', () => {
+    const ESC = String.fromCodePoint(0x1b)
+    const unknown = (detail?: string): CheckReport => ({
+      ...empty,
+      couldNotEvaluate: [
+        {
+          ruleId: 'no-ssh',
+          resource: 'aws_security_group.a',
+          file: 'main.tf',
+          line: 1,
+          reason: 'CIDR not resolvable',
+          ...(detail && { detail }),
+        },
+      ],
+    })
+    const first =
+      '? aws_security_group.a  (main.tf:1): CIDR not resolvable (no-ssh)'
+    expect(
+      renderTerminal(unknown(`var.cidrs has no value${ESC}[2J`)).split('\n'),
+    ).toEqual([
+      '── COULD NOT EVALUATE ──',
+      first,
+      expect.stringMatching(/^ {4}var\.cidrs has no value[^\u001b]*$/),
+      '',
+      expect.anything(),
+    ])
+    expect(renderTerminal(unknown()).split('\n').slice(0, 3)).toEqual([
+      '── COULD NOT EVALUATE ──',
+      first,
+      '',
+    ])
+  })
+
   // #21: the JSON output schema is FROZEN for 1.0. This test pins the exact
   // top-level shape + per-entry fields so an accidental breaking change
   // (removed/renamed field) fails the build. Additive fields are OK (consumers
@@ -205,6 +238,14 @@ describe('report', () => {
         'resource',
         'ruleId',
       ])
+    })
+
+    it('a could-not-evaluate entry carries `detail` only if there is one', () => {
+      const withDetail = { ...full.couldNotEvaluate[0]!, detail: 'var.tags' }
+      const { couldNotEvaluate } = JSON.parse(
+        renderJson({ ...full, couldNotEvaluate: [withDetail] }),
+      ) as Record<string, unknown>
+      expect(couldNotEvaluate).toEqual([withDetail])
     })
 
     it('requiresApproval is derived and present', () => {

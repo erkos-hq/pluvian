@@ -152,7 +152,8 @@ export function mapReport(
       const file = physicalFile(u.file)
       const message =
         `${inert(u.reason, BODY_MAX)} ` +
-        `(could not evaluate — rule ${oneLine(u.ruleId, 100)})`
+        `(could not evaluate — rule ${oneLine(u.ruleId, 100)})` +
+        (u.detail ? `\n${oneLine(u.detail, 1000)}` : '')
       if (file === PROJECT_FILE) {
         projectLevel.push(message)
         continue

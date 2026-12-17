@@ -47,22 +47,44 @@ If pluvian cannot read one of these files, the check stops with an error. This h
 
 ## How to read a could-not-evaluate finding
 
-Each entry names the rule, the resource, and the _reason_:
+Each entry names the rule, the resource, and the _reason_. Since 2.8.0, a line below it says which value is missing:
 
 ```
 ── COULD NOT EVALUATE ──
-? aws_s3_bucket.data  (terraform/main.tf:2): tags is an unresolved reference (require-org-tags)
+? aws_s3_bucket.data  (terraform/main.tf:2): tags are an unresolved reference (require-org-tags)
+    var.common_tags has no value in the project
 ```
 
-That tells you: _the `require-org-tags` rule couldn't decide on `aws_s3_bucket.data` because its `tags` value is an unresolved reference._ Now you know exactly what to look at.
+That tells you: _the `require-org-tags` rule couldn't decide on `aws_s3_bucket.data`, because its tags come from `var.common_tags`, and nothing in the project sets that variable._
+
+| The line says                                                      | What it means                                                                                                                                                                                                    |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `var.x has no value in the project`                                | The variable is there, without a default, and [no file that pluvian reads](#where-the-value-of-a-variable-comes-from) sets it.                                                                                   |
+| `var.x is null in the project`                                     | Its value is `null`.                                                                                                                                                                                             |
+| `var.x is not declared in this folder`                             | No file in the folder has anything of that name. **This is most often a typing mistake**, and Terraform would stop at it. It is none if a tool such as Terragrunt writes the missing file before Terraform runs. |
+| `the call of this module gives var.x no value that pluvian knows`  | The resource is in a module. Look at the `module` block that calls it: what it passes as `x` is not known.                                                                                                       |
+| `the call of this module gives a value that pluvian does not know` | The same, for one value in a list or map that the `module` block passes.                                                                                                                                         |
+| `pluvian does not know the value of aws_vpc.main.cidr_block`       | pluvian cannot work out this value: one that Terraform only knows after the apply, an element of a `for_each` that is not known, or a name in the files of a module.                                             |
+| `an expression that pluvian does not work out, with var.x`         | The value is a function, a condition or a text with more than one part. The names are references in it, three at most.                                                                                           |
+| `a key that pluvian does not work out`                             | A `merge` of tags has a key that is an expression, such as `"${var.x}" = "y"`. So pluvian does not know which tags there are.                                                                                    |
+
+If it ends with `(through local.y)`, the resource names `local.y`, and the rest is about what that local stands for.
+
+More than one can be missing. Then the line has all of them up to five, with a `;` between them. If the first line does not say which attribute it is about, its name comes first: `storage_encrypted: var.a has no value in the project; deletion_protection: var.b is null in the project`.
+
+The line never shows the expression itself, only names: those that your files declare, `each.key`, `each.value`, `count.index`, and a reference that is the whole value. An expression can have a secret in it, and the logs of CI are often public.
+
+It is there for ports, addresses, attributes, lists and tags. It is not there yet for IAM policies and the IAM members and roles of Google Cloud, nor for a module that pluvian cannot read, where the reason already names the module. If `pluvian.json` pins a version before 2.8.0, that version prints the report, without this line.
 
 ## What to do about it
 
 Decide which of these you're in:
 
-1. **The value is genuinely unknown until apply** (a data-source lookup, a computed value). → **Accept it.** This is the honest outcome. Could-not-evaluate is not a finding to fix; it's a gap to acknowledge. If you need a definite verdict on a runtime value, that's the job of plan-time policy (OPA / Sentinel), not static HCL analysis.
+1. **The line says that a name is not declared.** Correct the name. Until then, the rule does not judge this resource.
 
-2. **The value _could_ be known but the HCL doesn't expose it.** Give the variable a default, set it in a `terraform.tfvars` that you commit (CI does not see a file that is not committed), or thread a concrete value from the module caller:
+2. **The value is genuinely unknown until apply** (a data-source lookup, a computed value). → **Accept it.** This is the honest outcome. Could-not-evaluate is not a finding to fix; it's a gap to acknowledge. If you need a definite verdict on a runtime value, that's the job of plan-time policy (OPA / Sentinel), not static HCL analysis.
+
+3. **The value _could_ be known but the HCL doesn't expose it.** Give the variable a default, set it in a `terraform.tfvars` that you commit (CI does not see a file that is not committed), or thread a concrete value from the module caller:
 
    ```hcl
    # Before: var.allowed_cidrs has no default → unknown.
@@ -72,9 +94,9 @@ Decide which of these you're in:
 
    pluvian now resolves it to a definite verdict (pass or violation).
 
-3. **You don't actually need the rule on this resource.** Narrow the rule's [scope](./scope-to-environment.md) (e.g. environment- or provider-alias-scoped), or [suppress it with an ignore directive](./handle-exceptions.md) + a reason.
+4. **You don't actually need the rule on this resource.** Narrow the rule's [scope](./scope-to-environment.md) (e.g. environment- or provider-alias-scoped), or [suppress it with an ignore directive](./handle-exceptions.md) + a reason.
 
-4. **pluvian doesn't model an expression you rely on heavily** (e.g. a Terraform built-in not yet supported). Check `docs/ROADMAP.md` for the compound-input coverage list, and consider filing an issue — the supported set grows release over release.
+5. **pluvian doesn't model an expression you rely on heavily** (e.g. a Terraform built-in not yet supported). Check `docs/ROADMAP.md` for the compound-input coverage list, and consider filing an issue — the supported set grows release over release.
 
 ## Could-not-evaluate vs. ungoverned — don't confuse them
 

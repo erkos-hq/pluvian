@@ -97,6 +97,22 @@ operational `Err`. See `01-product-overview.md` and `02-spec-dsl.md`
 §"Implementation reality." Do not collapse this third category into
 either track.
 
+Since 2.8.0, an entry can have a `detail` that says which value is missing.
+`normalize` works it out (`hcl/why-unknown.ts`) while it still has the scope,
+and puts it on the unresolved value as `because`; `evaluate` only passes it on.
+Three rules for whoever changes it:
+
+- **It shows names of references, and never the text of an expression.** That
+  can be a secret, and the logs of CI are often public. A name inside an
+  expression is shown only if something with that name is declared, or if it is
+  `each.key`, `each.value` or `count.index`.
+- **It says nothing that can be false.** "Is not declared" is only said in a
+  root, and not if the folder has `.tofu` files, which pluvian does not read. In
+  a module, a text can be the caller's, who has other variables of the same
+  names, so facts about a variable are only said of a text that is one
+  `${var.x}` or `${local.x}`: a call never passes one of these on.
+- **No verdict depends on it.** `reason` stays as it was: tools can match on it.
+
 ### Rule 3 — the pipeline is a railway, but the inner loops are FOLDS
 
 Short-circuit-on-first-failure (`andThen`) is correct for the *outer*
@@ -500,7 +516,8 @@ export interface Unevaluable {
   readonly resource: string
   readonly file:     string
   readonly line:     number
-  readonly reason:   string     // "ingress cidr is an unresolved var reference"
+  readonly reason:   string     // "ingress port or cidr is an unresolved reference"
+  readonly detail?:  string     // "var.admin_cidr has no value in the project"
 }
 
 // The success-track payload. FOUR outcomes (Rule 2), never on the Err track.
@@ -527,7 +544,7 @@ export type Waived =
 export type ConditionOutcome =
   | { kind: 'pass' }
   | { kind: 'violation';      line: number; detail: string }
-  | { kind: 'cannotEvaluate'; reason: string }
+  | { kind: 'cannotEvaluate'; reason: string; detail?: string }
 
 // One evaluator per condition kind; dispatch by `condition.kind`
 // (switch now; ts-pattern .exhaustive() at Layer 4 when vocabulary grows)

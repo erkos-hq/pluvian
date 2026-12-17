@@ -33,6 +33,7 @@ import {
 import { canBe, expressionIn, mayBeWritten } from '../hcl/expression'
 import { toBool, toNumber } from '../hcl/scalar'
 import { traceRoot } from '../hcl/trace'
+import { joinReasons } from '../hcl/why-unknown'
 import { copiedReason } from './copies'
 import { entitiesOf, mayName, mayNameInPart, type Entity } from './entities'
 import { CHILD_SCOPES, PROJECT_KINDS } from './scope'
@@ -57,6 +58,9 @@ export interface Unevaluable {
   readonly file: string
   readonly line: number
   readonly reason: string
+  /** What is behind it, if that is known: the names of the references whose
+   *  values are not, and never the text of an expression. */
+  readonly detail?: string
 }
 
 /** The ignore comment behind a waived finding, as far as it says something. */
@@ -101,7 +105,7 @@ export interface CheckReport {
 type ConditionOutcome =
   | { kind: 'pass' }
   | { kind: 'violation'; detail: string }
-  | { kind: 'cannotEvaluate'; reason: string }
+  | { kind: 'cannotEvaluate'; reason: string; detail?: string }
 
 type DenyIngress = Extract<Condition, { kind: 'denyIngress' }>
 type DenyEgress = Extract<Condition, { kind: 'denyEgress' }>
@@ -562,6 +566,42 @@ function closedFirst(
   return answer
 }
 
+const becauseOf = (v: NormalizedValue | undefined): string | undefined =>
+  v?.kind === 'unresolved' ? v.because : undefined
+
+/** What values say of why they are not known: the `detail` of a finding. */
+const why = (
+  values: readonly (NormalizedValue | undefined)[],
+): string | undefined => joinReasons(values.map(becauseOf))
+
+/** The same for attributes, each with its name: for a reason without one. The name
+ *  of a key in a file is free text, so not one that no attribute can have. */
+const whyOf = (
+  { attributes }: Pick<NormalizedResource, 'attributes'>,
+  attrs: readonly string[],
+): string | undefined =>
+  joinReasons(
+    attrs.map((attr) => {
+      const because = becauseOf(attributes[attr])
+      return because && /^[\w.-]+$/.test(attr) ? `${attr}: ${because}` : because
+    }),
+  )
+
+/** Why it is not known if a rule opens a port, and the values behind that. */
+interface Doubt {
+  readonly reason: string
+  readonly behind: readonly (NormalizedValue | undefined)[]
+}
+
+/** All that an entry of a network ACL says. */
+const valuesOf = (e: IngressRule): (NormalizedValue | undefined)[] => [
+  e.ruleNumber,
+  e.protocol,
+  e.fromPort,
+  e.toPort,
+  ...e.cidrBlocks,
+]
+
 /**
  * Shared port/CIDR check for deny-ingress and deny-egress (three-way):
  * does any rule in `rules` open a targeted port to a targeted CIDR?
@@ -583,30 +623,55 @@ function evalPortCidr(
     port: Port,
     ing: IngressRule,
     source: NormalizedValue,
-  ): boolean | string => {
+  ): boolean | Doubt => {
     const inRange = portInRange(port, ing)
     if (inRange === false) return false
     if (source.kind === 'unresolved')
-      return inRange === true ? NOT_KNOWN : MAYBE_ALL
+      return inRange === true
+        ? { reason: NOT_KNOWN, behind: [source] }
+        : { reason: MAYBE_ALL, behind: [ing.protocol, source] }
     if (!c.from.includes(oneSpelling(source.value) as Cidr)) return false
-    const closed = closedFirst(port, source.value, ing, denied.get(port) ?? [])
+    const entries = denied.get(port) ?? []
+    const closed = closedFirst(port, source.value, ing, entries)
     if (closed === true) return false
     if (closed === 'unknown')
-      return 'a `deny` entry of the network ACL may close the port first'
-    if (inRange === 'unknown') return MAYBE_ALL
+      return {
+        reason: 'a `deny` entry of the network ACL may close the port first',
+        behind: [
+          ing.ruleNumber,
+          ing.protocol,
+          ...entries
+            .filter((e) => closedFirst(port, source.value, ing, [e]) !== false)
+            .flatMap(valuesOf),
+        ],
+      }
+    if (inRange === 'unknown')
+      return { reason: MAYBE_ALL, behind: [ing.protocol] }
     return ing.maybe
-      ? `it is not known whether there is such a rule for ${direction}, or whether its action and protocol open a port`
+      ? {
+          reason: `it is not known whether there is such a rule for ${direction}, or whether its action and protocol open a port`,
+          behind: [],
+        }
       : true
   }
 
-  // Why a rule may open a denied port: the first reason found.
+  // Why a rule may open a denied port. The first reason found is given, with what
+  // is behind it in every rule that it is true of. Only the words are kept: there
+  // can be very many values.
   let reason: string | undefined
+  const because = new Set<string | undefined>()
+  const mayOpen = (doubt: Doubt): void => {
+    reason ??= doubt.reason
+    if (doubt.reason === reason)
+      for (const v of doubt.behind) because.add(becauseOf(v))
+  }
   // Every rule that opens a denied port, named once each: one violation.
   const opened = new Set<string>()
 
   for (const ing of rules) {
     const all = protocolOf(ing) === 'all'
-    if (!all && !portsIn(ing)) reason ??= NOT_KNOWN
+    if (!all && !portsIn(ing))
+      mayOpen({ reason: NOT_KNOWN, behind: [ing.fromPort, ing.toPort] })
     else
       for (const source of ing.cidrBlocks) {
         const answers = c.ports.map((p) => opens(p, ing, source))
@@ -617,14 +682,15 @@ function evalPortCidr(
           )
           break
         }
-        reason ??= answers.find((a) => typeof a === 'string')
+        const doubt = answers.find((a) => typeof a === 'object')
+        if (doubt) mayOpen(doubt)
       }
   }
 
   if (opened.size > 0)
     return { kind: 'violation', detail: [...opened].join('; ') }
-  if (reason !== undefined) return { kind: 'cannotEvaluate', reason }
-  return { kind: 'pass' }
+  if (reason === undefined) return { kind: 'pass' }
+  return { kind: 'cannotEvaluate', reason, detail: joinReasons(because) }
 }
 
 /**
@@ -678,6 +744,23 @@ function aclNames(
 }
 
 /**
+ * An entry without what its values say of why they are not known: that is about
+ * the folder of its resource, and the finding can be in another.
+ */
+function withoutWhy(e: IngressRule): IngressRule {
+  const bare = (v: NormalizedValue): NormalizedValue =>
+    v.kind === 'unresolved' ? { ...v, because: undefined } : v
+  return {
+    ...e,
+    fromPort: bare(e.fromPort),
+    toPort: bare(e.toPort),
+    cidrBlocks: e.cidrBlocks.map(bare),
+    ...(e.protocol && { protocol: bare(e.protocol) }),
+    ...(e.ruleNumber && { ruleNumber: bare(e.ruleNumber) }),
+  }
+}
+
+/**
  * The `deny` entries of each network ACL about a port. Those in its own blocks
  * are as certain as they are written. Those of an `aws_network_acl_rule`, or of
  * the blocks of the ACL such a rule names, are `maybe`: a `count` can leave the
@@ -700,7 +783,7 @@ function deniedEntries(
       const entries = byAcl.get(acl.key) ?? new Map<string, Entry>()
       byAcl.set(acl.key, entries)
       // Each once: a `count` gives as many that are the same.
-      for (const d of r.denied)
+      for (const d of r.denied.map(withoutWhy))
         entries.set(JSON.stringify([acl, isRule, d]), {
           acl,
           isRule,
@@ -749,6 +832,7 @@ function evalMustHaveTags(
     return {
       kind: 'cannotEvaluate',
       reason: 'tags are an unresolved reference',
+      detail: r.tags.because,
     }
   const present = new Set(r.tags.keys)
   const missing = c.tags.filter((t) => !present.has(t))
@@ -768,6 +852,7 @@ function evalMustHaveTags(
       return {
         kind: 'cannotEvaluate',
         reason: `tag(s) not in the resolvable portion (a var/merge arg may add them): ${missing.join(', ')}`,
+        detail: r.tags.because,
       }
     const absent = missing.filter((t) => !open.includes(t))
     const unknown =
@@ -808,6 +893,7 @@ function evalMustBeTrue(
     return {
       kind: 'cannotEvaluate',
       reason: 'attribute is an unresolved reference',
+      detail: whyOf(r, c.attrs),
     }
   return { kind: 'pass' }
 }
@@ -841,7 +927,12 @@ function evalMustBeFalse(
   }
   if (failing.length > 0)
     return { kind: 'violation', detail: `must be false: ${failing.join(', ')}` }
-  if (unknown !== undefined) return { kind: 'cannotEvaluate', reason: unknown }
+  if (unknown !== undefined)
+    return {
+      kind: 'cannotEvaluate',
+      reason: unknown,
+      detail: whyOf(r, c.attrs),
+    }
   return { kind: 'pass' }
 }
 
@@ -881,6 +972,7 @@ function evalDenyWhenTrue(
     return {
       kind: 'cannotEvaluate',
       reason: 'attribute is an unresolved reference',
+      detail: whyOf(r, c.attrs),
     }
   return { kind: 'pass' }
 }
@@ -890,7 +982,11 @@ function evalDenyAcl(c: DenyAcl, r: NormalizedResource): ConditionOutcome {
   const v = r.attributes.acl
   if (v === undefined) return { kind: 'pass' }
   if (v.kind === 'unresolved')
-    return { kind: 'cannotEvaluate', reason: 'acl is an unresolved reference' }
+    return {
+      kind: 'cannotEvaluate',
+      reason: 'acl is an unresolved reference',
+      detail: why([v]),
+    }
   if (c.acls.includes(v.value as never))
     return { kind: 'violation', detail: `acl is ${v.value}` }
   return { kind: 'pass' }
@@ -903,6 +999,7 @@ function evalMustEqual(c: MustEqual, r: NormalizedResource): ConditionOutcome {
     return {
       kind: 'cannotEvaluate',
       reason: `${c.attr} is an unresolved reference`,
+      detail: why([v]),
     }
   if (
     v?.kind === 'literal' &&
@@ -923,6 +1020,7 @@ function evalMustBeAtLeast(
     return {
       kind: 'cannotEvaluate',
       reason: `${c.attr} is an unresolved reference`,
+      detail: why([v]),
     }
   if ((numberIn(v) ?? NaN) >= c.min) return { kind: 'pass' }
   return { kind: 'violation', detail: `${c.attr} must be >= ${c.min}` }
@@ -938,6 +1036,7 @@ function evalMustBeAtMost(
     return {
       kind: 'cannotEvaluate',
       reason: `${c.attr} is an unresolved reference`,
+      detail: why([v]),
     }
   if ((numberIn(v) ?? NaN) <= c.max) return { kind: 'pass' }
   return { kind: 'violation', detail: `${c.attr} must be <= ${c.max}` }
@@ -1135,6 +1234,7 @@ function evalListContains(
       ? {
           kind: 'cannotEvaluate',
           reason: `${c.attr} is an unresolved reference`,
+          detail: why([r.attributes[c.attr]]),
         }
       : { kind: 'pass' } // absent list -> nothing forbidden present
   }
@@ -1153,6 +1253,7 @@ function evalListContains(
     return {
       kind: 'cannotEvaluate',
       reason: `${c.attr} has an unresolved element`,
+      detail: why(l.items),
     }
   return { kind: 'pass' }
 }
@@ -1168,6 +1269,7 @@ function evalListMustInclude(
       ? {
           kind: 'cannotEvaluate',
           reason: `${c.attr} is an unresolved reference`,
+          detail: why([r.attributes[c.attr]]),
         }
       : {
           kind: 'violation',
@@ -1185,6 +1287,7 @@ function evalListMustInclude(
     return {
       kind: 'cannotEvaluate',
       reason: `${c.attr} has an unresolved element`,
+      detail: why(l.items),
     }
   return {
     kind: 'violation',
@@ -1337,6 +1440,7 @@ function evalDenyValue(c: DenyValue, r: NormalizedResource): ConditionOutcome {
       return {
         kind: 'cannotEvaluate',
         reason: `${c.attr} is an unresolved reference`,
+        detail: why([v]),
       }
     }
     if (!Array.isArray(v.value) && c.values.includes(String(v.value)))
@@ -1390,8 +1494,13 @@ function evalDenyItems(
     const around = item.kind === 'unresolved' && textAround(item.expr)
     return around ? entities.some((e) => mayNameInPart(e, around)) : false
   }
-  return items.some(mayBeOne)
-    ? { kind: 'cannotEvaluate', reason: `${c.attr} has an unresolved item` }
+  const maybe = items.filter(mayBeOne)
+  return maybe.length > 0
+    ? {
+        kind: 'cannotEvaluate',
+        reason: `${c.attr} has an unresolved item`,
+        detail: why(maybe),
+      }
     : { kind: 'pass' }
 }
 
@@ -1409,6 +1518,7 @@ function evalMustBeOneOf(
     return {
       kind: 'cannotEvaluate',
       reason: `${c.attr} is an unresolved reference`,
+      detail: why([v]),
     }
   if (
     v?.kind === 'literal' &&
@@ -1437,6 +1547,7 @@ function evalDenyPlaintextListener(
     return {
       kind: 'cannotEvaluate',
       reason: 'listener protocol is an unresolved reference',
+      detail: why([proto]),
     }
   if (!PLAINTEXT_PROTOCOLS.has(String(proto.value))) return { kind: 'pass' }
   const action = r.attributes['default_action.type']
@@ -1550,6 +1661,8 @@ function evalDenyLiteral(
   const { attributes, lists } = r.withoutFiles ?? r
   const offending: string[] = []
   const unread: string[] = []
+  // Lists, joined at the end: one can be too long for `push(...list)`.
+  const behind: (NormalizedValue | undefined)[][] = []
   for (const a of c.attrs) {
     const list = lists?.[a]
     const values =
@@ -1559,9 +1672,14 @@ function evalDenyLiteral(
           ? list.items
           : [undefined]
     if (list?.kind === 'unresolved') unread.push(a)
+    const maybe = values.filter(
+      (v) => v?.kind === 'unresolved' && !v.notWritten,
+    )
     if (values.some((v) => v?.kind === 'literal')) offending.push(a)
-    else if (values.some((v) => v?.kind === 'unresolved' && !v.notWritten))
+    else if (maybe.length > 0) {
       unread.push(a)
+      behind.push(maybe)
+    }
   }
   if (offending.length > 0)
     return {
@@ -1572,6 +1690,7 @@ function evalDenyLiteral(
     return {
       kind: 'cannotEvaluate',
       reason: `cannot show ${unread.join(', ')} is not written in the .tf files: only a resource or data reference, a variable with no value, or a value built from those alone passes`,
+      detail: why(behind.flat()),
     }
   return { kind: 'pass' }
 }
@@ -2336,7 +2455,7 @@ function evalDenyPlaintextConnectionSecret(
 ): ConditionOutcome {
   const { attributes } = r.withoutFiles ?? r
   const hits: string[] = []
-  let maybe = false
+  const maybe: string[] = []
   for (const [attr, v] of Object.entries(attributes)) {
     if (!attr.startsWith('connection.')) continue
     const field = attr.slice('connection.'.length)
@@ -2346,17 +2465,18 @@ function evalDenyPlaintextConnectionSecret(
       continue
     }
     // A reference is the safe pattern.
-    if (!v.notWritten && mayBeWritten(v.expr)) maybe = true
+    if (!v.notWritten && mayBeWritten(v.expr)) maybe.push(attr)
   }
   if (hits.length > 0)
     return {
       kind: 'violation',
       detail: `plaintext secret in connection block: ${hits.join(', ')} — use a reference (Secrets Manager / SSM / a runtime file read)`,
     }
-  return maybe
+  return maybe.length > 0
     ? {
         kind: 'cannotEvaluate',
         reason: 'connection block secret may be plaintext',
+        detail: whyOf({ attributes }, maybe),
       }
     : { kind: 'pass' }
 }
@@ -2704,6 +2824,7 @@ export function evaluate(
               file: resource.file,
               line: resource.line,
               reason: outcome.reason,
+              ...(outcome.detail !== undefined && { detail: outcome.detail }),
             })
             break
           case 'pass':

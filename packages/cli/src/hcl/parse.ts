@@ -6,6 +6,7 @@ import { EngineError } from '../result/errors'
 import { traceLabel, tracePath, traceRootDir, traceRootPath } from './trace'
 import { bindCallArguments, callFromOutside } from './call-args'
 import { ROOT_SCOPE } from './unwritten'
+import { ALL_READ } from './why-unknown'
 import { SharedTexts, TEXTS } from './outside'
 import { Blocks, LineFinder, linesOf, readBlocks } from './block-lines'
 import { DataFolder, isInData, linkInto, wrongFile } from './data-folder'
@@ -19,6 +20,7 @@ import {
 import { checkName, follow, isBelow } from './paths'
 import {
   findTfFiles,
+  hasTofuFiles,
   isOverrideFile,
   isTfJson,
   subfoldersWithTf,
@@ -878,12 +880,15 @@ export async function parseTf(
   const roots = parsedFiles.value.map((p) => p.parsed)
   // What each text names, shared by every scope of this root (`outside.ts`).
   const texts = new SharedTexts()
-  const rootScope = (): Scope =>
-    buildScope(roots)
+  const allRead = !hasTofuFiles(dir)
+  const rootScope = (): Scope => {
+    const scope = buildScope(roots)
       // A root variable with no default is set outside the `.tf` files
       // (`unwritten.ts`).
       .set(ROOT_SCOPE, true)
       .set(TEXTS, texts)
+    return allRead ? scope.set(ALL_READ, true) : scope
+  }
   const scope = rootScope()
   if (bindVarFiles(scope, roots, values.value))
     setWithoutFiles(scope, rootScope())

@@ -55,7 +55,7 @@ describe('normalize', () => {
   it('marks interpolated CIDRs as unresolved', () => {
     const res = normalize(parsed, 'main.tf', raw)
     const dyn = res.find((r) => r.name === 'dyn')
-    expect(dyn?.ingress[0]?.cidrBlocks[0]).toEqual({
+    expect(dyn?.ingress[0]?.cidrBlocks[0]).toMatchObject({
       kind: 'unresolved',
       expr: '${var.allowed}',
     })

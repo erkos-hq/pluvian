@@ -9,6 +9,38 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.8.0 (unreleased)
+
+### Added — a check that could not be evaluated says which value is missing
+
+Up to 2.7.2, a variable that nothing sets and a misspelled name gave the same line:
+
+```text
+? aws_security_group.db  (terraform/main.tf:16): ingress port or cidr is an unresolved reference (no-open-ssh)
+? aws_security_group.web  (terraform/main.tf:7): ingress port or cidr is an unresolved reference (no-open-ssh)
+```
+
+Now a line below each says what is behind it:
+
+```text
+? aws_security_group.db  (terraform/main.tf:16): ingress port or cidr is an unresolved reference (no-open-ssh)
+    var.admn_cidr is not declared in this folder
+? aws_security_group.web  (terraform/main.tf:7): ingress port or cidr is an unresolved reference (no-open-ssh)
+    var.admin_cidr has no value in the project
+```
+
+- **It shows names only,** and never the text of an expression: that can be a secret, and the logs of CI are often
+  public.
+- **It is there for ports, addresses, attributes, lists and tags,** and not yet for IAM policies and the IAM members
+  and roles of Google Cloud. On the 26 public repositories that we test each release on, 805 of 2,305 findings have
+  it. Of the others, 573 are modules that pluvian cannot read, where the reason already names the module, and most of
+  the rest are IAM policies.
+- **Nothing else changes.** The first line is as it was, and so are verdicts, counts and exit codes.
+- **In JSON,** it is a new optional field, `detail`, in an entry of `couldNotEvaluate` and of `waived`. In SARIF, it is
+  at the end of the message. In VS Code, it is the second line of the hint.
+
+[What each of these lines means](https://github.com/erkos-hq/pluvian/blob/main/docs/user/how-to/understand-could-not-evaluate.md#how-to-read-a-could-not-evaluate-finding).
+
 ## 2.7.2
 
 A correctness release of one fix: pluvian refuses more of the mistakes that a spec can have. Up to 2.7.1, most of the

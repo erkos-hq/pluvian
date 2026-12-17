@@ -22,11 +22,14 @@ Color when on a TTY (honors `NO_COLOR`), grouped by severity. Under a violation'
     ↳ CIS AWS Foundations Benchmark v1.4, control 5.2
 ── COULD NOT EVALUATE ──
 ? aws_s3_bucket.data  (terraform/main.tf:10): tags are an unresolved reference (require-org-tags)
+    var.common_tags has no value in the project
 ── NOT GOVERNED (vocabulary gap) ──
 • aws_widget.g  (terraform/x.tf:1)
 
 ✗ 1 violation(s), 3 passed, 1 could not be evaluated
 ```
+
+Since 2.8.0, a line below a check that could not be evaluated says which value is missing, if pluvian can tell: [what each of these lines means](./understand-could-not-evaluate.md#how-to-read-a-could-not-evaluate-finding).
 
 If an [ignore comment](./handle-exceptions.md) waived a finding, there is a `WAIVED` section too, and the line with the verdict ends with the number: `✓ passed (12 checks), 1 waived` (up to 2.5.9, waived findings were in no report). They change neither the exit code nor the approval signal. A reason of more than 500 characters is cut here; JSON has all of it.
 
@@ -36,7 +39,7 @@ Use it for: local runs, pre-commit, human review.
 
 ### JSON
 
-Stable schema (`schemaVersion: 1`) for CI artifacts, custom dashboards, wrapping tools. Top-level fields: `schemaVersion`, `violations`, `passed`, `couldNotEvaluate`, `ungoverned`, `waived`, `requiresApproval`. Each violation carries `ruleId`, `message`, `rationale`, `effect`, `resource`, `file`, `line`, and optional `approvers` and `detail`. See `report/report.ts` for the frozen shape.
+Stable schema (`schemaVersion: 1`) for CI artifacts, custom dashboards, wrapping tools. Top-level fields: `schemaVersion`, `violations`, `passed`, `couldNotEvaluate`, `ungoverned`, `waived`, `requiresApproval`. Each violation carries `ruleId`, `message`, `rationale`, `effect`, `resource`, `file`, `line`, and optional `approvers` and `detail`. Each entry of `couldNotEvaluate` carries `ruleId`, `resource`, `file`, `line`, `reason` and, since 2.8.0, an optional `detail` that says which value is missing. See `report/report.ts` for the frozen shape.
 
 Each entry of `waived` is the finding with two more fields: `kind` (`violation` or `couldNotEvaluate`), and `waiver`, with the `reason` in the comment and the `ruleId` that it names. Either is left out if the comment does not have it. (The `reason` beside `kind` is another one: why the finding could not be evaluated.)
 
@@ -63,7 +66,7 @@ Use it for: building a custom dashboard, post-processing in a script, storing as
 The OASIS-standard interchange format for static-analysis findings. pluvian's SARIF passes the official `@microsoft/sarif-multitool validate` clean (verified per release).
 
 - Each `block` violation → `level: "error"`; `warn` / `require_approval` → `"warning"`.
-- Each could-not-evaluate + ungoverned entry → `level: "note"` (visible gap, does not gate).
+- Each could-not-evaluate + ungoverned entry → `level: "note"` (visible gap, does not gate). The message of a could-not-evaluate entry ends with the missing value, if it is known which one it is.
 - Module-trace annotations and pluvian-specific data (resource, effect, rationale, approvers, moduleTrace) round-trip through `properties`.
 - What an ignore comment waived is in `runs[0].properties.waived`, in the form that JSON has, and not in `results`. GitHub code scanning has an alert for each result, and does not list SARIF's `suppressions` among the properties it uses, so by its documentation a waived finding would be an open alert there (not tried with an upload). Do not expect a dashboard to show this list: it is there for the record.
 - Project-level findings (e.g. "no Access Analyzer exists") carry no `locations` (SARIF-permitted) — context in the message.
