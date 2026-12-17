@@ -1155,15 +1155,13 @@ own-the-WASM future mitigation.
   once per instance (`outside.ts`), so a 99 KB reference-dense argument text
   per instance takes 2.3–2.9× `main`'s time — linear in instances, as on
   `main`. No fix planned.
-- **A long report is cut off in a pipe** — OPEN (pre-existing; found by the
-  `.tf.json` gates). On macOS `pluvian check --format json | jq` gets the first
-  65,536 bytes only, so a report of some 300 findings is no valid JSON; SARIF
-  and the terminal report are cut the same way. Written to a file it is
-  complete, and the exit code is right. `main.ts` calls `process.exit` before
-  the pipe has taken everything. By Node's documentation pipes are synchronous
-  on Linux, so CI there should not be affected; Windows was not tried. Fix: exit
-  once the write has finished (not by `process.exitCode` alone: the `beforeExit`
-  handler would then end every check with code 2).
+- ✅ **A long report is cut off in a pipe** — DONE (2.7.1; `src/cli/output.ts`;
+  found by the `.tf.json` gates). `pluvian check --format json | jq` got the first
+  65,536 bytes or little more, and so did SARIF and the terminal report. Written to
+  a file the report was complete. `main.ts` called `process.exit` before the pipe
+  had taken everything. Now it waits for that, and ends with exit code 2 if stdout
+  cannot take all of it. This entry said that Linux, and so CI, should not be
+  affected: it was, measured with Node 18 and 26. Windows was not tried.
 - **Availability: the parser's runtime can die after a stack overflow** —
   OPEN (pre-existing, in `@cdktf/hcl2json`; found while timing the 2.5.0
   candidates, step 8b). A file the parser cannot read without overflowing

@@ -622,3 +622,18 @@ Azure Pipelines and TeamCity: for JSON and SARIF where they are written, with
 JSON's own escape, and for the rest in the one place where the CLI prints. It does
 so on every machine, so that the output in CI is the one you see on yours. If the
 pin hands the run to another version, that one prints, by its own rules.
+
+Since 2.7.1, the report arrives whole, or the exit code is 2 (`src/cli/output.ts`).
+Node writes to a pipe in the background on macOS and Linux, and `process.exit` drops
+what is not written yet, so the CLI waits for it before it ends. There is no time
+limit: a reader may be slow. The details:
+
+- **The exit code stays** if the reader leaves early (`| head`), and if only stderr
+  cannot take all of its texts.
+- **stdout and stderr keep their order.** Both can lead to one pipe (`2>&1`), which
+  takes a long report in pieces. A text in between would cut a line of the report, and
+  the rest of that line would start a new one, after the check for commands above. So a
+  text waits for the ones before it. The approval signal waits too, as its file can be
+  `/dev/stdout`.
+- **A file is written without Node's stream,** which gives no error if the disk is full
+  in the middle of a text.
