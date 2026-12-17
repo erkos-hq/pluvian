@@ -4,7 +4,8 @@ import * as os from 'os'
 import * as path from 'path'
 import { PRESET_NAMES } from '../cli/profiles'
 import { importSpecModule, loadSpec } from '../spec/load'
-import { Effect } from '../vocabulary'
+import { pack, rule } from '../spec/rule'
+import { AwsAttribute, Effect } from '../vocabulary'
 
 // A spec can take the rules of a pack and change how they are reported. It is
 // loaded as `check` loads it, since the calls below change the rules of a pack.
@@ -68,6 +69,23 @@ describe('the rules of every pack', () => {
     expect(
       await problemsWith('.onViolation(Effect.Warn).onViolation(Effect.Block)'),
     ).toEqual(['.onViolation() is given twice: only the last one would count'])
+  })
+
+  // No pack has one yet: this is for the first that does.
+  it('can be given another .onCouldNotEvaluate() than the pack gave', () => {
+    const [r] = pack([
+      rule()
+        .allResources()
+        .mustBeTrue(AwsAttribute.StorageEncrypted)
+        .message('m')
+        .onCouldNotEvaluate(Effect.Block),
+    ])
+    expect(
+      r.onCouldNotEvaluate(Effect.RequireApproval).validate(0),
+    ).toMatchObject({
+      ok: true,
+      value: { onCouldNotEvaluate: Effect.RequireApproval },
+    })
   })
 
   it('can be given a filter, as they have none', async () => {

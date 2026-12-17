@@ -138,6 +138,29 @@ let a real, specific exception request (handled with an ignore comment,
 see below) surface any case that was wrongly blocked — that is a
 much better failure mode than silent, permanent under-enforcement.
 
+### What if pluvian cannot evaluate the rule?
+
+A value that pluvian cannot resolve (a variable without a value, a data source)
+gives a could-not-evaluate finding, which fails nothing by default. If not knowing
+is as bad as a violation for this rule, say so (pluvian 2.8.0 or later):
+
+```typescript
+rule()
+  .id('no-open-ssh')
+  .resource(AwsResource.SecurityGroup)
+  .denyIngress(Port.SSH)
+  .onCouldNotEvaluate(Effect.Block) // or Effect.RequireApproval
+  .message('SSH must not be open to the internet'),
+```
+
+- Give it an `.id()`: this finding shows the id and not the message.
+- Do not add it to every rule on your own. Run the check first, and tell the user
+  how many findings would stop it.
+- It does not count a module that pluvian cannot read, nor a resource that
+  `.environment()`, `.region()` or `.providerAlias()` leaves out. Say so if the user
+  expects it to.
+- `Effect.Warn` is refused: the finding is in the report anyway.
+
 ## Exceptions — never edit a rule to work around one specific resource
 
 If a specific resource legitimately needs to violate a rule (e.g. a

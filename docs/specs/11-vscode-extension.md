@@ -113,6 +113,7 @@ not committed is not there in CI, and then the two can differ.
 | violation, `warn` | Warning |
 | `require_approval` | Information (+ approvers in message) |
 | couldNotEvaluate | Hint (`?` — visibility discipline preserved); a second line says which value is missing, if that is known |
+| couldNotEvaluate, the rule has `onCouldNotEvaluate` | Error for `block`, Information for `require_approval` (+ approvers in message); shown also if `pluvian.showCouldNotEvaluate` is off, as it changes what CI does |
 | ungoverned | Hint, behind an off-by-default toggle |
 | waived by an ignore comment | none: the number is in the status bar's tooltip, and the output channel lists each with its reason |
 

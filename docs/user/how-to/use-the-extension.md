@@ -34,7 +34,9 @@ palette entry explains how to scaffold one instead of erroring.
   also when you save a `.tfvars` file:
   red for `block` violations, yellow for `warn`, blue for
   `require_approval` (hover shows the named approvers), faded hints for
-  could-not-evaluate gaps. Ungoverned resource types appear as hints only
+  could-not-evaluate gaps. If a rule says that a gap
+  [stops the check](./understand-could-not-evaluate.md#make-a-gap-stop-the-check),
+  it is red or blue, like a violation. Ungoverned resource types appear as hints only
   with the `pluvian.showUngoverned` setting on (off by default).
 - **Status bar** `pluvian ✓ n · ✗ n · ? n` (passed · violations ·
   could-not-evaluate; `⚠ n` on a warning background if any project failed

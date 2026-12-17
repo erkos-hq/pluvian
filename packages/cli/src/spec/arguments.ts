@@ -96,6 +96,7 @@ export const ARGUMENTS: Readonly<Record<Method, readonly Argument[]>> = {
   providerAlias: [NAME],
   region: [some('region')],
   onViolation: [oneOf(Object.values(Effect))],
+  onCouldNotEvaluate: [oneOf([Effect.Block, Effect.RequireApproval])],
   approvers: [{ ...NAME, list: true }],
   // With nothing, the rule is "missing .message()".
   message: [{ ...TEXT, ok: (value) => !value || TEXT.ok(value) }],
@@ -208,6 +209,7 @@ const SETTINGS: readonly Method[] = [
   'providerAlias',
   'region',
   'onViolation',
+  'onCouldNotEvaluate',
   'approvers',
   'message',
   'rationale',

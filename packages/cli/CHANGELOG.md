@@ -11,6 +11,51 @@ whether re-reading their spec is warranted.
 
 ## 2.8.0 (unreleased)
 
+### Added — a rule can fail the check when it could not be evaluated
+
+Until now, a check that could not be evaluated was in the report and changed nothing. So a security group whose
+addresses come from a variable without a value passed the build, whatever the rule on SSH said. A rule can now say what
+should happen, with `.onCouldNotEvaluate()`:
+
+```ts
+rule()
+  .id('no-open-ssh')
+  .resource(AwsResource.SecurityGroup)
+  .denyIngress(Port.SSH)
+  .onCouldNotEvaluate(Effect.Block)
+  .message('SSH must not be open to the internet'),
+```
+
+```text
+── COULD NOT EVALUATE, BLOCKING ──
+✗ aws_security_group.web  (terraform/main.tf:7): ingress port or cidr is an unresolved reference (no-open-ssh)
+    var.admin_cidr has no value in the project
+
+✗ no violations, but 1 could not be evaluated (blocking: 1) — review the section above (5 passed)
+```
+
+- **`Effect.Block`** gives exit code 1. **`Effect.RequireApproval`** gives the approval signal and exit code 0.
+  `Effect.Warn` is refused, as the finding is in the report anyway.
+- **It is set per rule.** To give it to a preset, write `...coreSecurity.map((r) =>
+r.onCouldNotEvaluate(Effect.RequireApproval))`. Look first at how many checks could not be evaluated.
+- **An ignore comment waives it,** as it does a violation.
+- **A module that pluvian cannot read does not count,** such as one from the registry. pluvian does not see what is in
+  it, so a security group in there can be open and the check passes. The module is in the report, as before.
+- **Nor does a resource that the rule's `.environment()`, `.region()` or `.providerAlias()` leaves out.** That includes
+  one whose environment or region is not known. The docs said that these are could-not-evaluate, which was never so:
+  the rule skips them. They now say that, and how to find these resources.
+- **In JSON,** the entry has the new optional fields `effect` and `approvers`. In SARIF, its level is `error` or
+  `warning` in place of `note`. In VS Code, it is an error or an information, also if `pluvian.showCouldNotEvaluate` is
+  off.
+
+[How to use it](https://github.com/erkos-hq/pluvian/blob/main/docs/user/how-to/understand-could-not-evaluate.md#make-a-gap-stop-the-check).
+
+### Migration
+
+A spec that does not call `.onCouldNotEvaluate()` gives the same findings and the same exit code as before. No shipped
+preset calls it. To use it, raise the version in `pluvian.json` to `2.8.0`: an older version stops with exit code 2, as
+it does not know the method.
+
 ### Added — a check that could not be evaluated says which value is missing
 
 Up to 2.7.2, a variable that nothing sets and a misspelled name gave the same line:

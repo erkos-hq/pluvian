@@ -33,6 +33,7 @@ const CALLS: {
   providerAlias: ['dr'],
   region: ['eu-west-1', 'eu-central-1'],
   onViolation: [Effect.Warn],
+  onCouldNotEvaluate: [Effect.RequireApproval],
   approvers: [Approver.SRE, Approver.FinOps],
   message: ['m'],
   rationale: ['why'],
@@ -160,19 +161,21 @@ describe('the arguments of every method of the builder', () => {
       const what =
         method === 'onViolation'
           ? 'one of "block", "warn", "require_approval"'
-          : method === 'denyIfReachable' && nth === 2
-            ? 'one of "forward", "reverse", "both"'
-            : method === 'denyIfReachableAttr' && nth > 2
-              ? 'text or a number'
-              : method === 'denyFloatingProviderVersion'
-                ? 'a name as in required_providers, such as "aws"'
-                : method === 'denyIngress' || method === 'denyEgress'
-                  ? 'a port, a whole number from 0 to 65535'
-                  : typeof good === 'number'
-                    ? 'a number'
-                    : nth >= (FREE[method] ?? Infinity)
-                      ? 'text'
-                      : 'a name'
+          : method === 'onCouldNotEvaluate'
+            ? 'one of "block", "require_approval"'
+            : method === 'denyIfReachable' && nth === 2
+              ? 'one of "forward", "reverse", "both"'
+              : method === 'denyIfReachableAttr' && nth > 2
+                ? 'text or a number'
+                : method === 'denyFloatingProviderVersion'
+                  ? 'a name as in required_providers, such as "aws"'
+                  : method === 'denyIngress' || method === 'denyEgress'
+                    ? 'a port, a whole number from 0 to 65535'
+                    : typeof good === 'number'
+                      ? 'a number'
+                      : nth >= (FREE[method] ?? Infinity)
+                        ? 'text'
+                        : 'a name'
       return { method, nth, good, what }
     }),
   )
@@ -370,6 +373,7 @@ describe('what a rule can have only one of', () => {
       'providerAlias',
       'region',
       'onViolation',
+      'onCouldNotEvaluate',
       'approvers',
       'message',
       'rationale',
@@ -415,6 +419,12 @@ describe('a few texts only', () => {
   it('an effect the engine does not have is refused', () => {
     expect(problemsOf('onViolation', ['blokc'])).toEqual([
       '.onViolation(): argument 1 must be one of "block", "warn", "require_approval" (got "blokc")',
+    ])
+  })
+
+  it('what is done about an unknown is not only a warning: it is reported anyway', () => {
+    expect(problemsOf('onCouldNotEvaluate', [Effect.Warn])).toEqual([
+      '.onCouldNotEvaluate(): argument 1 must be one of "block", "require_approval" (got "warn")',
     ])
   })
 

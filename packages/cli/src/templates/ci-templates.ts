@@ -98,8 +98,8 @@ pluvian:check:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
-# Optional: a manual-approval gate that only runs when pluvian flagged a
-# require-approval violation. Uncomment to enable.
+# Optional: a manual-approval gate that only runs when pluvian asks for
+# approval. Uncomment to enable.
 # pluvian:approve:
 #   stage: deploy
 #   needs: [pluvian:check]

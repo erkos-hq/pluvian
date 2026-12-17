@@ -43,7 +43,7 @@
         "pluvian.showCouldNotEvaluate": {
           "type": "boolean",
           "default": true,
-          "description": "Show could-not-evaluate findings as editor hints (severity Hint). pluvian's discipline is that gaps must be visible, not silent."
+          "description": "Show could-not-evaluate findings as editor hints (severity Hint). pluvian's discipline is that gaps must be visible, not silent. One that blocks or asks for approval is always shown."
         },
         "pluvian.showUngoverned": {
           "type": "boolean",

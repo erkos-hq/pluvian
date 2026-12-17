@@ -83,6 +83,21 @@ export const spec = [
 | US-gov / NIST              | `+ nist80053`                                                                                                                                                                    |
 | Extra encryption/retention | `+ dataProtection`                                                                                                                                                               |
 
+## Make a preset strict about gaps
+
+Since 2.8.0, you can say what happens if pluvian [cannot evaluate](./understand-could-not-evaluate.md#make-a-gap-stop-the-check) a rule of a preset. This asks for approval each time, and leaves violations as they are:
+
+```ts
+export const spec = [
+  ...coreSecurity.map((r) => r.onCouldNotEvaluate(Effect.RequireApproval)),
+  ...cisAws,
+];
+```
+
+Run the check without it first, and look at how many checks could not be evaluated. On a project with many variables or IAM policies, that can be most of the report. Some rules of a preset only warn about a violation. With `Effect.Block` for gaps, such a rule would be stricter about a gap than about a violation ([why that matters](./understand-could-not-evaluate.md#make-a-gap-stop-the-check)).
+
+To begin with one rule, write that rule yourself instead, with `.onCouldNotEvaluate()` and an `.id()`.
+
 ## Add a pack later
 
 `init` changes no spec that is there. If you run it with `--presets`, it prints what to add (since 2.7.0), and stops with exit code 2 if a pack is missing:

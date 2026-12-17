@@ -1702,8 +1702,9 @@ How to read them on `main`:
   ingress** — DONE (2.5.1; `rulesIn`, `normalize.ts`). A silent false pass:
   only the written blocks were read. They are expanded as AWS `dynamic
   "ingress"` is (`ruleBlocks`), and have the same limits.
-- **An `ingress` or `egress` written as an attribute is never read** —
-  OPEN, a **silent false pass** (pre-existing, `main` too; 7c quality gate
+- **An `ingress` or `egress` that is a reference or a function as a whole is
+  never read** — OPEN, a **silent false pass**, also with
+  `.onCouldNotEvaluate()` (pre-existing, `main` too; 7c quality gate
   round 26 F3, security gate round 26). `ruleBlocks` reads only a list of
   blocks, so `ingress = local.rules`, `ingress = var.rules` or `ingress =
   concat(local.rules, var.extra)` on an `aws_security_group`, with port 22
@@ -2627,6 +2628,14 @@ How to read them on `main`:
   - **In a module, most lines say only that a value is not known** — OPEN, LOW.
     The text can be the caller's, so "is not declared" is never said there. Fix:
     the same as for "Compound module-call arguments in the caller's scope".
+- ✅ **A rule could not fail the check when it was not evaluated** — DONE in
+  2.8.0 (`.onCouldNotEvaluate()`, `src/spec/rule.ts`; `record` in
+  `src/engine/evaluate.ts`). A variable without a value took the rule off a
+  resource, and the build passed. A rule now says whether that blocks or asks for
+  approval; without it, nothing changes. What is left:
+  - **A preset's rule is named by its place in the spec** — OPEN, LOW. This
+    finding shows the rule's id and not its message, and 102 of the 145 preset
+    rules have no id of their own. Fix: give them one, or show the message too.
 - **A value of an object, tuple or `any` type is compared as written** — OPEN,
   MEDIUM (pre-existing on `main`; 7c gates round 21, a01–a17). pluvian applies
   a declared type's conversion for `string`, `number`, `bool` and a list, set

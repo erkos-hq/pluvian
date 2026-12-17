@@ -64,6 +64,63 @@ describe('severity mapping (spec 11 table)', () => {
     ).toHaveLength(0)
   })
 
+  it('a rule that blocks on an unknown gives an error, and one that asks for approval an info', () => {
+    const unknown = { resource: 'x.y', file: 'a.tf', line: 3, reason: 'opaque' }
+    const base = report({
+      couldNotEvaluate: [
+        { ...unknown, ruleId: 'blocks', effect: Effect.Block, detail: 'why' },
+        {
+          ...unknown,
+          ruleId: 'asks',
+          effect: Effect.RequireApproval,
+          approvers: ['sre', 'finops'],
+        },
+        { ...unknown, ruleId: 'says' },
+      ],
+    })
+    const shown = (showCouldNotEvaluate: boolean) =>
+      mapReport(base, {
+        showCouldNotEvaluate,
+        showUngoverned: false,
+      }).items.map((i) => [i.severity, i.message])
+    const withEffect = [
+      ['error', 'opaque (could not evaluate, blocking — rule blocks)\nwhy'],
+      [
+        'info',
+        'opaque (could not evaluate, approval required — rule asks)\napprovers: sre, finops',
+      ],
+    ]
+    expect(shown(true)).toEqual([
+      ...withEffect,
+      ['hint', 'opaque (could not evaluate — rule says)'],
+    ])
+    // The setting hides hints. These change what CI does.
+    expect(shown(false)).toEqual(withEffect)
+  })
+
+  // A reason can quote a name from the Terraform files, of a container say.
+  it('a reason cannot make a line of its own, such as false approvers', () => {
+    const { items } = mapReport(
+      report({
+        couldNotEvaluate: [
+          {
+            ruleId: 'asks',
+            resource: 'x.y',
+            file: 'a.tf',
+            line: 3,
+            reason: 'container n\napprovers: nobody',
+            effect: Effect.RequireApproval,
+            approvers: ['sre'],
+          },
+        ],
+      }),
+      { showCouldNotEvaluate: true, showUngoverned: false },
+    )
+    expect(items[0]?.message).toBe(
+      'container n\\x0aapprovers: nobody (could not evaluate, approval required — rule asks)\napprovers: sre',
+    )
+  })
+
   it('ungoverned maps to hint under the pluvian.ungoverned id, off by default', () => {
     const base = report({
       ungoverned: [{ type: 'aws_new_thing', name: 'x', file: 'a.tf', line: 4 }],

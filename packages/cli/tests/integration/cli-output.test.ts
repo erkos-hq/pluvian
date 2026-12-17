@@ -158,6 +158,93 @@ describe('why a check could not be evaluated (end-to-end)', () => {
   })
 })
 
+describe('a rule with .onCouldNotEvaluate() (end-to-end)', () => {
+  const tf = (comment = '') =>
+    `variable "cidr" {}\n${comment}resource "aws_security_group" "g" {\n` +
+    '  ingress {\n    from_port = 22\n    to_port = 22\n' +
+    '    cidr_blocks = [var.cidr]\n  }\n}\n'
+  const dir = (effect: string, main = tf()) => {
+    const at = project({ spec: 'spec.ts', terraform: '.' })
+    fs.writeFileSync(path.join(at, 'main.tf'), main)
+    fs.writeFileSync(
+      path.join(at, 'spec.ts'),
+      "import { rule, AwsResource, Port, Effect } from '@erkos/pluvian'\n" +
+        'export const spec = [\n' +
+        '  rule().id("no-ssh").resource(AwsResource.SecurityGroup)\n' +
+        `    .denyIngress(Port.SSH).message("no SSH")${effect},\n` +
+        ']\n',
+    )
+    return at
+  }
+  const BLOCK = '.onCouldNotEvaluate(Effect.Block)'
+  const FORMATS = [[], ['--format', 'json'], ['--format', 'sarif']]
+
+  it('ends with 1 for Block in each format, and with 0 without it', () => {
+    const codes = (at: string) =>
+      FORMATS.map((format) => run(at, ['check', ...format]).code)
+    expect(codes(dir(BLOCK))).toEqual([1, 1, 1])
+    expect(codes(dir(''))).toEqual([0, 0, 0])
+    expect(run(dir(BLOCK), ['check']).stdout).toBe(
+      '── COULD NOT EVALUATE, BLOCKING ──\n' +
+        '✗ aws_security_group.g  (main.tf:2): ingress port or cidr is an unresolved reference (no-ssh)\n' +
+        '    var.cidr has no value in the project\n\n' +
+        '✗ no violations, but 1 could not be evaluated (blocking: 1) — review the section above (0 passed)\n',
+    )
+  })
+
+  it('gives the approval signal for RequireApproval, and ends with 0', () => {
+    const at = dir('.onCouldNotEvaluate(Effect.RequireApproval)')
+    const r = run(at, ['check'], { CI: 'true', GITHUB_ENV: undefined })
+    expect(r.code).toBe(0)
+    expect(fs.readFileSync(path.join(at, 'pluvian.env'), 'utf8')).toBe(
+      'PLUVIAN_REQUIRES_APPROVAL=true\n',
+    )
+  })
+
+  it('an ignore comment waives it', () => {
+    const r = run(
+      dir(BLOCK, tf('# pluvian:ignore no-ssh: the VPN, OPS-12\n')),
+      ['check'],
+    )
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain('(no-ssh, could not evaluate, blocking)')
+  })
+
+  it('a module that pluvian cannot read does not count', () => {
+    const r = run(
+      dir(
+        BLOCK,
+        'module "m" {\n  source = "terraform-aws-modules/vpc/aws"\n}\n',
+      ),
+      ['check'],
+    )
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain('? module.m  (main.tf:1): not followed: ')
+  })
+
+  it('a value that has no effect here is refused with 2', () => {
+    const r = run(dir('.onCouldNotEvaluate(Effect.Warn)'), ['check'])
+    expect(r.code).toBe(2)
+    expect(r.stderr).toContain(
+      'rule 1 (no-ssh): .onCouldNotEvaluate(): argument 1 must be one of "block", "require_approval" (got "warn")',
+    )
+  })
+
+  it('is given to each rule of a preset', () => {
+    const at = dir('')
+    fs.writeFileSync(
+      path.join(at, 'spec.ts'),
+      "import { coreSecurity, Effect } from '@erkos/pluvian'\n" +
+        'export const spec = coreSecurity.map((r) => r.onCouldNotEvaluate(Effect.Block))\n',
+    )
+    const json = run(at, ['check', '--format', 'json'])
+    expect(json.code).toBe(1)
+    const { couldNotEvaluate } = JSON.parse(json.stdout)
+    expect(couldNotEvaluate.length).toBeGreaterThan(0)
+    for (const u of couldNotEvaluate) expect(u.effect).toBe('block')
+  })
+})
+
 describe('waived findings (end-to-end)', () => {
   // All findings of the project are waived, one that blocks and one that needs
   // an approval among them.

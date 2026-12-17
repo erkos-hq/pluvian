@@ -153,7 +153,8 @@ terraform-apply:
 
 `pluvian check` sets `PLUVIAN_REQUIRES_APPROVAL=true` (via a CI variable
 file or dotenv artifact) when any evaluated rule has effect
-`RequireApproval` and fired. If no such rule fired, the `human-approval`
+`RequireApproval` and fired, or has `.onCouldNotEvaluate(Effect.RequireApproval)`
+and could not be evaluated. If there is no such rule, the `human-approval`
 manual job never appears and the pipeline proceeds straight through —
 governance overhead is invisible when nothing requires it.
 
@@ -169,6 +170,11 @@ The engine distinguishes effects so CI can react correctly:
   `"requiresApproval": true`, and each such violation carries its
   `approvers`.
 - **`warn`** → exit **0**. Reported prominently but never fails the build.
+- **could not evaluate** → exit **0**, unless the rule has
+  `.onCouldNotEvaluate(Effect.Block)` (exit **1**) or
+  `.onCouldNotEvaluate(Effect.RequireApproval)` (the approval signal), since 2.8.0.
+  A module that pluvian cannot read never changes the exit code: many projects
+  have one from the registry, so it would stop them all. It is in the report.
 
 The engine emits `PLUVIAN_REQUIRES_APPROVAL=true|false` so a later
 manual-approval job can gate on it. It's CI-agnostic: in **GitLab CI** it
@@ -262,6 +268,10 @@ The syntax, with several rules on one block and `.tf.json` files, is in
 | `Block` | Violates a hard security/compliance requirement with no legitimate exception path (open SSH to the internet, unencrypted PII storage) | Pipeline fails, `terraform apply` cannot proceed |
 | `Warn` | Best-practice deviation that may have legitimate exceptions not yet formalized | Pipeline continues, output flagged prominently |
 | `RequireApproval` | Legitimate but higher-risk action that should have human sign-off (large production DB instance, cross-region data transfer) | Pipeline pauses at a manual CI job until approved |
+
+For a rule where not knowing is as bad as a violation, add
+`.onCouldNotEvaluate()`. Without it, a value that pluvian cannot resolve takes the
+rule off that resource, and only the report says so.
 
 Default new rules to `Block` unless there's a specific reason to soften
 — a governance tool whose default is `Warn` trains developers to ignore

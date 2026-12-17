@@ -10,7 +10,7 @@ When pluvian cannot _statically_ prove a rule passes or fails, it reports **coul
 ✗ 1 violation(s), 3 passed, 2 could not be evaluated
 ```
 
-The `could not be evaluated` count is **informational, not a failure** — the exit code is driven by violations only (`block` → exit 1). But it's surfaced prominently so gaps are visible, never silent.
+The `could not be evaluated` count is **informational, not a failure** — the exit code is driven by violations only (`block` → exit 1), unless a rule [says otherwise](#make-a-gap-stop-the-check). But it's surfaced prominently so gaps are visible, never silent.
 
 ## Why it fires
 
@@ -98,6 +98,53 @@ Decide which of these you're in:
 
 5. **pluvian doesn't model an expression you rely on heavily** (e.g. a Terraform built-in not yet supported). Check `docs/ROADMAP.md` for the compound-input coverage list, and consider filing an issue — the supported set grows release over release.
 
+## Make a gap stop the check
+
+For some rules, not knowing is as bad as a violation. Since 2.8.0, a rule can say so with `.onCouldNotEvaluate()`:
+
+```ts
+rule()
+  .id("no-open-ssh")
+  .resource(AwsResource.SecurityGroup)
+  .denyIngress(Port.SSH)
+  .onCouldNotEvaluate(Effect.Block)
+  .message("SSH must not be open to the internet");
+```
+
+Then a check of this rule that could not be evaluated fails the build:
+
+```
+── COULD NOT EVALUATE, BLOCKING ──
+✗ aws_security_group.web  (terraform/main.tf:7): ingress port or cidr is an unresolved reference (no-open-ssh)
+    var.admin_cidr has no value in the project
+
+✗ no violations, but 1 could not be evaluated (blocking: 1) — review the section above (5 passed)
+```
+
+| In the rule                                   | If it could not be evaluated                                                                                                                  |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| nothing                                       | It is in the report, and changes nothing.                                                                                                     |
+| `.onCouldNotEvaluate(Effect.RequireApproval)` | The check asks for [approval](./read-the-output.md#require_approval--the-manual-gate), with the names in `.approvers()`. The exit code is 0. |
+| `.onCouldNotEvaluate(Effect.Block)`           | The exit code is 1.                                                                                                                           |
+
+It is separate from `.onViolation()`, which says what a violation does. `Effect.Warn` is refused, as the finding is in the report anyway.
+
+If pluvian already sees that the resource breaks a condition of the rule, the finding for that condition is the violation, and `.onViolation()` decides. So be as strict there as here: in a rule that only warns about a violation and blocks on a gap, one port that is known to be open turns a check that fails into one that passes.
+
+- **Give the rule an `.id()`.** This finding shows the id of the rule and not its message, and without one the id is its place in the spec, such as `rule-3`.
+- **Begin with the few rules that matter most.** In the public repositories that pluvian is tested on, the presets give about five times as many gaps as violations. You can [give it to a whole preset](./use-the-cis-presets.md#make-a-preset-strict-about-gaps), but look first at how many you have.
+- **To let one through,** put an [ignore comment](./handle-exceptions.md) with the reason above the resource.
+- **`pluvian.json` has to pin 2.8.0 or later.** An older version does not know the method, and stops with exit code 2.
+
+### What it does not catch
+
+It only counts where pluvian tried to evaluate the rule on a resource. So these still do not stop a check:
+
+- **A module that pluvian cannot read,** such as one from the registry. pluvian does not see the resources in it, so a security group in there can open SSH to the internet, and the rule says nothing. The module is in the report as `pluvian.module-following`. Check such a module in its own repository, put a copy of it in yours, or check the plan with another tool.
+- **A resource that the rule's `.environment()`, `.region()` or `.providerAlias()` leaves out.** That includes one whose environment or region pluvian does not know ([how to find them](./scope-to-environment.md#when-the-environment-is-not-known)).
+- **Port rules that come from a reference or a function as a whole,** as in `ingress = var.rules` (on Azure, `security_rule = var.rules`). pluvian does not read that form yet, so the rule on ports passes, also if the variable has a value that opens a port. Write them as blocks: a `dynamic "ingress"` with an unknown `for_each` does count. The [roadmap](../../ROADMAP.md) has the other forms that pluvian does not read yet.
+- **A resource type that the rule does not name,** and one that pluvian does not know (`NOT GOVERNED`).
+
 ## Could-not-evaluate vs. ungoverned — don't confuse them
 
 Two distinct "gap" categories, both surfaced but for different reasons:
@@ -111,7 +158,7 @@ Both are visible so coverage is honest. A clean run has 0 violations, 0 could no
 
 ## In SARIF / JSON output
 
-Could-not-evaluate entries appear as `note`-level results in SARIF (visible in the security dashboard, but they do not gate) and in the `couldNotEvaluate` array in JSON. Use the level/array to filter them in your own dashboards. One that an [ignore comment](./handle-exceptions.md) waived is in neither: it is in the [`waived` list](./read-the-output.md#json).
+Could-not-evaluate entries appear as `note`-level results in SARIF (visible in the security dashboard, but they do not gate) and in the `couldNotEvaluate` array in JSON. If the rule has `.onCouldNotEvaluate()`, the level is `error` for `Effect.Block` and `warning` for `Effect.RequireApproval`, and the entry in JSON has an `effect`. Use the level/array to filter them in your own dashboards. One that an [ignore comment](./handle-exceptions.md) waived is in neither: it is in the [`waived` list](./read-the-output.md#json).
 
 ## See also
 

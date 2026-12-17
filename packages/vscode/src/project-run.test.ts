@@ -64,6 +64,42 @@ describe('runProject — one project, one check, whatever happens', () => {
     expect(r.log.join('\n')).toContain('aws_s3_bucket.b (main.tf:3)')
   })
 
+  it('lists in the log what could not be evaluated and has an effect', async () => {
+    const unknown = { resource: 'x.y', file: 'a.tf', line: 3, reason: 'opaque' }
+    const r = await runProject(
+      ROOT,
+      undefined,
+      'infra',
+      'startup',
+      deps(async () =>
+        ran(
+          report({
+            violations: [],
+            couldNotEvaluate: [
+              { ...unknown, ruleId: 'says' },
+              {
+                ...unknown,
+                ruleId: 'blocks',
+                effect: Effect.Block,
+                detail: `why${esc}[2J\n✗ forged`,
+              },
+              { ...unknown, ruleId: 'asks', effect: Effect.RequireApproval },
+            ],
+          }),
+        ),
+      ),
+    )
+    expect(r.log).toHaveLength(3)
+    expect(r.log[0]).toContain('3 could not be evaluated')
+    expect(r.log[1]).toMatch(
+      /^ {2}✗ x\.y \(a\.tf:3\) — opaque — why.*✗ forged \(blocks\), could not evaluate, blocking$/,
+    )
+    expect(r.log[1]).not.toContain(esc)
+    expect(r.log[2]).toBe(
+      '  ⏸ x.y (a.tf:3) — opaque (asks), could not evaluate, approval required',
+    )
+  })
+
   it('counts what an ignore comment waived, and lists it in the log only', async () => {
     const evil = `ok${esc}[2J${rlo}\n✗ forged`
     const waived: CheckReport['waived'] = [

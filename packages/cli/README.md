@@ -42,7 +42,8 @@ rule()
 Every finding is **`block`** (fails the build), **`warn`**, or **`require_approval`**
 (pauses CI for sign-off). When pluvian can't statically resolve a value, it reports
 **`could not evaluate`** instead of guessing — for a governance tool, a false
-positive is worse than an honest gap.
+positive is worse than an honest gap. A rule can say that such a gap fails the build
+or asks for sign-off too (`.onCouldNotEvaluate()`).
 
 It runs wherever Terraform is written — pre-commit hook, CI pipeline, or **inside
 the AI coding agent's own loop**: the agent runs `npx @erkos/pluvian@2 check`,

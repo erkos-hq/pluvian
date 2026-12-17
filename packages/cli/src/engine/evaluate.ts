@@ -3,6 +3,7 @@ import {
   Condition,
   ResourceTarget,
   isLeftOutCondition,
+  UnknownEffect,
 } from '../spec/rule'
 import {
   NormalizedResource,
@@ -61,6 +62,11 @@ export interface Unevaluable {
   /** What is behind it, if that is known: the names of the references whose
    *  values are not, and never the text of an expression. */
   readonly detail?: string
+  /** What the rule wants done about it (`onCouldNotEvaluate`). Without one, it is
+   *  only reported. */
+  readonly effect?: UnknownEffect
+  /** Who approves, if that is the effect. */
+  readonly approvers?: string[]
 }
 
 /** The ignore comment behind a waived finding, as far as it says something. */
@@ -2779,6 +2785,44 @@ export function evaluate(
   const violations: Violation[] = []
   const couldNotEvaluate: Unevaluable[] = []
   let passed = 0
+  const record = (
+    rule: Rule,
+    resource: string,
+    { file, line }: { readonly file: string; readonly line: number },
+    outcome: ConditionOutcome,
+  ): void => {
+    switch (outcome.kind) {
+      case 'violation':
+        violations.push({
+          ruleId: rule.id,
+          message: rule.message,
+          rationale: rule.rationale,
+          effect: rule.effect,
+          resource,
+          file,
+          line,
+          approvers: rule.approvers,
+          detail: outcome.detail,
+        })
+        break
+      case 'cannotEvaluate':
+        couldNotEvaluate.push({
+          ruleId: rule.id,
+          resource,
+          file,
+          line,
+          reason: outcome.reason,
+          ...(outcome.detail !== undefined && { detail: outcome.detail }),
+          ...(rule.onCouldNotEvaluate && { effect: rule.onCouldNotEvaluate }),
+          ...(rule.onCouldNotEvaluate === Effect.RequireApproval &&
+            rule.approvers && { approvers: rule.approvers }),
+        })
+        break
+      case 'pass':
+        passed += 1
+        break
+    }
+  }
   const ctx: EvalContext = buildAssociations(
     resources,
     associationsAsked(rules),
@@ -2803,34 +2847,7 @@ export function evaluate(
         if (!inScope(condition, rule.target, resource)) continue
 
         const outcome = evalCondition(condition, resource, ctx)
-        switch (outcome.kind) {
-          case 'violation':
-            violations.push({
-              ruleId: rule.id,
-              message: rule.message,
-              rationale: rule.rationale,
-              effect: rule.effect,
-              resource: displayAddress(resource),
-              file: resource.file,
-              line: resource.line,
-              approvers: rule.approvers,
-              detail: 'detail' in outcome ? outcome.detail : undefined,
-            })
-            break
-          case 'cannotEvaluate':
-            couldNotEvaluate.push({
-              ruleId: rule.id,
-              resource: displayAddress(resource),
-              file: resource.file,
-              line: resource.line,
-              reason: outcome.reason,
-              ...(outcome.detail !== undefined && { detail: outcome.detail }),
-            })
-            break
-          case 'pass':
-            passed += 1
-            break
-        }
+        record(rule, displayAddress(resource), resource, outcome)
       }
     }
   }
@@ -2843,33 +2860,7 @@ export function evaluate(
       for (const condition of rule.conditions) {
         if (condition.kind !== 'denyInsensitiveSecretOutput') continue
         const outcome = evalInsensitiveSecretOutput(condition, output)
-        switch (outcome.kind) {
-          case 'violation':
-            violations.push({
-              ruleId: rule.id,
-              message: rule.message,
-              rationale: rule.rationale,
-              effect: rule.effect,
-              resource: `output.${output.name}`,
-              file: output.file,
-              line: output.line,
-              approvers: rule.approvers,
-              detail: outcome.detail,
-            })
-            break
-          case 'cannotEvaluate':
-            couldNotEvaluate.push({
-              ruleId: rule.id,
-              resource: `output.${output.name}`,
-              file: output.file,
-              line: output.line,
-              reason: outcome.reason,
-            })
-            break
-          case 'pass':
-            passed += 1
-            break
-        }
+        record(rule, `output.${output.name}`, output, outcome)
       }
     }
   }
@@ -2892,33 +2883,7 @@ export function evaluate(
               ? evalPlaintextLocalSecret(condition, binding)
               : null
         if (outcome === null) continue
-        switch (outcome.kind) {
-          case 'violation':
-            violations.push({
-              ruleId: rule.id,
-              message: rule.message,
-              rationale: rule.rationale,
-              effect: rule.effect,
-              resource: `${binding.kind}.${binding.name}`,
-              file: binding.file,
-              line: binding.line,
-              approvers: rule.approvers,
-              detail: outcome.detail,
-            })
-            break
-          case 'cannotEvaluate':
-            couldNotEvaluate.push({
-              ruleId: rule.id,
-              resource: `${binding.kind}.${binding.name}`,
-              file: binding.file,
-              line: binding.line,
-              reason: outcome.reason,
-            })
-            break
-          case 'pass':
-            passed += 1
-            break
-        }
+        record(rule, `${binding.kind}.${binding.name}`, binding, outcome)
       }
     }
   }
@@ -2941,33 +2906,7 @@ export function evaluate(
                   ? evalDenyLocalBackend(condition, s)
                   : []
         for (const outcome of outcomes)
-          switch (outcome.kind) {
-            case 'violation':
-              violations.push({
-                ruleId: rule.id,
-                message: rule.message,
-                rationale: rule.rationale,
-                effect: rule.effect,
-                resource: 'terraform',
-                file: outcome.at.file,
-                line: outcome.at.line,
-                approvers: rule.approvers,
-                detail: outcome.detail,
-              })
-              break
-            case 'cannotEvaluate':
-              couldNotEvaluate.push({
-                ruleId: rule.id,
-                resource: 'terraform',
-                file: outcome.at.file,
-                line: outcome.at.line,
-                reason: outcome.reason,
-              })
-              break
-            case 'pass':
-              passed += 1
-              break
-          }
+          record(rule, 'terraform', outcome.at, outcome)
       }
     }
   }
@@ -2979,33 +2918,7 @@ export function evaluate(
       for (const condition of rule.conditions) {
         if (condition.kind !== 'denyFloatingModuleVersion') continue
         const outcome = evalDenyFloatingModuleVersion(condition, m)
-        switch (outcome.kind) {
-          case 'violation':
-            violations.push({
-              ruleId: rule.id,
-              message: rule.message,
-              rationale: rule.rationale,
-              effect: rule.effect,
-              resource: `module.${m.label}`,
-              file: m.file,
-              line: m.line,
-              approvers: rule.approvers,
-              detail: outcome.detail,
-            })
-            break
-          case 'cannotEvaluate':
-            couldNotEvaluate.push({
-              ruleId: rule.id,
-              resource: `module.${m.label}`,
-              file: m.file,
-              line: m.line,
-              reason: outcome.reason,
-            })
-            break
-          case 'pass':
-            passed += 1
-            break
-        }
+        record(rule, `module.${m.label}`, m, outcome)
       }
     }
   }

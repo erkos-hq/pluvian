@@ -39,12 +39,12 @@ of the extension, so there is nothing else to install.
 
 ## What you see
 
-| In the editor | Meaning                                                                                 |
-| ------------- | --------------------------------------------------------------------------------------- |
-| Error         | A rule that blocks the change is broken. The same check fails in CI.                    |
-| Warning       | A rule that only warns is broken.                                                       |
-| Information   | The change needs approval. Hover to see whose, if the rule names them.                  |
-| Hint          | pluvian could not work out a value or read a module, so it says so instead of guessing. |
+| In the editor | Meaning                                                                                                                        |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Error         | A rule that blocks the change is broken, or it could not be checked and says that this blocks too. The same check fails in CI. |
+| Warning       | A rule that only warns is broken.                                                                                              |
+| Information   | The change needs approval. Hover to see whose, if the rule names them.                                                         |
+| Hint          | pluvian could not work out a value or read a module, so it says so instead of guessing.                                        |
 
 - **Status bar:** `pluvian ✓ 12 · ✗ 1 · ? 3` counts what passed, what broke a
   rule and what could not be evaluated. Click it to check again, or run
@@ -62,10 +62,10 @@ of the extension, so there is nothing else to install.
 
 ## Settings
 
-| Setting                        | Default | What it does                                                                   |
-| ------------------------------ | ------- | ------------------------------------------------------------------------------ |
-| `pluvian.showCouldNotEvaluate` | `true`  | Shows a hint where pluvian could not work out a value.                         |
-| `pluvian.showUngoverned`       | `false` | Shows a hint on resource types pluvian does not know, which no rule can check. |
+| Setting                        | Default | What it does                                                                                                         |
+| ------------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------- |
+| `pluvian.showCouldNotEvaluate` | `true`  | Shows a hint where pluvian could not work out a value. If a rule says that this stops the check, it is always shown. |
+| `pluvian.showUngoverned`       | `false` | Shows a hint on resource types pluvian does not know, which no rule can check.                                       |
 
 ## Good to know
 

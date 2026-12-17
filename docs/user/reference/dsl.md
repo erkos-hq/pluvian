@@ -34,6 +34,7 @@ The rules can be in several files. Since 2.6.2, each `./` or `../` import has to
 | `.message('…')`                            | The finding text.                                                           | yes                          |
 | `.rationale('…')`                          | The why. Surfaces in terminal + SARIF.                                      | recommended                  |
 | `.onViolation(Effect)`                     | Severity: `Block` (default), `Warn`, `RequireApproval`.                     | optional                     |
+| `.onCouldNotEvaluate(Effect)`              | If the rule cannot be evaluated: `Block` or `RequireApproval` (2.8.0).      | optional                     |
 | `.environment(Environment)`                | Scope to an environment.                                                    | optional                     |
 | `.providerAlias('…')`                      | Scope to a provider alias.                                                  | optional                     |
 | `.region(r1, r2, …)`                       | Scope to provider regions.                                                  | optional                     |
@@ -56,15 +57,15 @@ It refuses:
 - **A value of another type:** a number where the method takes text, text where it takes a number, or a list as one argument. Write `.resource(A, B)`, not `.resource([A, B])`.
 - **No value where the method takes a list**, as in `.denyIngress()` or `.region()`. Only `.approvers()` may be empty, which is the same as leaving it out.
 - **More arguments than the method has.**
-- **An effect or a direction that does not exist.**
+- **An effect or a direction that does not exist,** and `.onCouldNotEvaluate(Effect.Warn)`, which would change nothing.
 - **A port that does not exist.** A port is a whole number from 0 to 65535. There is no number for "all traffic", and none is needed: a security group rule for all traffic opens every port, so `.denyIngress(Port.SSH)` finds it too.
 - **A name that cannot be one:** empty text, or text with the word `undefined` anywhere in it, which is what a misspelled member leaves in `` `aws_db_instance.${…}` ``. This goes for types, attributes, tags, regions and the like. An id may have the word in it, but may not be empty. The same goes for a message and for the reason of `.couldNotEvaluateWhenLeftOut(…)`. The text of `.rationale(…)` may be any text.
 - **A value to compare that has the word `undefined` next to other text**, as in `undefined@example.com`. Any other text is taken as it is, also empty text and the word alone.
-- **The same setting twice,** as in `.resource(A).resource(B)`, because only the last one would count. A rule has one target (`.resource(…)` or `.allResources()`), and one of each of these: `.id()`, `.environment()`, `.providerAlias()`, `.region()`, `.onViolation()`, `.approvers()`, `.message()` and `.rationale()`. Give all types, regions or approvers in one call: `.resource(A, B)`. Conditions can be repeated.
+- **The same setting twice,** as in `.resource(A).resource(B)`, because only the last one would count. A rule has one target (`.resource(…)` or `.allResources()`), and one of each of these: `.id()`, `.environment()`, `.providerAlias()`, `.region()`, `.onViolation()`, `.onCouldNotEvaluate()`, `.approvers()`, `.message()` and `.rationale()`. Give all types, regions or approvers in one call: `.resource(A, B)`. Conditions can be repeated.
 - **An entry of `spec` that is not a rule:** a list without its `...` (`cisAws` where `...cisAws` is meant), a misspelled name, or a comma too many.
 - **A `spec` with no rules.** It would pass everything.
 
-There is one exception to "the same setting twice". You can give a rule of a shipped preset its `.id()`, `.message()`, `.rationale()` or `.onViolation()` once more, to report it in your own way. To make a whole preset a warning, write `...cisAws.map((r) => r.onViolation(Effect.Warn))` in the list in place of `...cisAws`.
+There is one exception to "the same setting twice". You can give a rule of a shipped preset its `.id()`, `.message()`, `.rationale()`, `.onViolation()` or `.onCouldNotEvaluate()` once more, to report it in your own way. To make a whole preset a warning, write `...cisAws.map((r) => r.onViolation(Effect.Warn))` in the list in place of `...cisAws`.
 
 It does **not** refuse a name that pluvian does not know, as a provider may have a type that the vocabulary does not have yet. So a typo in plain text (`.resource("aws_secuirty_groop")`) matches nothing, and nothing says so. Use the enums.
 
@@ -277,11 +278,11 @@ Pair with `.allResources()`. The finding carries a synthetic `<project>:0` locat
 
 A rule with no scope applies to every matching resource. The three filters (independent, AND-combined):
 
-- `.environment(Environment.Production)` — the resource's environment (tag/label OR root-folder mapping). Unknown env → could-not-evaluate.
+- `.environment(Environment.Production)` — the resource's environment (tag/label OR root-folder mapping).
 - `.providerAlias('dr')` — the resource's `provider = aws.dr` alias (module `providers =` maps followed).
 - `.region('eu-west-1', …)` — the provider block's region.
 
-See [how to scope](../how-to/scope-to-environment.md).
+A resource that a filter leaves out is not evaluated for that rule, and that includes one whose environment or region is not known. See [how to scope](../how-to/scope-to-environment.md).
 
 ## Effects
 
@@ -290,6 +291,21 @@ See [how to scope](../how-to/scope-to-environment.md).
 | `Block` (default) | Fails the build                                                           | exit 1           |
 | `Warn`            | Visible, non-blocking                                                     | exit 0           |
 | `RequireApproval` | Non-blocking; emits `PLUVIAN_REQUIRES_APPROVAL=true` for a downstream gate | exit 0           |
+
+`.onViolation(Effect)` says what a violation does. `.onCouldNotEvaluate(Effect)` (since 2.8.0) says what it does if pluvian cannot evaluate the rule on a resource, and takes `Block` or `RequireApproval`, with the same exit code and signal. Without it, that is only reported:
+
+```ts
+rule()
+  .id("no-public-ssh")
+  .resource(AwsResource.SecurityGroup)
+  .denyIngress(Port.SSH)
+  .onViolation(Effect.Block)
+  .onCouldNotEvaluate(Effect.RequireApproval)
+  .approvers(Approver.SecurityArchitect)
+  .message("SSH must not be open to the internet");
+```
+
+It does not count a module that pluvian cannot read: see [make a gap stop the check](../how-to/understand-could-not-evaluate.md#make-a-gap-stop-the-check).
 
 ## Inline ignore directive
 
