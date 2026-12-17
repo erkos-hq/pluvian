@@ -10,12 +10,13 @@ import {
   reportExitCode,
   requiresApproval,
 } from '../report/report'
-import { breakJobCommands, sanitizeForTerminal } from '../report/sanitize'
+import { sanitizeForTerminal } from '../report/sanitize'
 import { CheckReport } from '../engine/evaluate'
 import { readEngineConfig } from '../version/config'
 import { isExactPin } from '../version/pin'
 import { writeApprovalFile } from './approval'
 import { argProblem, parseArgs } from './args'
+import { createOutput } from './output'
 import { configIn, initProject, InitResult } from './scaffold'
 import { quoted, runIn } from './text'
 import { olderInPackageJson, toNewer, toRaise, updatePin } from './update'
@@ -39,13 +40,8 @@ import {
   reexec,
 } from './reexec'
 
-// All that this version prints goes through here (a test looks for another way
-// out). JSON and SARIF were done with their own escape, so they do not change.
-const write = (to: NodeJS.WriteStream, text: string): void => {
-  to.write(breakJobCommands(text))
-}
-const print = (text: string): void => write(process.stdout, text)
-const printError = (text: string): void => write(process.stderr, text)
+const output = createOutput(process.stdout, process.stderr)
+const { print, printError } = output
 
 /**
  * Emit the approval signal for CI (doc 04), so a later manual-approval job
@@ -56,8 +52,14 @@ const printError = (text: string): void => write(process.stderr, text)
  *  - GitHub Actions: also append to $GITHUB_ENV if present.
  * No-op outside CI, so local runs never leave a stray file.
  * False if it could not be written: a later job would go by a wrong signal.
+ * Either file can be where stdout leads, such as `/dev/stdout`. Then the line has
+ * to come after the report, and not in the middle of it.
  */
-function emitApprovalSignal(report: CheckReport, project: string): boolean {
+async function emitApprovalSignal(
+  report: CheckReport,
+  project: string,
+): Promise<boolean> {
+  await output.written()
   const line = `PLUVIAN_REQUIRES_APPROVAL=${requiresApproval(report)}\n`
   const ghEnv = process.env.GITHUB_ENV
   if (ghEnv) fs.appendFileSync(ghEnv, line)
@@ -336,31 +338,40 @@ export async function run(argv: string[]): Promise<number> {
   }
   if (format === 'json') {
     print(renderJson(result.value) + '\n')
-    return emitApprovalSignal(result.value, root)
+    return (await emitApprovalSignal(result.value, root))
       ? reportExitCode(result.value)
       : 2
   }
   // Color only a real terminal; honor NO_COLOR.
   const color = process.stdout.isTTY === true && !process.env.NO_COLOR
   print(renderTerminal(result.value, { color }) + '\n')
-  return emitApprovalSignal(result.value, root)
+  return (await emitApprovalSignal(result.value, root))
     ? reportExitCode(result.value)
     : 2
 }
 
+// `process.exit` drops what is not written yet. Without it, a timer that the
+// spec left running would keep the process from ending.
+const leave = (code: number): Promise<void> =>
+  output
+    .finish(code)
+    .catch(() => 2)
+    .then((c) => process.exit(c))
+
 // Node leaves with exit code 0 when nothing is left to wait for, also in the
 // middle of a check: a parser that stopped working never answers. That must not
-// read as a pass. Never reached otherwise: the calls below end the process.
+// read as a pass. Never reached otherwise: `leave` ends the process.
 process.once('beforeExit', () => {
+  process.exitCode = 2 // for Node to end with, if this is not written either
   printError(
     renderUnexpected(new Error('it stopped before it was done')) + '\n',
   )
-  process.exit(2)
+  void leave(2)
 })
 
-run(process.argv.slice(2))
-  .then((code) => process.exit(code))
+void run(process.argv.slice(2))
   .catch((e) => {
     printError(renderUnexpected(e) + '\n')
-    process.exit(2)
+    return 2
   })
+  .then(leave)

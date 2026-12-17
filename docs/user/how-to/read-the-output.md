@@ -70,6 +70,24 @@ The OASIS-standard interchange format for static-analysis findings. pluvian's SA
 
 Use it for: GitHub Code Scanning, GitLab security report artifacts, Azure DevOps, VS Code SARIF viewer.
 
+### Read the report in another program
+
+Each format can go through a pipe:
+
+```bash
+npx @erkos/pluvian@2 check --format json | jq '.violations | length'
+```
+
+Since 2.7.1, the other program gets the whole report, also if it reads slowly. Up to 2.7.0, on macOS and Linux, a report of more than about 64 KB was often cut there. If `pluvian.json` pins an older version, that version prints the report: [raise the version](./raise-the-version.md), or write the report to a file and read the file.
+
+Often, a pipe has the exit code of its last program, so a violation does not fail the job. That is so in a step of GitHub Actions, unless it has `shell: bash`. In bash, run `set -o pipefail` first: then a check that fails makes the pipe fail. GitLab Runner does that by itself if the shell of the job can.
+
+If the other program stops reading early, as `head` does, pluvian still ends with the exit code of the check.
+
+If you start pluvian from a program of your own, read its output while it runs, stdout and stderr both. A pipe holds about 64 KB, and since 2.7.1 pluvian waits until the rest of a larger report fits in too. So a program that first waits for pluvian to end, and reads only then, waits for good if the report is larger.
+
+Since 2.7.1, if pluvian cannot write the whole report, for example because the disk is full, it says so and ends with exit code 2. Up to 2.7.0, it said nothing, and a check without `block` violations ended with 0.
+
 ## Exit codes
 
 pluvian's exit code makes the three outcomes distinguishable for CI:
@@ -78,7 +96,7 @@ pluvian's exit code makes the three outcomes distinguishable for CI:
 | ----- | ----------------------------------------------------------------------------------------------------------------- |
 | **0** | Ok — no `block` violations (warnings / could-not-evaluate / require_approval do not fail)                         |
 | **1** | Ok run, but one or more `block` violations fired — **CI fails**                                                   |
-| **2** | Operational error (config not found, version mismatch it could not re-run past, spec invalid, no Terraform files in a `terraform` path, parse failure, [a `.terraform` folder that does not fit](#when-the-terraform-folder-stops-the-check), an [approval file](#require_approval--the-manual-gate) that cannot be written) — pluvian could not do its job |
+| **2** | Operational error (config not found, version mismatch it could not re-run past, spec invalid, no Terraform files in a `terraform` path, parse failure, [a `.terraform` folder that does not fit](#when-the-terraform-folder-stops-the-check), an [approval file](#require_approval--the-manual-gate) or a [report](#read-the-report-in-another-program) that cannot be written) — pluvian could not do its job |
 
 Note: `warn` and `require_approval` do **not** fail the build (exit 0). `require_approval` instead emits a signal for a downstream manual-approval gate (see below).
 

@@ -185,9 +185,14 @@ present — CI tooling and future audit/reporting work
 (`/docs/specs/05-future-cloud-layer.md`) will depend on this shape being
 stable.
 
-Print only with `print` / `printError` (`src/cli/main.ts`): they break the text
-that a CI runner would take as a command. Text from the repository goes through
-`sanitizeForTerminal` before that, piece by piece.
+Print only with `print` / `printError` (`src/cli/main.ts`, made by
+`createOutput` in `src/cli/output.ts`): they break the text that a CI runner
+would take as a command, and keep the texts in order. Text from the repository
+goes through `sanitizeForTerminal` before that, piece by piece.
+
+End the process with `leave`, not with `process.exit`: that drops what a pipe
+has not taken yet. Before writing to a file that a job can point at stdout, such
+as the approval file, wait for `output.written()`.
 
 ## Before touching distribution/packaging code
 

@@ -1621,3 +1621,19 @@ REST update verbs — the rulesets API is PUT-based.
   that for `pluvian.json`, and only CodeQL saw it, which runs in CI and not in the local gate.
   **KEEP:** open it first, without waiting (`O_NONBLOCK`), and look at what was opened (`readTextFile`,
   `version/config.ts`).
+
+## 2026-12-17 — cli — output through a pipe
+
+- **AVOID:** `process.exit()` right after a write. Node writes to a pipe in the background on macOS and Linux, and
+  what is not written yet is lost. In a terminal and in a file nothing is missing, so it is easy to miss.
+  **KEEP:** test the output of a CLI through a pipe, with a report that is larger than the pipe holds (64 KB).
+- **AVOID:** taking the first version of such a fix for harmless. Once the report was whole, it was written in pieces,
+  and a late line on stderr landed inside one of its lines. The old code hid that, as it dropped the rest.
+  **KEEP:** after a fix, ask what the old fault kept from happening. Two reviewers found this one, and one of them a
+  second way to it: a file (`/dev/stdout`) that is written past the queue.
+- **KEEP:** try a full disk with a small one (`docker run --tmpfs /small:size=100k`), and not with `/dev/full` alone.
+  If the disk is full in the middle of a text, Node's stream for stdout gives no error at all.
+- **KEEP:** for a test that needs a full file, `ulimit -f` in bash works on macOS and Linux, without a special disk.
+- **AVOID:** starting on a fault without looking for it in the ROADMAP. This one had been there as an open item since
+  `.tf.json` support, with the cause and the fix, and with a wrong note that Linux was safe.
+  **KEEP:** `grep` the ROADMAP first, and measure what it says about other systems.

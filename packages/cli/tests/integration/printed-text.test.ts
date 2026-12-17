@@ -193,17 +193,17 @@ describe('the CLI', () => {
         .readFileSync(path.join(CLI_ROOT, f), 'utf8')
         .split('\n')
         .filter((l) =>
-          /\bprocess\.std(out|err)\b|\bwriteSync\(|\bconsole\.|stdio: 'inherit'/.test(
+          /\bprocess\.std(out|err)\b|\bwriteSync\(|\bwriteFileSync\((\w+\.fd|\d)|\bconsole\.|stdio: 'inherit'/.test(
             l,
           ),
         )
         .map((l) => `${f.split(path.sep).join('/')}: ${l.trim()}`),
     )
     expect(prints).toEqual([
-      'src/cli/main.ts: const print = (text: string): void => write(process.stdout, text)',
-      'src/cli/main.ts: const printError = (text: string): void => write(process.stderr, text)',
+      'src/cli/main.ts: const output = createOutput(process.stdout, process.stderr)',
       // Only looks.
       'src/cli/main.ts: const color = process.stdout.isTTY === true && !process.env.NO_COLOR',
+      'src/cli/output.ts: fs.writeFileSync(to.fd, inert)',
       // The pinned version, which prints by its own rules.
       "src/cli/reexec.ts: stdio: 'inherit',",
     ])
