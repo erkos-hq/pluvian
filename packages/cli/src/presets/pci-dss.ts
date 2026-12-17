@@ -10,10 +10,10 @@
  *   import { coreSecurity, pciDss } from '@erkos/pluvian'
  *   export const spec = [...coreSecurity, ...pciDss]
  */
-import { rule } from '../spec/rule'
+import { pack, rule } from '../spec/rule'
 import { AwsResource, AwsAttribute } from '../vocabulary'
 
-export const pciDss = [
+export const pciDss = pack([
   // ── Encrypt ALL resources at rest (PCI 3.4 — broader than core) ────────
   rule()
     .resource(AwsResource.RedshiftCluster)
@@ -110,4 +110,4 @@ export const pciDss = [
       'Local state is forbidden under PCI — use a remote encrypted backend',
     )
     .rationale('PCI 10.5 — audit trail integrity requires centralized state'),
-] as const
+])

@@ -12,7 +12,7 @@
  *   import { coreSecurity, cisAzure } from '@erkos/pluvian'
  *   export const spec = [...coreSecurity, ...cisAzure]
  */
-import { rule } from '../spec/rule'
+import { pack, rule } from '../spec/rule'
 import {
   AzureResource,
   AzureAttribute,
@@ -24,7 +24,7 @@ import {
   Effect,
 } from '../vocabulary'
 
-export const cisAzure = [
+export const cisAzure = pack([
   // ── Network: no public SSH/RDP (CIS Azure §6.1-6.2) ──────────────────
   rule()
     .id('nsg-no-public-ssh')
@@ -201,4 +201,4 @@ export const cisAzure = [
         'isolated behind a hardening baseline (NSG, JIT, patching). Review ' +
         'whether this VM genuinely needs a public IP.',
     ),
-] as const
+])

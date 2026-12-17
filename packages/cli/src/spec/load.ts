@@ -3,6 +3,7 @@ import * as path from 'path'
 import { createJiti } from 'jiti'
 import { Result, ok, err, combineWithAllErrors } from '../result/result'
 import { EngineError, RuleValidationError } from '../result/errors'
+import { show } from './arguments'
 import { RuleBuilder, Rule } from './rule'
 import { CODE_EXTENSIONS, UnclearImport, unclearImports } from './imports'
 import { remembering } from './transpile'
@@ -92,12 +93,34 @@ export async function importSpecModule(
   }
 }
 
+// Not `instanceof`: the spec's `RuleBuilder` is another copy of the class.
+const isRule = (entry: unknown): entry is RuleBuilder =>
+  typeof (entry as RuleBuilder | null | undefined)?.validate === 'function'
+
+const notARule = (entry: unknown): string => {
+  if (entry === undefined)
+    return 'is undefined, not a rule. Is a name misspelled, or a comma too many?'
+  return Array.isArray(entry)
+    ? 'is a list, not a rule. Is "..." missing?'
+    : `is not a rule (got ${show(entry)})`
+}
+
 /**
  * Validate all rules, ACCUMULATING every problem (doc 06, Rule 3) rather
- * than failing on the first invalid rule.
+ * than failing on the first invalid rule. The entries come from a spec whose
+ * types nothing checked, so one may be anything.
  */
-export function loadSpec(builders: RuleBuilder[]): Result<Rule[], EngineError> {
-  const validated = combineWithAllErrors(builders.map((b, i) => b.validate(i)))
+export function loadSpec(
+  entries: readonly unknown[],
+): Result<Rule[], EngineError> {
+  const validated = combineWithAllErrors(
+    // Not `map`, which leaves out an entry that is only a comma.
+    Array.from(entries, (entry, i) =>
+      isRule(entry)
+        ? entry.validate(i)
+        : err([{ ruleIndex: i, problem: notARule(entry) }]),
+    ),
+  )
   if (!validated.ok)
     return err({ kind: 'SpecInvalid', errors: validated.error.flat() })
 

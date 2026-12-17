@@ -13,7 +13,7 @@
  * Cloud-neutral where possible (AWS-primary; Azure/GCP coverage comes from
  * the per-cloud CIS presets). Each rule carries `.rationale()`.
  */
-import { rule } from '../spec/rule'
+import { pack, rule } from '../spec/rule'
 import {
   AwsResource,
   AwsAttribute,
@@ -25,7 +25,7 @@ import {
   MskClientBrokerEncryption,
 } from '../vocabulary'
 
-export const coreSecurity = [
+export const coreSecurity = pack([
   // ── Network exposure ───────────────────────────────────────────────────
   rule()
     .resource(AwsResource.SecurityGroup)
@@ -375,4 +375,4 @@ export const coreSecurity = [
     .rationale(
       'CIS AWS — monitoring and observability for container workloads',
     ),
-] as const
+])

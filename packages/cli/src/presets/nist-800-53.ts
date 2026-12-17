@@ -9,10 +9,10 @@
  *   import { coreSecurity, nist80053 } from '@erkos/pluvian'
  *   export const spec = [...coreSecurity, ...nist80053]
  */
-import { rule } from '../spec/rule'
+import { pack, rule } from '../spec/rule'
 import { AwsResource, AwsAttribute } from '../vocabulary'
 
-export const nist80053 = [
+export const nist80053 = pack([
   // ── IAM password policy (NIST IA-5, AC-1) ──────────────────────────────
   rule()
     .resource(AwsResource.IamAccountPasswordPolicy)
@@ -105,4 +105,4 @@ export const nist80053 = [
       'State backend must be encrypted (NIST SC-28 — protect state at rest)',
     )
     .rationale('NIST SC-28 — state files may contain sensitive configuration'),
-] as const
+])

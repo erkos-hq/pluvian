@@ -11,7 +11,7 @@
  *   import { coreSecurity, cisGcp } from '@erkos/pluvian'
  *   export const spec = [...coreSecurity, ...cisGcp]
  */
-import { rule } from '../spec/rule'
+import { pack, rule } from '../spec/rule'
 import {
   GcpResource,
   GcpAttribute,
@@ -24,7 +24,7 @@ import {
   Block,
   Effect,
 } from '../vocabulary'
-export const cisGcp = [
+export const cisGcp = pack([
   // ── Compute: no public IP (CIS GCP §4.1) ──────────────────────────────
   rule()
     .id('instance-no-public-ip')
@@ -212,4 +212,4 @@ export const cisGcp = [
     .denyValue(GcpAttribute.AccessSpecialGroup, IamMember.AllAuthenticatedUsers)
     .message('BigQuery datasets must not grant access to allAuthenticatedUsers')
     .rationale('CIS GCP — restrict dataset access to known principals'),
-] as const
+])

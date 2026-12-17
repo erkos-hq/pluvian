@@ -1235,6 +1235,10 @@ own-the-WASM future mitigation.
   `.cjs`, `.mjs` or CommonJS `.js` file the spec imports, or a `.js` file
   whose nearest `package.json` says `"type": "module"`, goes to Node's own
   loader, which keeps the first version it read until the window reloads.
+  So if such a file exports rules, the editor can still report a mistake that
+  the spec made on one of them after it is corrected, and can miss a
+  second setting that an edit adds to one of them, until then. The CLI does
+  neither.
   (2) Code at a spec's top level that leaves something behind does so on
   every check: a probe spec with one `setInterval` and one `process.on` went
   from 4 active resources and 2 listeners to 204 and 202 over 200 checks.

@@ -17,13 +17,13 @@
  *   enum DataClass { Classification = 'data_classification', Subject = 'data_subject' }
  *   rule().resource(...).mustHaveTags(DataClass.Classification)
  */
-import { rule } from '../spec/rule'
+import { pack, rule } from '../spec/rule'
 import { AwsResource, AwsAttribute, Effect } from '../vocabulary'
 
 /** A data-classification tag key — org-defined (replace with your own enum). */
 const DataClassificationTag = 'data_classification'
 
-export const dataProtection = [
+export const dataProtection = pack([
   // ── Encrypt ALL data stores (GDPR Art. 32, LGPD Art. 46) ───────────────
   rule()
     .resource(AwsResource.RedshiftCluster)
@@ -164,4 +164,4 @@ export const dataProtection = [
       'Customer-managed keys give full control over key rotation, access ' +
         'policies, and audit trail — required for GDPR Art. 32 / PCI 3.6',
     ),
-] as const
+])
