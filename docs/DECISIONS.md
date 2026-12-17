@@ -752,3 +752,10 @@ Accepted: a script that calls `init` with an option it never had, or again with 
 Result: the output of `check` on the 71 projects of the fixtures, examples and demo is the same as on 2.6.2 to the byte, in all three formats, but for a new line in the refusal of the 8 that pin another version. The dogfood run gives the same findings.
 Rejected: to look for the newest version (it needs the network, and a governance tool does not pick its own version); to write the file again from its values (it loses the layout); `update --presets` (two things in one command; it points to `init`); to change the spec (it is code, and can be put together in any way); the note in the message of each finding (the Problems panel would have it once for each).
 Decided by the user ("go ahead with all six recommendations"); the stops in (5) at an unreadable file and at `--terraform`, and the one at a link, came with the review.
+
+## 2026-12-16 — release — 2.7.0 ships the update command
+Choice: tag 2.7.0 with what is on `main` at `14a591d` (#182): `pluvian update`, what `init` says and refuses, and the note on another version in the editor.
+Why a feature release: a new command, and `pinStatus` in the engine API. No DSL vocabulary, and the same findings.
+Accepted: a script that runs `init` can end with exit code 2 where it ended with 0. `init` wrote something else than it was asked for in these cases, or nothing. "Before you upgrade" lists them, and each was run on 2.6.2 and on 2.7.0.
+Dogfood: 455 violations and 2,305 could-not-evaluate, the same findings as on `e3e933f` (2.6.2's engine). The baseline is recorded on `14a591d`.
+Decided by the user (2.7.0, after the two security releases).
