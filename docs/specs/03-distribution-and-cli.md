@@ -182,7 +182,7 @@ and every ancestor's to the PATH of what it runs (`sh -c`, the bin's
 inside the gate — and no argument or environment variable switches that off.
 Installing first also separates the two failures `npx` conflates: a failed install
 means "could not fetch" and is reported as such; the pinned engine's own exit code
-(1 = violations) is only ever its own. No `--prefer-offline`: with a warm npm cache
+(1 = something blocks) is only ever its own. No `--prefer-offline`: with a warm npm cache
 it serves the cached package metadata without revalidating, so a pin published after
 that cache entry was written fails with `ETARGET` and the refusal returns (verified
 with real npm; tarballs still come from the cache by integrity either way).

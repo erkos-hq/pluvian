@@ -1,7 +1,12 @@
 // Pure CheckReport → diagnostic-item mapping. No `vscode` import: the
 // mapping is fully unit-testable outside the extension host; extension.ts
 // adapts these items to vscode.Diagnostic at the boundary.
-import { Effect, type CheckReport, type Violation } from '@erkos/pluvian'
+import {
+  Effect,
+  type CheckReport,
+  type Unevaluable,
+  type Violation,
+} from '@erkos/pluvian'
 import { inert } from './inert'
 
 export type Severity = 'error' | 'warning' | 'info' | 'hint'
@@ -102,7 +107,15 @@ const BODY_MAX = 3500
 const oneLine = (s: string, max: number): string =>
   inert(s, max, { singleLine: true })
 
-function violationSeverity(effect: Effect): Severity {
+/** What a finding that could not be evaluated is called, with its effect. */
+export function unknownName(effect: Unevaluable['effect']): string {
+  if (effect === undefined) return 'could not evaluate'
+  return effect === Effect.Block
+    ? 'could not evaluate, blocking'
+    : 'could not evaluate, approval required'
+}
+
+function severityOf(effect: Effect): Severity {
   switch (effect) {
     case Effect.Block:
       return 'error'
@@ -139,7 +152,7 @@ export function mapReport(
     items.push({
       file,
       line: v.line,
-      severity: violationSeverity(v.effect),
+      severity: severityOf(v.effect),
       ruleId: v.ruleId,
       message: trace
         ? `${message}\nmodule trace: ${oneLine(trace, 1000)}`
@@ -147,25 +160,28 @@ export function mapReport(
     })
   }
 
-  if (opts.showCouldNotEvaluate) {
-    for (const u of report.couldNotEvaluate) {
-      const file = physicalFile(u.file)
-      const message =
-        `${inert(u.reason, BODY_MAX)} ` +
-        `(could not evaluate — rule ${oneLine(u.ruleId, 100)})` +
-        (u.detail ? `\n${oneLine(u.detail, 1000)}` : '')
-      if (file === PROJECT_FILE) {
-        projectLevel.push(message)
-        continue
-      }
-      items.push({
-        file,
-        line: u.line,
-        severity: 'hint',
-        ruleId: u.ruleId,
-        message,
-      })
+  for (const u of report.couldNotEvaluate) {
+    // One with an effect changes what CI does: no setting hides it.
+    if (!u.effect && !opts.showCouldNotEvaluate) continue
+    const file = physicalFile(u.file)
+    const message = [
+      `${oneLine(u.reason, BODY_MAX)} (${unknownName(u.effect)} — rule ${oneLine(u.ruleId, 100)})`,
+      ...(u.approvers
+        ? [`approvers: ${oneLine(u.approvers.join(', '), 1000)}`]
+        : []),
+      ...(u.detail ? [oneLine(u.detail, 1000)] : []),
+    ].join('\n')
+    if (file === PROJECT_FILE) {
+      projectLevel.push(message)
+      continue
     }
+    items.push({
+      file,
+      line: u.line,
+      severity: u.effect ? severityOf(u.effect) : 'hint',
+      ruleId: u.ruleId,
+      message,
+    })
   }
 
   if (opts.showUngoverned) {

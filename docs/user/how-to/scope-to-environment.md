@@ -17,7 +17,16 @@ Each is optional and independent — a rule with no scope applies to every match
 A rule scoped to `Production` fires **only** on resources whose environment resolves to `production`. Environments come from two places:
 
 1. **An `environment` tag/label** on the resource (`environment = "production"` / GCP `environment` label). pluvian reads it directly.
-2. **A root-folder mapping** — if your repo is laid out `env/prod/terraform/`, `env/dev/terraform/`, the folder name sets the environment for every resource under it (no per-resource tag needed). See the `env-layer` / `env-mapping` integration fixtures in `tests/integration/fixtures/`.
+2. **A root-folder mapping** in `pluvian.json`, for a repo laid out as `env/prod`, `env/dev`. It sets the environment for every resource of that root, also over a tag, so no tag is needed:
+
+   ```json
+   "terraform": [
+     { "path": "./env/prod", "environment": "production" },
+     { "path": "./env/dev", "environment": "development" }
+   ]
+   ```
+
+   `init` writes it if it knows the names of the folders. At a check, pluvian goes by this mapping only, and not by the name of a folder.
 
 ```ts
 import { Environment } from "@erkos/pluvian";
@@ -30,7 +39,22 @@ rule()
   .message("Prod RDS clusters must retain backups ≥ 30 days");
 ```
 
-The `Environment` enum (`Development`, `Staging`, `Production`, …) gives you typo-proof scoping. A resource whose environment is **unknown** (no tag, no mapping) degrades to could-not-evaluate for an environment-scoped rule — never a silent false pass.
+The `Environment` enum (`Development`, `Staging`, `Production`, …) gives you typo-proof scoping.
+
+### When the environment is not known
+
+A rule with `.environment()` skips a resource whose environment pluvian does not know. That is one outside a mapped root that has no tag, or a tag whose value pluvian cannot work out. The report does not mention it for that rule, not as could-not-evaluate either.
+
+The safe way is the mapping above: then no resource of that root is skipped. If you go by tags, add a rule that asks for the tag:
+
+```ts
+rule()
+  .resource(AwsResource.RdsCluster)
+  .mustHaveTags(Tag.Environment)
+  .message("RDS clusters must say which environment they are in");
+```
+
+This finds a missing tag only. `environment = var.env` has the tag, but if nothing sets `var.env`, the rule for production still skips the resource. So write the value in the resource, or give the variable a default.
 
 ## Provider-alias scoping
 
@@ -68,7 +92,7 @@ rule()
   .message("Resources must run in an approved EU region (GDPR residency)");
 ```
 
-`denyNonApprovedRegion` fires when the resource's region is **not** in the list. A resource whose region is unknown (provider block declares no region) degrades to could-not-evaluate — never a false pass. Pair with `.region(...)` if you want the rule itself scoped to a region set rather than denying based on it.
+`denyNonApprovedRegion` fires when the resource's region is **not** in the list. A resource whose region is unknown (provider block declares no region) degrades to could-not-evaluate — never a false pass. Pair with `.region(...)` if you want the rule itself scoped to a region set rather than denying based on it. As with the environment, `.region(...)` alone skips a resource whose region is not known.
 
 ## Combining scopes
 

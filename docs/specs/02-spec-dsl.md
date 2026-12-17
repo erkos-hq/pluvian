@@ -486,6 +486,17 @@ builds the engine:
 > condition, without a reason, or twice. It is a modifier, not a condition:
 > the reason is free text, like `.rationale()`.
 
+> **2.8.0 — `.onCouldNotEvaluate(Effect.Block | Effect.RequireApproval)`.**
+> What to do if pluvian cannot evaluate the rule on a resource. Without it,
+> that is only reported, as before. The finding stays a could-not-evaluate
+> finding, with the effect on it; it is never a violation, as nothing shows
+> one. It is set per rule, in the spec, because whether a gap is acceptable
+> depends on what the rule protects. `Effect.Warn` is refused: the finding is in
+> the report anyway. It reaches what `evaluate` tried to judge, so not a
+> resource that a filter leaves out, nor a module that pluvian cannot read
+> (`pluvian.module-following` has no rule). It is a setting, like
+> `.onViolation()`: once per rule, and a spec may give it to a preset's rule.
+
 > **v0 slice — IAM over-permission (`denyIamWildcard`).** Flags IAM
 > `Allow` statements granting full `Action: "*"` (the highest-impact
 > AI-generated mistake). It parses the `policy` argument when it is a

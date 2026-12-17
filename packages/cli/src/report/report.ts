@@ -1,4 +1,4 @@
-import { CheckReport, Violation, Waived } from '../engine/evaluate'
+import { CheckReport, Unevaluable, Violation, Waived } from '../engine/evaluate'
 import { EngineError } from '../result/errors'
 import { Effect } from '../vocabulary'
 import { isExactPin } from '../version/pin'
@@ -13,8 +13,15 @@ const assertNever = (x: never): never => {
   throw new Error(`unhandled: ${JSON.stringify(x)}`)
 }
 
-const byEffect = (r: CheckReport, e: Effect): Violation[] =>
-  r.violations.filter((v) => v.effect === e)
+/** The findings with this effect, or with none. */
+const withEffect = <T extends { readonly effect?: Effect }>(
+  findings: readonly T[],
+  effect?: Effect,
+): T[] => findings.filter((f) => f.effect === effect)
+
+/** Also a check that could not be evaluated, if its rule says so. */
+const hasEffect = (r: CheckReport, effect: Effect): boolean =>
+  [...r.violations, ...r.couldNotEvaluate].some((f) => f.effect === effect)
 
 // Tiny ANSI helper — no dependency (stay pure-JS, minimal deps).
 const ANSI = {
@@ -26,22 +33,34 @@ const ANSI = {
   reset: '\x1b[0m',
 }
 
+/** What could not be evaluated, by what its rule wants done: most severe first. */
+const UNKNOWN_SECTIONS: readonly {
+  readonly effect?: Effect
+  readonly marker: string
+  readonly tone: string
+}[] = [
+  { effect: Effect.Block, marker: '✗', tone: ANSI.red },
+  { effect: Effect.RequireApproval, marker: '⏸', tone: ANSI.yellow },
+  { marker: '?', tone: ANSI.magenta },
+]
+
 type Painter = (text: string, ...codes: string[]) => string
 const makePaint =
   (color: boolean): Painter =>
   (text, ...codes) =>
     color ? codes.join('') + text + ANSI.reset : text
 
-/** A blocking violation fired (only Block fails the build). */
+/** A blocking finding fired (only Block fails the build). */
 export const hasBlocking = (r: CheckReport): boolean =>
-  r.violations.some((v) => v.effect === Effect.Block)
+  hasEffect(r, Effect.Block)
 
-/** A require_approval rule fired — the pipeline must pause for sign-off. */
+/** A require_approval finding fired — the pipeline must pause for sign-off. */
 export const requiresApproval = (r: CheckReport): boolean =>
-  r.violations.some((v) => v.effect === Effect.RequireApproval)
+  hasEffect(r, Effect.RequireApproval)
 
 /**
- * Only BLOCK violations fail the build (exit 1). Warnings and
+ * Only BLOCK findings fail the build (exit 1): violations, and what could not be
+ * evaluated if the rule has `onCouldNotEvaluate(Effect.Block)`. Warnings and
  * require_approval do not hard-fail — the pipeline proceeds (to a manual
  * approval gate when approval is required). See doc 04.
  */
@@ -49,10 +68,8 @@ export function reportExitCode(report: CheckReport): 0 | 1 {
   return hasBlocking(report) ? 1 : 0
 }
 
-/** What a waived finding would be without the comment. */
-const waivedAs = (w: Waived): string => {
-  if (w.kind === 'couldNotEvaluate') return 'could not evaluate'
-  switch (w.effect) {
+const effectName = (effect: Effect): string => {
+  switch (effect) {
     case Effect.Block:
       return 'blocking'
     case Effect.RequireApproval:
@@ -60,9 +77,17 @@ const waivedAs = (w: Waived): string => {
     case Effect.Warn:
       return 'warning'
     default:
-      return assertNever(w.effect)
+      return assertNever(effect)
   }
 }
+
+/** What a finding that could not be evaluated is called, with its effect. */
+const unknownName = (effect?: Effect): string =>
+  ['could not evaluate', ...(effect ? [effectName(effect)] : [])].join(', ')
+
+/** What a waived finding would be without the comment. */
+const waivedAs = (w: Waived): string =>
+  w.kind === 'couldNotEvaluate' ? unknownName(w.effect) : effectName(w.effect)
 
 // A reason is a comment of any length. In the terminal a long one would push the
 // verdict out of sight, and a run of spaces could move what follows it to the
@@ -81,7 +106,6 @@ export function renderTerminal(
 ): string {
   const paint = makePaint(opts.color ?? false)
   const lines: string[] = []
-  const cne = report.couldNotEvaluate.length
   // Resource names, file paths, module sources and messages come from the
   // repository: print them as text, never as terminal commands. (Only our own
   // colors — `paint` — may emit escape sequences.)
@@ -110,22 +134,41 @@ export function renderTerminal(
   }
 
   // Most severe first.
-  section('blocking', '✗', ANSI.red, byEffect(report, Effect.Block))
+  section(
+    'blocking',
+    '✗',
+    ANSI.red,
+    withEffect(report.violations, Effect.Block),
+  )
   section(
     'approval required',
     '⏸',
     ANSI.yellow,
-    byEffect(report, Effect.RequireApproval),
+    withEffect(report.violations, Effect.RequireApproval),
   )
-  section('warnings', '‼', ANSI.yellow, byEffect(report, Effect.Warn))
+  section(
+    'warnings',
+    '‼',
+    ANSI.yellow,
+    withEffect(report.violations, Effect.Warn),
+  )
 
-  if (report.couldNotEvaluate.length > 0) {
-    lines.push(paint('── COULD NOT EVALUATE ──', ANSI.magenta, ANSI.bold))
-    for (const u of report.couldNotEvaluate) {
+  let unknownSections = 0
+  const unknownEffects: string[] = []
+  for (const { effect, marker, tone } of UNKNOWN_SECTIONS) {
+    const found = withEffect(report.couldNotEvaluate, effect)
+    if (found.length === 0) continue
+    unknownSections++
+    if (effect) unknownEffects.push(`${effectName(effect)}: ${found.length}`)
+    const title = unknownName(effect).toUpperCase()
+    lines.push(paint(`── ${title} ──`, tone, ANSI.bold))
+    for (const u of found) {
       lines.push(
-        `${paint('?', ANSI.magenta)} ${t(u.resource)}  (${t(u.file)}:${u.line}): ${t(u.reason)} (${t(u.ruleId)})`,
+        `${paint(marker, tone)} ${t(u.resource)}  (${t(u.file)}:${u.line}): ${t(u.reason)} (${t(u.ruleId)})`,
       )
       if (u.detail) lines.push(`    ${t(u.detail)}`)
+      if (u.approvers?.length)
+        lines.push(`    approvers: ${u.approvers.map(t).join(', ')}`)
     }
   }
 
@@ -156,6 +199,13 @@ export function renderTerminal(
   const waived =
     report.waived.length > 0 ? `, ${report.waived.length} waived` : ''
 
+  const cne = report.couldNotEvaluate.length
+  const unknown = paint(
+    `${cne} could not be evaluated` +
+      (unknownEffects.length > 0 ? ` (${unknownEffects.join(', ')})` : ''),
+    ANSI.magenta,
+  )
+
   lines.push('')
   if (report.violations.length === 0) {
     if (cne === 0) {
@@ -166,11 +216,11 @@ export function renderTerminal(
     } else {
       // No violations, but some checks couldn't be evaluated — those are
       // gaps to review, not successes, so don't show a clean green ✓.
+      const none = hasBlocking(report)
+        ? paint('✗ no violations', ANSI.red)
+        : paint('⚠ no violations', ANSI.magenta)
       lines.push(
-        `${paint('⚠ no violations', ANSI.magenta)}, but ${paint(
-          `${cne} could not be evaluated`,
-          ANSI.magenta,
-        )} — review the section above (${report.passed} passed)${waived}`,
+        `${none}, but ${unknown} — review the section${unknownSections > 1 ? 's' : ''} above (${report.passed} passed)${waived}`,
       )
     }
   } else {
@@ -179,16 +229,16 @@ export function renderTerminal(
       ? paint(`✗ ${count}`, ANSI.red)
       : paint(`⚠ ${count}`, ANSI.yellow)
     lines.push(
-      `${vmark}, ${paint(`${report.passed} passed`, ANSI.green)}, ${paint(`${cne} could not be evaluated`, ANSI.magenta)}${waived}`,
+      `${vmark}, ${paint(`${report.passed} passed`, ANSI.green)}, ${unknown}${waived}`,
     )
-    if (requiresApproval(report))
-      lines.push(
-        paint(
-          '⏸ approval required before apply (PLUVIAN_REQUIRES_APPROVAL)',
-          ANSI.yellow,
-        ),
-      )
   }
+  if (requiresApproval(report))
+    lines.push(
+      paint(
+        '⏸ approval required before apply (PLUVIAN_REQUIRES_APPROVAL)',
+        ANSI.yellow,
+      ),
+    )
   return lines.join('\n')
 }
 
@@ -260,11 +310,16 @@ const isProjectFinding = (file: string, line: number): boolean =>
 /**
  * Map a pluvian `Effect` to a SARIF result `level` (none | note | warning |
  * error). `Block` → `error` (fails the build); `Warn` and `RequireApproval`
- * → `warning` (RequireApproval needs human action, not a silent note). The
- * could-not-evaluate / ungoverned informational entries use `note`.
+ * → `warning` (RequireApproval needs human action, not a silent note). A
+ * could-not-evaluate entry without an effect and an ungoverned one use `note`.
  */
 const effectToSarifLevel = (e: Effect): 'error' | 'warning' =>
   e === Effect.Block ? 'error' : 'warning'
+
+const unknownToSarifLevel = (
+  u: Unevaluable,
+): ReturnType<typeof effectToSarifLevel> | 'note' =>
+  u.effect ? effectToSarifLevel(u.effect) : 'note'
 
 /**
  * Render the report as a SARIF 2.1.0 document — the OASIS-standard JSON
@@ -281,7 +336,8 @@ const effectToSarifLevel = (e: Effect): 'error' | 'warning' =>
  *    approvers) so consumers can filter/group beyond the SARIF baseline.
  *  - Each could-not-evaluate / ungoverned entry → a `note`-level result so
  *    the engine's "gaps must be visible" discipline carries through (they
- *    surface in the dashboard but do NOT gate like violations).
+ *    surface in the dashboard but do NOT gate like violations). One whose rule
+ *    has `onCouldNotEvaluate` has the level and properties of that effect.
  *  - What an ignore comment waived → `runs[].properties.waived`, NOT a result.
  *    SARIF has `suppressions` for it, but GitHub does not name that among the
  *    properties it uses, and has an alert for each result: every waived finding
@@ -297,7 +353,8 @@ const effectToSarifLevel = (e: Effect): 'error' | 'warning' =>
 export function renderSarif(report: CheckReport, tool: SarifToolInfo): string {
   // Deduplicate rules by id across violations + could-not-evaluate. A rule
   // that fires as a violation sets its default level from the effect; a rule
-  // seen ONLY as could-not-evaluate defaults to note.
+  // seen ONLY as could-not-evaluate defaults to what its rule wants done about
+  // that, or note.
   const ruleMeta = new Map<
     string,
     { message: string; level: 'error' | 'warning' | 'note' }
@@ -311,7 +368,10 @@ export function renderSarif(report: CheckReport, tool: SarifToolInfo): string {
   }
   for (const c of report.couldNotEvaluate) {
     if (!ruleMeta.has(c.ruleId))
-      ruleMeta.set(c.ruleId, { message: `rule ${c.ruleId}`, level: 'note' })
+      ruleMeta.set(c.ruleId, {
+        message: `rule ${c.ruleId}`,
+        level: unknownToSarifLevel(c),
+      })
   }
   const rules = [...ruleMeta.entries()].map(([id, m]) => ({
     id,
@@ -362,7 +422,7 @@ export function renderSarif(report: CheckReport, tool: SarifToolInfo): string {
 
   const cneResults = report.couldNotEvaluate.map((c) => ({
     ruleId: c.ruleId,
-    level: 'note' as const,
+    level: unknownToSarifLevel(c),
     message: {
       text: [
         'could not evaluate',
@@ -374,6 +434,8 @@ export function renderSarif(report: CheckReport, tool: SarifToolInfo): string {
     properties: {
       resource: c.resource,
       kind: 'couldNotEvaluate',
+      ...(c.effect ? { effect: c.effect } : {}),
+      ...(c.approvers ? { approvers: c.approvers } : {}),
       ...(moduleTraceOf(c.file) ? { moduleTrace: c.file } : {}),
     },
   }))

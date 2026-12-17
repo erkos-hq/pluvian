@@ -113,6 +113,13 @@ Three rules for whoever changes it:
   `${var.x}` or `${local.x}`: a call never passes one of these on.
 - **No verdict depends on it.** `reason` stays as it was: tools can match on it.
 
+Since 2.8.0, an entry can also have an `effect` (and `approvers`), from the rule's
+`onCouldNotEvaluate`. It is still the third outcome: the entry stays in
+`couldNotEvaluate`, and only the exit code, the approval signal and how it is shown
+go by the effect (`hasBlocking` and `requiresApproval` in `report/report.ts`).
+`evaluate` puts it on in one place, `record`, through which every pass reports. What
+`check` adds itself, for a module that is not followed, has no rule and so no effect.
+
 ### Rule 3 — the pipeline is a railway, but the inner loops are FOLDS
 
 Short-circuit-on-first-failure (`andThen`) is correct for the *outer*
@@ -518,6 +525,8 @@ export interface Unevaluable {
   readonly line:     number
   readonly reason:   string     // "ingress port or cidr is an unresolved reference"
   readonly detail?:  string     // "var.admin_cidr has no value in the project"
+  readonly effect?:  Effect.Block | Effect.RequireApproval  // the rule's onCouldNotEvaluate
+  readonly approvers?: string[] // if the effect is RequireApproval
 }
 
 // The success-track payload. FOUR outcomes (Rule 2), never on the Err track.

@@ -18,6 +18,7 @@ Optional knobs:
 
 - `.id('my-rule')` — a stable id (defaults to `rule-N`); used in ignore directives and SARIF. **Set one** for rules you'll keep.
 - `.onViolation(Effect.Block | Effect.Warn | Effect.RequireApproval)` — severity (defaults to `block`).
+- `.onCouldNotEvaluate(Effect.Block | Effect.RequireApproval)` — what to do if pluvian cannot evaluate the rule on a resource (by default it is only reported). See [make a gap stop the check](./understand-could-not-evaluate.md#make-a-gap-stop-the-check).
 - `.environment(Environment.Production)` — scope to an environment. See [scope to environment](./scope-to-environment.md).
 - `.region(...)`, `.providerAlias(...)` — scope to a region/provider alias.
 - `.approvers(...)` — who must sign off (for `require_approval`).

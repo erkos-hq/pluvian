@@ -31,6 +31,8 @@ Color when on a TTY (honors `NO_COLOR`), grouped by severity. Under a violation'
 
 Since 2.8.0, a line below a check that could not be evaluated says which value is missing, if pluvian can tell: [what each of these lines means](./understand-could-not-evaluate.md#how-to-read-a-could-not-evaluate-finding).
 
+Since 2.8.0, a rule can say that a check that could not be evaluated fails the build or asks for approval ([how](./understand-could-not-evaluate.md#make-a-gap-stop-the-check)). These have a section of their own, before the others that could not be evaluated: `COULD NOT EVALUATE, BLOCKING` (✗) and `COULD NOT EVALUATE, APPROVAL REQUIRED` (⏸). The line with the verdict counts them: `2 could not be evaluated (blocking: 1)`.
+
 If an [ignore comment](./handle-exceptions.md) waived a finding, there is a `WAIVED` section too, and the line with the verdict ends with the number: `✓ passed (12 checks), 1 waived` (up to 2.5.9, waived findings were in no report). They change neither the exit code nor the approval signal. A reason of more than 500 characters is cut here; JSON has all of it.
 
 CI runners take some of what a job prints as commands: GitHub Actions `::name::` at the start of a line and `##[name]`, Azure Pipelines `##vso[…]`, TeamCity `##teamcity[…]`. Since 2.6.1, if text from your files has one of these forms, or starts a line with `::` at all, pluvian prints its first character as an escape, as in `\x23#vso[…]`, so that it is no command. In JSON and SARIF it is `\u0023#vso[…]`, and parsing gives the text as it is in your file: a step that prints values from the parsed JSON has to see to that itself. If `pluvian.json` pins an older version, that version prints, by its own rules.
@@ -39,7 +41,7 @@ Use it for: local runs, pre-commit, human review.
 
 ### JSON
 
-Stable schema (`schemaVersion: 1`) for CI artifacts, custom dashboards, wrapping tools. Top-level fields: `schemaVersion`, `violations`, `passed`, `couldNotEvaluate`, `ungoverned`, `waived`, `requiresApproval`. Each violation carries `ruleId`, `message`, `rationale`, `effect`, `resource`, `file`, `line`, and optional `approvers` and `detail`. Each entry of `couldNotEvaluate` carries `ruleId`, `resource`, `file`, `line`, `reason` and, since 2.8.0, an optional `detail` that says which value is missing. See `report/report.ts` for the frozen shape.
+Stable schema (`schemaVersion: 1`) for CI artifacts, custom dashboards, wrapping tools. Top-level fields: `schemaVersion`, `violations`, `passed`, `couldNotEvaluate`, `ungoverned`, `waived`, `requiresApproval`. Each violation carries `ruleId`, `message`, `rationale`, `effect`, `resource`, `file`, `line`, and optional `approvers` and `detail`. Each entry of `couldNotEvaluate` carries `ruleId`, `resource`, `file`, `line`, `reason` and, since 2.8.0, an optional `detail` that says which value is missing. If its rule has `.onCouldNotEvaluate()`, it has an `effect` too (`block` or `require_approval`), and `approvers` if it asks for approval and the rule names them. See `report/report.ts` for the frozen shape.
 
 Each entry of `waived` is the finding with two more fields: `kind` (`violation` or `couldNotEvaluate`), and `waiver`, with the `reason` in the comment and the `ruleId` that it names. Either is left out if the comment does not have it. (The `reason` beside `kind` is another one: why the finding could not be evaluated.)
 
@@ -66,7 +68,7 @@ Use it for: building a custom dashboard, post-processing in a script, storing as
 The OASIS-standard interchange format for static-analysis findings. pluvian's SARIF passes the official `@microsoft/sarif-multitool validate` clean (verified per release).
 
 - Each `block` violation → `level: "error"`; `warn` / `require_approval` → `"warning"`.
-- Each could-not-evaluate + ungoverned entry → `level: "note"` (visible gap, does not gate). The message of a could-not-evaluate entry ends with the missing value, if it is known which one it is.
+- Each could-not-evaluate + ungoverned entry → `level: "note"` (visible gap, does not gate). One that has an `effect` has the level of that effect, as a violation does. The message of a could-not-evaluate entry ends with the missing value, if it is known which one it is.
 - Module-trace annotations and pluvian-specific data (resource, effect, rationale, approvers, moduleTrace) round-trip through `properties`.
 - What an ignore comment waived is in `runs[0].properties.waived`, in the form that JSON has, and not in `results`. GitHub code scanning has an alert for each result, and does not list SARIF's `suppressions` among the properties it uses, so by its documentation a waived finding would be an open alert there (not tried with an upload). Do not expect a dashboard to show this list: it is there for the record.
 - Project-level findings (e.g. "no Access Analyzer exists") carry no `locations` (SARIF-permitted) — context in the message.
@@ -97,8 +99,8 @@ pluvian's exit code makes the three outcomes distinguishable for CI:
 
 | Exit  | Meaning                                                                                                           |
 | ----- | ----------------------------------------------------------------------------------------------------------------- |
-| **0** | Ok — no `block` violations (warnings / could-not-evaluate / require_approval do not fail)                         |
-| **1** | Ok run, but one or more `block` violations fired — **CI fails**                                                   |
+| **0** | Ok — nothing that blocks (warnings / could-not-evaluate / require_approval do not fail)                           |
+| **1** | Ok run, but one or more `block` violations fired, or a rule with `.onCouldNotEvaluate(Effect.Block)` could not be evaluated — **CI fails** |
 | **2** | Operational error (config not found, version mismatch it could not re-run past, spec invalid, no Terraform files in a `terraform` path, parse failure, [a `.terraform` folder that does not fit](#when-the-terraform-folder-stops-the-check), an [approval file](#require_approval--the-manual-gate) or a [report](#read-the-report-in-another-program) that cannot be written) — pluvian could not do its job |
 
 Note: `warn` and `require_approval` do **not** fail the build (exit 0). `require_approval` instead emits a signal for a downstream manual-approval gate (see below).
@@ -137,7 +139,7 @@ Each rule has an **effect** — what happens when it fires:
 
 ## require_approval — the manual gate
 
-When a `require_approval` rule fires, pluvian writes `PLUVIAN_REQUIRES_APPROVAL=true` for CI:
+When a `require_approval` rule fires, or a rule with `.onCouldNotEvaluate(Effect.RequireApproval)` could not be evaluated, pluvian writes `PLUVIAN_REQUIRES_APPROVAL=true` for CI:
 
 - **GitLab CI** → a `dotenv` artifact (`pluvian.env`) a downstream job gates on.
 - **GitHub Actions** → appended to `$GITHUB_ENV`.

@@ -116,7 +116,7 @@ It must stand directly in the top-level block, not in a nested one such as `ingr
 ✓ passed (12 checks), 1 waived
 ```
 
-- The words after the rule's id say what the finding would be without the comment: `blocking`, `approval required`, `warning` or `could not evaluate`.
+- The words after the rule's id say what the finding would be without the comment: `blocking`, `approval required`, `warning` or `could not evaluate`. If the rule has [`.onCouldNotEvaluate()`](./understand-could-not-evaluate.md#make-a-gap-stop-the-check), the last one has its effect too: `could not evaluate, blocking`.
 - A comment in the file of a module is listed once for each call of the module, as the findings would be.
 - If several comments cover one finding, you see one that has a reason, and one that names the rule before one for all rules.
 - A comment that suppresses nothing is not listed. If it starts to suppress something later, that finding is.
@@ -138,7 +138,7 @@ Some teams add a CI check that lists all suppressions, or require a ticket refer
 - **Suppress globally** (no `.pluvianignore` file, no `--no-check` flag). A governance tool with a silent bypass defeats its own purpose. Every suppression is local, on a block, in the diff.
 - **Set an end date.** pluvian reads no date in the reason, so a directive does not end by itself. Put a ticket in the reason, and go through the directives from time to time.
 - **Keep the approval.** A suppressed finding from a `RequireApproval` rule does not ask for approval. It is in the report, as `approval required`.
-- **Suppress could-not-evaluate to hide a gap.** You _can_ attach the directive, but the honest path for a genuine could-not-evaluate is usually to [understand it](./understand-could-not-evaluate.md) or supply the missing value — suppression takes the gap out of the count, and it is then in the report as waived.
+- **Suppress could-not-evaluate to hide a gap.** You _can_ attach the directive, but the honest path for a genuine could-not-evaluate is usually to [understand it](./understand-could-not-evaluate.md) or supply the missing value — suppression takes the gap out of the count, and it is then in the report as waived. If the rule has `.onCouldNotEvaluate()`, so that the gap stops the check, the directive is the way to let one resource through: say in the reason how you know that it is all right.
 
 ## See also
 

@@ -21,6 +21,19 @@ describe('RuleBuilder — effect + approvers', () => {
     }
   })
 
+  it('carries onCouldNotEvaluate() into the rule, and has none without it', () => {
+    const base = () =>
+      rule()
+        .resource(AwsResource.DbInstance)
+        .denyWhenTrue(AwsAttribute.PubliclyAccessible)
+        .message('m')
+    const given = base().onCouldNotEvaluate(Effect.Block).validate(0)
+    expect(given.ok && given.value.onCouldNotEvaluate).toBe(Effect.Block)
+    const none = base().onViolation(Effect.Block).validate(0)
+    expect(none.ok).toBe(true)
+    expect(none.ok && none.value.onCouldNotEvaluate).toBeUndefined()
+  })
+
   it('leaves approvers undefined when none are set', () => {
     const r = rule()
       .resource(AwsResource.DbInstance)

@@ -3,13 +3,14 @@
 // for the output channel (repository text inert and bounded), and whether the
 // check failed. Pure (the check is injected), so the failure paths — a file
 // that does not parse, an unexpected exception — are tested directly.
+import { Effect } from '@erkos/pluvian'
 import {
   describeError,
   describeThrown,
   mapError,
   unexpectedError,
 } from './errors'
-import { mapReport, type VisibilityOptions } from './diagnostics'
+import { mapReport, unknownName, type VisibilityOptions } from './diagnostics'
 import type { CheckOutcome } from './engine-bridge'
 import { inert } from './inert'
 import { pinMismatch } from './pin'
@@ -105,6 +106,14 @@ export async function runProject(
             `  ✗ ${oneLine(v.resource, 200)} (${oneLine(v.file, 400)}:${v.line}) — ` +
             block(inert(v.message, LOG_MAX)),
         ),
+        ...report.couldNotEvaluate
+          .filter((u) => u.effect)
+          .map(
+            (u) =>
+              `  ${u.effect === Effect.Block ? '✗' : '⏸'} ${oneLine(u.resource, 200)} (${oneLine(u.file, 400)}:${u.line}) — ` +
+              `${oneLine([u.reason, ...(u.detail ? [u.detail] : [])].join(' — '), LOG_MAX)} ` +
+              `(${oneLine(u.ruleId, 100)}), ${unknownName(u.effect)}`,
+          ),
         // Here only: a squiggle would put back what the comment took away.
         ...report.waived.map((w) => {
           const what = [

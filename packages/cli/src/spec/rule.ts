@@ -250,6 +250,10 @@ const MISPLACED_LEFT_OUT =
   'which must be .mustEqual(), .mustBeOneOf(), .mustBeAtLeast() or ' +
   '.mustBeAtMost()'
 
+/** What a rule can want done if pluvian cannot evaluate it. It is reported anyway,
+ *  so a warning would change nothing. */
+export type UnknownEffect = Effect.Block | Effect.RequireApproval
+
 export interface Rule {
   readonly id: string
   readonly target: ResourceTarget
@@ -264,11 +268,12 @@ export interface Rule {
   readonly providerAlias?: string
   /** If set, the rule applies only to resources whose provider region is in
    *  this allowlist (e.g. `['eu-west-1', 'europe-west1']` for GDPR residency).
-   *  A resource whose region is unknown (no provider block) degrades to
-   *  could-not-evaluate — never a false pass. */
+   *  A resource whose region is unknown (no provider block) is skipped. */
   readonly regions?: string[]
   readonly conditions: Condition[]
   readonly effect: Effect
+  /** Without one, what could not be evaluated is only reported. */
+  readonly onCouldNotEvaluate?: UnknownEffect
   readonly message: string
   readonly rationale?: string
   /** For require_approval rules: who must sign off. */
@@ -288,6 +293,7 @@ export class RuleBuilder {
   private _regions?: string[]
   private _conditions: Condition[] = []
   private _effect: Effect = Effect.Block
+  private _onCouldNotEvaluate?: UnknownEffect
   private _message?: string
   private _rationale?: string
   private _approvers: Approver[] = []
@@ -357,10 +363,10 @@ export class RuleBuilder {
 
   /**
    * Scope the rule to resources in the listed provider regions (e.g.
-   * `.region('eu-west-1', 'europe-west1')` for GDPR residency). A resource
-   * whose region is unknown (no provider block declaring a region) degrades
-   * to could-not-evaluate — never a false pass. Like `.environment(X)`, this
-   * is a fail-open filter, not a check.
+   * `.region('eu-west-1', 'europe-west1')` for GDPR residency). Like
+   * `.environment(X)`, this is a fail-open filter, not a check: a resource
+   * whose region is unknown (no provider block declaring a region) is skipped.
+   * `.denyNonApprovedRegion()` reports such a one.
    */
   region(...regions: (string & {})[]): this {
     this._regions = regions
@@ -798,6 +804,22 @@ export class RuleBuilder {
     return this
   }
 
+  /**
+   * What to do about a resource that pluvian cannot evaluate this rule on, such
+   * as one whose ports come from a variable without a value. Without it, that is
+   * reported and changes nothing. `Block` fails the check, `RequireApproval` asks
+   * for approval. It stays a could-not-evaluate finding, so an ignore comment
+   * waives it.
+   *
+   * It does not count a module that pluvian cannot read, nor a resource that a
+   * filter (`.environment()`, `.region()`, `.providerAlias()`) leaves out: no
+   * rule is evaluated there.
+   */
+  onCouldNotEvaluate(effect: UnknownEffect): this {
+    this._onCouldNotEvaluate = effect
+    return this
+  }
+
   approvers(...names: Approver[]): this {
     this._approvers = names
     return this
@@ -871,6 +893,7 @@ export class RuleBuilder {
       regions: this._regions,
       conditions: this._conditions,
       effect: this._effect,
+      onCouldNotEvaluate: this._onCouldNotEvaluate,
       message: this._message!,
       rationale: this._rationale,
       approvers: this._approvers.length > 0 ? this._approvers : undefined,
@@ -883,6 +906,7 @@ export const rule = (): RuleBuilder => new RuleBuilder()
 /** What a spec may change in a rule of a pack: how it is reported. */
 const CHANGEABLE: readonly Method[] = [
   'onViolation',
+  'onCouldNotEvaluate',
   'id',
   'message',
   'rationale',
