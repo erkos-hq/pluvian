@@ -42,14 +42,14 @@ describe('normalize — var/local resolution', () => {
   })
 
   it('leaves a var without a default unresolved', () => {
-    expect(cidrOf(root({ cidr_blocks: ['${var.no_default}'] }))).toEqual({
+    expect(cidrOf(root({ cidr_blocks: ['${var.no_default}'] }))).toMatchObject({
       kind: 'unresolved',
       expr: '${var.no_default}',
     })
   })
 
   it('leaves an unknown reference unresolved', () => {
-    expect(cidrOf(root({ cidr_blocks: ['${var.missing}'] }))).toEqual({
+    expect(cidrOf(root({ cidr_blocks: ['${var.missing}'] }))).toMatchObject({
       kind: 'unresolved',
       expr: '${var.missing}',
     })
@@ -120,14 +120,16 @@ describe('normalize — var/local resolution', () => {
     it('leaves a compound interpolation unresolved when the ref has no default', () => {
       expect(
         cidrOf(root({ cidr_blocks: ['prefix-${var.no_default}'] })),
-      ).toEqual({
+      ).toMatchObject({
         kind: 'unresolved',
         expr: 'prefix-${var.no_default}',
       })
     })
 
     it('leaves a compound interpolation unresolved for an unknown ref', () => {
-      expect(cidrOf(root({ cidr_blocks: ['prefix-${var.missing}'] }))).toEqual({
+      expect(
+        cidrOf(root({ cidr_blocks: ['prefix-${var.missing}'] })),
+      ).toMatchObject({
         kind: 'unresolved',
         expr: 'prefix-${var.missing}',
       })
@@ -138,7 +140,7 @@ describe('normalize — var/local resolution', () => {
         cidrOf(
           root({ cidr_blocks: ['pre-${var.admin_cidr}-${var.no_default}'] }),
         ),
-      ).toEqual({
+      ).toMatchObject({
         kind: 'unresolved',
         expr: 'pre-${var.admin_cidr}-${var.no_default}',
       })
@@ -149,7 +151,7 @@ describe('normalize — var/local resolution', () => {
       // whole expr stays unresolved honestly.
       expect(
         cidrOf(root({ cidr_blocks: ['prefix-${var.x == "y" ? "a" : "b"}'] })),
-      ).toEqual({
+      ).toMatchObject({
         kind: 'unresolved',
         expr: 'prefix-${var.x == "y" ? "a" : "b"}',
       })
@@ -168,7 +170,7 @@ describe('normalize — var/local resolution', () => {
             cidr_blocks: ['serviceAccount:${google_service_account.x.email}'],
           }),
         ),
-      ).toEqual({
+      ).toMatchObject({
         kind: 'unresolved',
         expr: 'serviceAccount:${google_service_account.x.email}',
         resolvedRef: { type: 'google_service_account', name: 'x' },

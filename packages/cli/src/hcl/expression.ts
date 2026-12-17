@@ -272,14 +272,21 @@ export function canBe(text: string, wanted: string): boolean {
   return at === own.length
 }
 
+/** What is outside each `${…}` of a text, or undefined if that cannot be told. */
+const ownText = (text: string): string | undefined => splitText(text)?.own
+
 /**
- * What is outside each `${…}` of a text, or undefined if that cannot be told. One
- * that is long, or has many `}`, would be slow: each can be the end of a `${…}`.
+ * The `${…}` of a text, and what is outside of them, or undefined if that cannot
+ * be told. One that is long, or has many `}`, would be slow: each can be the end
+ * of a `${…}`.
  */
-function ownText(text: string): string | undefined {
+export function splitText(
+  text: string,
+): { own: string; live: string[] } | undefined {
   if (text.length > MOST_CHARACTERS || text.split('}').length > MOST_ENDS + 1)
     return undefined
   if (text.includes('%{')) return undefined
+  const live: string[] = []
   let own = ''
   let at = 0
   for (let i = text.indexOf('${'); i !== -1; i = text.indexOf('${', at)) {
@@ -289,6 +296,7 @@ function ownText(text: string): string | undefined {
     do at = text.indexOf('}', at) + 1
     while (at > 0 && !expressionIn(text.slice(i, at)))
     if (at === 0) return undefined
+    live.push(text.slice(i, at))
   }
-  return own + text.slice(at)
+  return { own: own + text.slice(at), live }
 }

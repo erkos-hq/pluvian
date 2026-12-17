@@ -853,7 +853,11 @@ describe('normalize — tagKeys delegates to resolveMergeMap (no regression)', (
     }
     const scope = buildScope([parsed])
     const res = normalize(parsed, 'main.tf', raw, scope)
-    expect(res[0]?.tags).toEqual({ kind: 'partial', keys: ['Team'] })
+    expect(res[0]?.tags).toEqual({
+      kind: 'partial',
+      keys: ['Team'],
+      because: 'var.tags has no value in the project',
+    })
   })
 })
 

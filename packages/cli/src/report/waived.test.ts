@@ -69,6 +69,15 @@ describe('waived findings in the terminal', () => {
     )
   })
 
+  it('say what is behind a value that is not known', () => {
+    const waived = [{ ...unknown, detail: 'var.port has no value' }]
+    expect(renderTerminal(report({ waived })).split('\n').slice(1, 4)).toEqual([
+      '○ aws_security_group.unknown  (terraform/main.tf:12): port is an unresolved reference (no-ssh, could not evaluate)',
+      '    var.port has no value',
+      '    ↳ no reason given',
+    ])
+  })
+
   it.each([
     [Effect.Block, 'blocking'],
     [Effect.RequireApproval, 'approval required'],

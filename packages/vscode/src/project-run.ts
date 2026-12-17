@@ -107,10 +107,10 @@ export async function runProject(
         ),
         // Here only: a squiggle would put back what the comment took away.
         ...report.waived.map((w) => {
-          const what =
-            w.kind === 'violation'
-              ? [w.message, ...(w.detail ? [w.detail] : [])].join(' — ')
-              : w.reason
+          const what = [
+            w.kind === 'violation' ? w.message : w.reason,
+            ...(w.detail ? [w.detail] : []),
+          ].join(' — ')
           return (
             `  ○ ${oneLine(w.resource, 200)} (${oneLine(w.file, 400)}:${w.line}) — ` +
             `${oneLine(what, LOG_MAX)} (${oneLine(w.ruleId, 100)}), ` +

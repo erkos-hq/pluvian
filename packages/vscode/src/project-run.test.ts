@@ -85,6 +85,7 @@ describe('runProject — one project, one check, whatever happens', () => {
         file: 'main.tf',
         line: 19,
         reason: 'unresolved var',
+        detail: 'var.port has no value in the project',
         waiver: {},
       },
       {
@@ -113,7 +114,7 @@ describe('runProject — one project, one check, whatever happens', () => {
     )
     expect(r.log.slice(2, 4)).toEqual([
       '  ○ aws_security_group.bastion (main.tf:9) — SSH must not be open — port 22 open to 0.0.0.0/0 (no-ssh), waived: bastion, OPS-12',
-      '  ○ aws_security_group.unknown (main.tf:19) — unresolved var (no-ssh), waived: no reason given',
+      '  ○ aws_security_group.unknown (main.tf:19) — unresolved var — var.port has no value in the project (no-ssh), waived: no reason given',
     ])
     // One line each, whatever the repository wrote.
     expect(r.log).toHaveLength(5)

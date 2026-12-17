@@ -31,7 +31,7 @@ describe('normalize — tags', () => {
   })
 
   it('treats an interpolated tags expression as unresolved', () => {
-    expect(byName('dynamic_tags')?.tags).toEqual({ kind: 'unresolved' })
+    expect(byName('dynamic_tags')?.tags).toMatchObject({ kind: 'unresolved' })
   })
 })
 
@@ -80,7 +80,7 @@ describe('normalize — tags reference + merge resolution', () => {
     const r = norm({
       resource: { aws_s3_bucket: { x: [{ tags: '${var.tags}' }] } },
     })
-    expect(r.tags).toEqual({ kind: 'unresolved' })
+    expect(r.tags).toMatchObject({ kind: 'unresolved' })
   })
 })
 
@@ -254,7 +254,7 @@ describe('normalize — provider default_tags / default_labels', () => {
         aws_s3_bucket: { x: [{ tags: '${var.tags}' }] },
       },
     })[0]!
-    expect(r.tags).toEqual({ kind: 'unresolved' })
+    expect(r.tags).toMatchObject({ kind: 'unresolved' })
   })
 
   it('resolves a provider default_tags that references a var with a default', () => {
@@ -290,6 +290,6 @@ describe('normalize — provider default_tags / default_labels', () => {
         aws_s3_bucket: { x: [{ tags: '${var.tags}' }] },
       },
     })[0]!
-    expect(r.tags).toEqual({ kind: 'unresolved' })
+    expect(r.tags).toMatchObject({ kind: 'unresolved' })
   })
 })

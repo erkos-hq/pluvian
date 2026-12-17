@@ -312,6 +312,34 @@ describe('message composition', () => {
       'not resolvable (could not evaluate — rule r-9)',
     )
   })
+
+  it('couldNotEvaluate messages say what is behind the value, inert and bounded', () => {
+    const message = (detail: string) =>
+      mapReport(
+        report({
+          couldNotEvaluate: [
+            {
+              ruleId: 'r-9',
+              resource: 'x.y',
+              file: 'a.tf',
+              line: 1,
+              reason: 'not resolvable',
+              detail,
+            },
+          ],
+        }),
+        { showCouldNotEvaluate: true, showUngoverned: false },
+      ).items[0]!.message
+    expect(message('var.x has no value in the project')).toBe(
+      'not resolvable (could not evaluate — rule r-9)\nvar.x has no value in the project',
+    )
+    const hostile = message(
+      `${String.fromCodePoint(0x1b)}[2J\n${'x'.repeat(9000)}`,
+    )
+    expect(hostile).not.toContain(String.fromCodePoint(0x1b))
+    expect(hostile.split('\n')).toHaveLength(2)
+    expect(hostile.length).toBeLessThan(5000)
+  })
 })
 
 describe('the files whose change starts a check', () => {

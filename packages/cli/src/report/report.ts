@@ -125,6 +125,7 @@ export function renderTerminal(
       lines.push(
         `${paint('?', ANSI.magenta)} ${t(u.resource)}  (${t(u.file)}:${u.line}): ${t(u.reason)} (${t(u.ruleId)})`,
       )
+      if (u.detail) lines.push(`    ${t(u.detail)}`)
     }
   }
 
@@ -135,7 +136,7 @@ export function renderTerminal(
       lines.push(
         `${paint('○', ANSI.yellow)} ${t(w.resource)}  (${t(w.file)}:${w.line}): ${t(what)} (${t(w.ruleId)}, ${waivedAs(w)})`,
       )
-      if (w.kind === 'violation' && w.detail) lines.push(`    ${t(w.detail)}`)
+      if (w.detail) lines.push(`    ${t(w.detail)}`)
       lines.push(`    ↳ ${t(reasonText(w))}`)
     }
   }
@@ -362,7 +363,13 @@ export function renderSarif(report: CheckReport, tool: SarifToolInfo): string {
   const cneResults = report.couldNotEvaluate.map((c) => ({
     ruleId: c.ruleId,
     level: 'note' as const,
-    message: { text: `could not evaluate: ${c.reason}` },
+    message: {
+      text: [
+        'could not evaluate',
+        c.reason,
+        ...(c.detail ? [c.detail] : []),
+      ].join(': '),
+    },
     locations: locationsFor(c.file, c.line),
     properties: {
       resource: c.resource,

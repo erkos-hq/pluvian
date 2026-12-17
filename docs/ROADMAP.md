@@ -2614,6 +2614,19 @@ How to read them on `main`:
   compared value. All of these are exit code 2 now, and an entry of `spec` that
   is not a rule is named instead of ending in a `TypeError`. A typo in plain
   text still loads, as above.
+- ✅ **A typo and a variable without a value had the same message** — DONE in
+  2.8.0 (`src/hcl/why-unknown.ts`). `xdfdw.admin_cidr` and an unset
+  `var.admin_cidr` both gave "ingress port or cidr is an unresolved reference",
+  so a misspelled name that switches a rule off looked like an honest gap. A
+  line below it now names what is missing, and why. What is left:
+  - **IAM policies have no such line** — OPEN, LOW. In the dogfood, they are
+    most of the findings without one that are not about a module. Their parts
+    (`PolicyText`, `src/hcl/model.ts`) do not say why they are not known, and
+    neither do the members and roles of a Google Cloud IAM binding. Fix: carry
+    `because` with those values too.
+  - **In a module, most lines say only that a value is not known** — OPEN, LOW.
+    The text can be the caller's, so "is not declared" is never said there. Fix:
+    the same as for "Compound module-call arguments in the caller's scope".
 - **A value of an object, tuple or `any` type is compared as written** — OPEN,
   MEDIUM (pre-existing on `main`; 7c gates round 21, a01–a17). pluvian applies
   a declared type's conversion for `string`, `number`, `bool` and a list, set

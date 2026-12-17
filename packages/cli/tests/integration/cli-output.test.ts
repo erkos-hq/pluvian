@@ -100,6 +100,64 @@ describe('a spec with a misspelled enum member (end-to-end)', () => {
   })
 })
 
+describe('why a check could not be evaluated (end-to-end)', () => {
+  const dir = () => {
+    const at = project({ spec: 'spec.ts', terraform: '.' })
+    fs.writeFileSync(
+      path.join(at, 'main.tf'),
+      'variable "admin_cidr" {}\n' +
+        [
+          '[var.admin_cidr]',
+          '[var.admn_cidr]',
+          'split(",", "hunter2,${var.x}")',
+        ]
+          .map(
+            (from, i) =>
+              `resource "aws_security_group" "g${i}" {\n` +
+              '  ingress {\n    from_port = 22\n    to_port = 22\n' +
+              `    cidr_blocks = ${from}\n  }\n}\n`,
+          )
+          .join(''),
+    )
+    fs.writeFileSync(
+      path.join(at, 'spec.ts'),
+      "import { rule, AwsResource, Port } from '@erkos/pluvian'\n" +
+        'export const spec = [\n' +
+        '  rule().id("no-ssh").resource(AwsResource.SecurityGroup)\n' +
+        '    .denyIngress(Port.SSH).message("no SSH"),\n' +
+        ']\n',
+    )
+    return at
+  }
+  const whys = [
+    'var.admin_cidr has no value in the project',
+    'var.admn_cidr is not declared in this folder',
+    'an expression that pluvian does not work out',
+  ]
+
+  it('is told for each, with the names and without the expression', () => {
+    const r = run(dir(), ['check'])
+    expect(r.code).toBe(0)
+    expect(r.stdout.split('\n').filter((l) => /^ {4}\S/.test(l))).toEqual(
+      whys.map((why) => `    ${why}`),
+    )
+    expect(r.stdout).not.toContain('hunter2')
+  })
+
+  it('is in the JSON and SARIF files too', () => {
+    const at = dir()
+    const json = JSON.parse(run(at, ['check', '--format', 'json']).stdout)
+    expect(
+      json.couldNotEvaluate.map((u: { detail?: string }) => u.detail),
+    ).toEqual(whys)
+    const sarif = JSON.parse(run(at, ['check', '--format', 'sarif']).stdout)
+    const texts = sarif.runs[0].results.map(
+      (r: { message: { text: string } }) => r.message.text,
+    )
+    expect(texts).toEqual(whys.map((why) => expect.stringMatching(`: ${why}$`)))
+  })
+})
+
 describe('waived findings (end-to-end)', () => {
   // All findings of the project are waived, one that blocks and one that needs
   // an approval among them.
