@@ -9,7 +9,14 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
-## 2.8.1 (unreleased)
+## 2.8.1
+
+A fix release: a list of rules or routes given as one value, as in `ingress = var.rules`, is read now. Up to 2.8.0 it
+was left out, and a rule on such a list passed whatever it held. A configuration that does not write a list this way
+gives the same verdicts, counts and exit codes as on 2.8.0. On the 26 public repositories that we test each release on,
+no finding changes: none of them writes a list this way.
+
+**The version in `pluvian.json` decides which pluvian the CLI runs.** To get the fix, raise it to `2.8.1`.
 
 ### Fixed — a list of rules or routes given as one value was never read
 
