@@ -9,7 +9,15 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
-## 2.8.2 (unreleased)
+## 2.8.2
+
+A fix release: `.denyIngress()` and `.denyEgress()` take a source that is nearly every address, such as `0.0.0.0/1`, for
+the internet. Up to 2.8.1 only the texts `0.0.0.0/0` and `::/0` counted, and such a source passed. Verdicts change only
+where a source is every address or nearly every address and is not written as `0.0.0.0/0` or `::/0`, or where a network
+ACL has `deny` entries before an `allow`. On the 26 public repositories that we test each release on, no finding
+changes.
+
+**The version in `pluvian.json` decides which pluvian the CLI runs.** To get the fix, raise it to `2.8.2`.
 
 ### Fixed — a source that is nearly every address was not taken for the internet
 
