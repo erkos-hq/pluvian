@@ -152,9 +152,11 @@ Two distinct "gap" categories, both surfaced but for different reasons:
 | Output category        | Meaning                                                                            | Action                                                                 |
 | ---------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | **could not evaluate** | pluvian has a rule for this resource, but can't statically resolve a value it needs | Review the reason; accept, supply a default, narrow scope, or suppress |
-| **ungoverned**         | pluvian _recognizes_ the resource type but has no rule for it                       | Add a custom rule, or accept the coverage gap                          |
+| **ungoverned**         | pluvian does not know the resource type, so no rule can check it                   | Check it with another tool, or accept the coverage gap                 |
 
-Both are visible so coverage is honest. A clean run has 0 violations, 0 could not evaluate, 0 ungoverned and 0 waived — that's a fully-governed, fully-resolved project without exceptions.
+Both are visible so coverage is honest. A clean run has 0 violations, 0 could not evaluate, 0 ungoverned and 0 waived — that's a fully-resolved project without exceptions, in which pluvian knows every resource type.
+
+It does not mean that a rule checks every resource. A resource of a type that pluvian knows, but that no rule of your spec names, is in no list. The [resource → rules index](../reference/rules/resource-index.md) shows which types the shipped rules cover.
 
 ## In SARIF / JSON output
 
