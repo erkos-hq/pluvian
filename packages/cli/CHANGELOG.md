@@ -9,6 +9,67 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.8.1 (unreleased)
+
+### Fixed — a list of rules or routes given as one value was never read
+
+Terraform takes some lists of blocks as one value: `ingress = var.rules` in place of `ingress { … }`. pluvian read only
+the blocks, so such a list was left out, and the rule passed whatever it held, also with
+`.onCouldNotEvaluate(Effect.Block)`:
+
+```hcl
+variable "admin_rules" {
+  default = [{
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+    # ...
+  }]
+}
+
+resource "aws_security_group" "open" {
+  ingress = var.admin_rules
+}
+```
+
+Up to 2.8.0 this passed. Now:
+
+```text
+✗ aws_security_group.open  (main.tf:11)
+    SSH must not be open to the internet
+    port 22 open to 0.0.0.0/0
+```
+
+- **What is read:** the `ingress` and `egress` of `aws_security_group` and `aws_default_security_group`, the `ingress`
+  of `aws_network_acl` and `aws_default_network_acl`, the `security_rule` of `azurerm_network_security_group`, and the
+  `route` of `aws_route_table` and `aws_default_route_table`, for `.denyIfReachable()`.
+- **A value that pluvian knows is read as the blocks it holds:** the default of a variable, a `.tfvars` file, a local,
+  what a module is given, `concat(...)`, and a list of such values (`[local.one]`).
+- **A field that an element leaves out, or gives as `null`, could not be evaluated** if the rule reads it, as in a
+  `dynamic` block: the type of the variable can give it a default that opens the port (`optional(string, "-1")`). An
+  empty list, `[]`, is read as no addresses.
+- **A value that pluvian does not know could not be evaluated.** The line below the finding names it:
+  `var.rules has no value in the project`. So are a `for` expression, a conditional, `each.value.rules`, and in most
+  cases `toset(...)`, `tolist(...)` or `flatten(...)` of such a list: pluvian does not work these out yet.
+- **A list of route values reads the routes that pluvian knows** beside those it does not know, as in
+  `[local.one, var.u]`. If one of them is not known, a rule of `.denyIfReachable()` could not be evaluated, unless a
+  route that is known reaches the target. A function with a part that is not known, as in `concat(local.routes, var.u)`,
+  is not known as a whole. No line below the finding names the value: the rules on what a resource can reach do not
+  have that line yet.
+
+### Before you upgrade
+
+- **A configuration that is written this way can get violations and could-not-evaluate findings** that 2.8.0 did not
+  report, and exit code 1: from a new violation of a rule that blocks, or from a finding that could not be evaluated if
+  the rule has `.onCouldNotEvaluate(Effect.Block)`.
+- **A list of values such as `[local.one]` was could-not-evaluate,** and is read now: a violation if it opens the port,
+  and a pass if it does not.
+- **One case goes the other way.** An `aws_network_acl_rule` that opens a port, on a network ACL whose own `ingress` is
+  given as one value, was a violation. Now it could not be evaluated if that list is not known or holds a `deny`, as
+  with `ingress` blocks: the `deny` may come first. AWS says not to use the two together.
+- **The version in `pluvian.json` decides which pluvian the CLI runs.** So raise it to `2.8.1`.
+
 ## 2.8.0
 
 A feature release about the checks that pluvian could not evaluate. A rule can now fail the check, or ask for approval,

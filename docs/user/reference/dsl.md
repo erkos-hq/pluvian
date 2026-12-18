@@ -78,9 +78,11 @@ Grouped by what they check. The first argument is often a typed enum (`Port`, `A
 | Method                              | Fires when                                                                                                                    |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | `.denyIngress(Port…)`               | An ingress rule (SG / NACL / GCP firewall / Azure NSG) opens one of the ports to the internet: `0.0.0.0/0` or `::/0` (IPv6).  |
-| `.denyEgress(Port…)`                | The same for egress, only in AWS security groups: an `egress` block or `aws_vpc_security_group_egress_rule`.                  |
+| `.denyEgress(Port…)`                | The same for egress, only in AWS security groups: an `egress` block or list, or `aws_vpc_security_group_egress_rule`.         |
 
 `denyIngress` reads the cloud-neutral `ingress` field — one rule covers AWS SGs, AWS NACLs, GCP firewalls, and Azure NSGs.
+
+Since 2.8.1, a list of rules given as one value counts too, as in `ingress = var.rules` or, on Azure, `security_rule = var.rules`: what pluvian knows is read as the rules it holds, and what it does not know could not be evaluated. The `route` of a route table counts the same way, for `.denyIfReachable()`. If an element of a list of rules leaves out a field that pluvian reads, or gives it as `null`, that field is not known, as the type of a variable can give it a default: the rule could not be evaluated, unless the rest of the element already opens the port.
 
 With `.denyIngress(…)`, a rule on a security group also judges the group's rules written as resources of their own: `aws_security_group_rule` and `aws_vpc_security_group_ingress_rule` for `AwsResource.SecurityGroup`, and `azurerm_network_security_rule` for `AzureResource.NetworkSecurityGroup`.
 

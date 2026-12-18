@@ -33,6 +33,7 @@ import {
 } from './model'
 import {
   MEMO,
+  NEVER_KNOWN,
   RESERVED_UNKNOWN_VARIABLE,
   DECLARED,
   ROOT_SCOPE,
@@ -1203,16 +1204,33 @@ const mapIngressObj = (
   ...protocolIn(o, 'protocol', scope),
 })
 
+/** What `mapIngressObj` reads of a rule of a security group. */
+const SECURITY_GROUP_RULE: Reader = {
+  strict: (key) => key === 'protocol',
+  fields: [
+    'from_port',
+    'to_port',
+    'protocol',
+    'cidr_blocks',
+    'ipv6_cidr_blocks',
+  ],
+}
+
 /** The `ingress` or `egress` blocks of a security group. */
 const groupRules = (
+  type: string,
   block: Record<string, unknown>,
   name: string,
   scope: Scope,
 ): IngressRule[] =>
-  ruleBlocks(block, name, scope, (key) => key === 'protocol').map((b) => ({
-    ...mapIngressObj(b.content, scope),
-    ...(b.maybe && { maybe: true as const }),
-  }))
+  listedBlocks(type, block, name, scope, SECURITY_GROUP_RULE).map((b) =>
+    isUnknownBlock(b)
+      ? unknownRule(b)
+      : {
+          ...mapIngressObj(b.content, scope),
+          ...(b.maybe && { maybe: true as const }),
+        },
+  )
 
 /**
  * AWS wants a source in every network ACL entry, and in every rule that is a
@@ -1502,10 +1520,12 @@ function collectionOf(forEach: unknown, scope: Scope): unknown {
  */
 interface RuleBlock {
   /**
-   * What an element of the `dynamic` leaves out, or gives as `null`, is
-   * `undefined` here: the type of its variable can have a default for it. So is
-   * a conditional, in a module: it may be one of the caller (see `resolveValue`).
-   * Only for the arguments that are `strict`, or if a function gives the list.
+   * What is not known in an element of a `dynamic` block, or of a list given as
+   * one value, is `undefined` here: a field it gives as `null`, or leaves out,
+   * for which the type of its variable can have a default (`unsettled`,
+   * `Reader.fields`); and what may be a conditional of a module's caller (see
+   * `resolveValue`), for the arguments that are `strict` or if a function gives
+   * the list.
    */
   readonly content: Record<string, unknown>
   /** It is not known how many of these there are: there may be none. */
@@ -1513,13 +1533,61 @@ interface RuleBlock {
 }
 
 /**
+ * The blocks of a list given as one value that pluvian does not know
+ * (`ingress = var.rules`, `listedBlocks`), or one of them: nothing of them is
+ * known. `unknown` is that value, with why.
+ */
+interface UnknownBlock {
+  readonly unknown: NormalizedValue
+  /** There may be none. */
+  readonly maybe: boolean
+}
+
+type ListedBlock = RuleBlock | UnknownBlock
+
+const isUnknownBlock = (b: ListedBlock): b is UnknownBlock => 'unknown' in b
+
+/**
+ * The lists of blocks that Terraform also takes as one value, by type:
+ * `ingress = var.rules` in place of `ingress { … }`. Only these are read so
+ * (`listedBlocks`, `withRoutes`). Elsewhere such a name can be no list of
+ * blocks: the `egress` of an `aws_network_acl_rule` says which way it goes.
+ */
+const LISTS_AS_VALUES: ReadonlyMap<string, ReadonlySet<string>> = new Map<
+  string,
+  ReadonlySet<string>
+>([
+  [AwsResource.SecurityGroup, new Set(['ingress', 'egress'])],
+  [AwsResource.DefaultSecurityGroup, new Set(['ingress', 'egress'])],
+  [AwsResource.NetworkAcl, new Set(['ingress'])],
+  [AwsResource.DefaultNetworkAcl, new Set(['ingress'])],
+  [AzureResource.NetworkSecurityGroup, new Set(['security_rule'])],
+  [AwsResource.RouteTable, new Set(['route'])],
+  [AwsResource.DefaultRouteTable, new Set(['route'])],
+])
+
+const takesValue = (type: string, name: string): boolean =>
+  LISTS_AS_VALUES.get(type)?.has(name) ?? false
+
+/** How a reader reads the blocks of a list (`listedBlocks`). */
+interface Reader {
+  /** The arguments in which a conditional of a module's caller is not known. */
+  readonly strict: (argument: string) => boolean
+  /** The arguments it reads: one that an element leaves out is not known. */
+  readonly fields: readonly string[]
+}
+
+/**
+ * Whether a value that an element gives is not known in its block: a `null`,
+ * for which the type of a variable can have a default, or what may be a
+ * conditional of a module's caller, if that counts (`strict`).
+ */
+const unsettled = (value: unknown, strict: boolean, scope: Scope): boolean =>
+  value === null || (strict && canBeCallers(value, scope))
+
+/**
  * The `<name> { ... }` blocks (name is 'ingress' or 'allow', say), and those of
- * `dynamic "<name>" { content { ... } }`. When the `for_each` collection
- * resolves (via scope) to a concrete list/map of literals, the block is
- * EXPANDED — one per element, with `<iterator>.value` references substituted —
- * so it yields a definite verdict. When the collection cannot be resolved (a
- * var without default, a function that is not modelled, `each.*`), the
- * content is kept as-is, once, as a `maybe` unless `hasElement`.
+ * `dynamic "<name>" { content { ... } }` (`dynamicBlocks`).
  */
 function ruleBlocks(
   block: Record<string, unknown>,
@@ -1528,10 +1596,30 @@ function ruleBlocks(
   strict: (argument: string) => boolean,
 ): RuleBlock[] {
   const raw = block[name]
-  const out = (Array.isArray(raw) ? raw : []).map((o): RuleBlock => ({
-    content: asObject(o),
-    maybe: false,
-  }))
+  return [
+    ...(Array.isArray(raw) ? raw : []).map((o): RuleBlock => ({
+      content: asObject(o),
+      maybe: false,
+    })),
+    ...dynamicBlocks(block, name, scope, strict),
+  ]
+}
+
+/**
+ * The blocks of `dynamic "<name>" { content { ... } }`. When the `for_each`
+ * collection resolves (via scope) to a concrete list/map of literals, the block
+ * is EXPANDED — one per element, with `<iterator>.value` references substituted
+ * — so it yields a definite verdict. When the collection cannot be resolved (a
+ * var without default, a function that is not modelled, `each.*`), the
+ * content is kept as-is, once, as a `maybe` unless `hasElement`.
+ */
+function dynamicBlocks(
+  block: Record<string, unknown>,
+  name: string,
+  scope: Scope,
+  strict: (argument: string) => boolean,
+): RuleBlock[] {
+  const out: RuleBlock[] = []
   const dyn = asObject(block.dynamic)[name]
   for (const d of Array.isArray(dyn) ? dyn : []) {
     const dobj = asObject(d)
@@ -1551,10 +1639,7 @@ function ruleBlocks(
         const content = substituteIterator(written, iterator, el)
         for (const key of Object.keys(content)) {
           if (content[key] === written[key]) continue
-          if (
-            content[key] === null ||
-            ((strict(key) || byFunction) && canBeCallers(content[key], scope))
-          )
+          if (unsettled(content[key], strict(key) || byFunction, scope))
             content[key] = undefined
         }
         out.push({ content, maybe: false })
@@ -1563,6 +1648,121 @@ function ruleBlocks(
   }
   return out
 }
+
+/**
+ * `ruleBlocks`, for a list that Terraform also takes as one value
+ * (`LISTS_AS_VALUES`): `ingress = var.rules`, or a list with a value in it
+ * (`[local.one]`). What is written in the list is read as written blocks, and
+ * an element of a known value is read as that of a `dynamic` block: a field it
+ * leaves out is not known, as the type of a variable can give it a default
+ * (`optional(string, "-1")`). What is not known is an `UnknownBlock`.
+ */
+function listedBlocks(
+  type: string,
+  block: Record<string, unknown>,
+  name: string,
+  scope: Scope,
+  reader: Reader,
+): ListedBlock[] {
+  if (!takesValue(type, name))
+    return ruleBlocks(block, name, scope, reader.strict)
+  return [
+    ...blocksOfValue(block[name], scope, reader),
+    ...dynamicBlocks(block, name, scope, reader.strict),
+  ]
+}
+
+const isBlock = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** The blocks of a list given as one value, or written (`listedBlocks`). */
+function blocksOfValue(
+  raw: unknown,
+  scope: Scope,
+  reader: Reader,
+): ListedBlock[] {
+  if (Array.isArray(raw))
+    return raw.map((item) =>
+      typeof item === 'string'
+        ? blockOfItem(item, scope, reader)
+        : { content: asObject(item), maybe: false },
+    )
+  if (typeof raw !== 'string') return []
+  const list = collectionOf(raw, scope)
+  if (!Array.isArray(list))
+    return [unknownBlock(raw, scope, { maybe: !hasElement(raw, scope) })]
+  // As in `dynamicBlocks`: what a function gives keeps the caller's text.
+  const byFunction = typeof resolveRaw(raw, scope) !== 'object'
+  const strict = (key: string) => reader.strict(key) || byFunction
+  return list.map((el) =>
+    typeof el === 'string'
+      ? blockOfItem(el, scope, reader)
+      : isBlock(el)
+        ? fromElement(el, scope, { ...reader, strict })
+        : unknownBlock(raw, scope, { maybe: true }),
+  )
+}
+
+/** One block that is a value in a list (`[local.one]`). */
+function blockOfItem(raw: string, scope: Scope, reader: Reader): ListedBlock {
+  const known = resolveRaw(raw, scope)
+  return isBlock(known)
+    ? fromElement(known, scope, reader)
+    : unknownBlock(raw, scope, { maybe: false })
+}
+
+/**
+ * The block that an element holds, as `dynamicBlocks` reads the content of a
+ * `dynamic` one: what it gives that is `unsettled`, and a field that the reader
+ * reads and it leaves out, are not known.
+ */
+function fromElement(
+  el: Record<string, unknown>,
+  scope: Scope,
+  reader: Reader,
+): RuleBlock {
+  // fromEntries defines own properties: a `__proto__` key stays a key.
+  const content = Object.fromEntries([
+    ...reader.fields
+      .filter((field) => !Object.hasOwn(el, field))
+      .map((field) => [field, undefined]),
+    ...Object.entries(el).map(([key, value]) => [
+      key,
+      unsettled(value, reader.strict(key), scope) ? undefined : value,
+    ]),
+  ])
+  return { content, maybe: false }
+}
+
+const unknownBlock = (
+  raw: string,
+  scope: Scope,
+  { maybe }: Pick<UnknownBlock, 'maybe'>,
+): UnknownBlock => ({ unknown: unknownValue(raw, scope), maybe })
+
+/**
+ * A list of blocks, or one of them, that is not known, with why. One that is
+ * known is no list of blocks (a map, a text): nothing says that it is not known.
+ */
+function unknownValue(raw: string, scope: Scope): NormalizedValue {
+  const known = resolveRaw(raw, scope)
+  if (known !== undefined && known !== null)
+    return { kind: 'unresolved', expr: raw }
+  const value = resolveValue(raw, scope)
+  return explained(
+    raw,
+    scope,
+    value.kind === 'unresolved' ? value : { kind: 'unresolved', expr: raw },
+  )
+}
+
+/** A rule of a list that is not known: its ports and source are that value. */
+const unknownRule = ({ unknown, maybe }: UnknownBlock): IngressRule => ({
+  fromPort: unknown,
+  toPort: unknown,
+  cidrBlocks: [unknown],
+  ...(maybe && { maybe: true as const }),
+})
 
 /** A standalone `aws_vpc_security_group_*_rule` is itself one rule. */
 const ruleResource = (
@@ -1587,6 +1787,19 @@ const ruleResource = (
 ]
 
 const ACL_SOURCES = ['cidr_block', 'ipv6_cidr_block']
+
+/** What `naclIngress` reads of an entry of a network ACL, all strictly. */
+const ACL_ENTRY: Reader = {
+  strict: () => true,
+  fields: [
+    'rule_no',
+    'action',
+    'from_port',
+    'to_port',
+    'protocol',
+    ...ACL_SOURCES,
+  ],
+}
 
 /**
  * The ingress entries of a network ACL that allow, or those that deny: the
@@ -1619,8 +1832,12 @@ function naclIngress(
     return [withSource(rule, o, ACL_SOURCES)]
   }
   if (type !== AwsResource.NetworkAclRule)
-    return ruleBlocks(block, 'ingress', scope, () => true).flatMap((b) =>
-      entry(b.content, b.maybe),
+    return listedBlocks(type, block, 'ingress', scope, ACL_ENTRY).flatMap(
+      (b): IngressRule[] =>
+        // Its action is not known either: it is in both, as `maybe`.
+        isUnknownBlock(b)
+          ? [{ ...unknownRule({ ...b, maybe: true }), ruleNumber: b.unknown }]
+          : entry(b.content, b.maybe),
     )
   const egress = strictly(block.egress ?? false, scope)
   return egress.kind === 'literal' && String(egress.value) === 'true'
@@ -1669,16 +1886,23 @@ const portsOf = (
 
 /**
  * The `<name> { ... }` blocks of Azure or GCP as rules, with `read` for one of
- * them. All is read strictly: any part of a rule can make it no opening.
+ * them, or the list given as one value where Terraform takes one
+ * (`listedBlocks`, with `reader`). All is read strictly: any part of a
+ * rule can make it no opening. The rule of a list that is not known is a
+ * `maybe`: whether it allows, and which way, is not known either.
  */
 const rulesIn = (
+  type: string,
   block: Record<string, unknown>,
   name: string,
   scope: Scope,
   read: (o: Record<string, unknown>) => IngressRule[],
+  reader: Reader = { strict: () => true, fields: [] },
 ): IngressRule[] =>
-  ruleBlocks(block, name, scope, () => true).flatMap((b) =>
-    read(b.content).map((r) => (b.maybe ? { ...r, maybe: true } : r)),
+  listedBlocks(type, block, name, scope, reader).flatMap((b) =>
+    isUnknownBlock(b)
+      ? [unknownRule({ ...b, maybe: true })]
+      : read(b.content).map((r) => (b.maybe ? { ...r, maybe: true } : r)),
   )
 
 /**
@@ -1702,6 +1926,12 @@ function withProtocol(
 
 const AZURE_PORTS = ['destination_port_ranges', 'destination_port_range']
 const AZURE_SOURCES = ['source_address_prefixes', 'source_address_prefix']
+
+/** What `azureRuleToIngress` reads of a rule that can open a port, strictly. */
+const AZURE_RULE: Reader = {
+  strict: () => true,
+  fields: ['direction', 'access', 'protocol', ...AZURE_PORTS, ...AZURE_SOURCES],
+}
 
 /**
  * Map one Azure NSG rule to the cloud-neutral ingress model. Only
@@ -1759,7 +1989,7 @@ function gcpFirewallToIngress(
   if (direction.kind === 'literal' && direction.value !== 'INGRESS') return []
 
   const cidrBlocks = valuesIn(block, ['source_ranges'], scope, true)
-  return rulesIn(block, 'allow', scope, (o) =>
+  return rulesIn(GcpResource.ComputeFirewall, block, 'allow', scope, (o) =>
     portsOf(valuesIn(o, ['ports'], scope, true), {
       kind: 'literal',
       value: '*',
@@ -1801,12 +2031,17 @@ function ingressFor(
   if (type === AzureResource.NetworkSecurityRule)
     return azureRuleToIngress(block, scope)
   if (type === AzureResource.NetworkSecurityGroup)
-    return rulesIn(block, 'security_rule', scope, (o) =>
-      azureRuleToIngress(o, scope),
+    return rulesIn(
+      type,
+      block,
+      'security_rule',
+      scope,
+      (o) => azureRuleToIngress(o, scope),
+      AZURE_RULE,
     )
   if (type === GcpResource.ComputeFirewall)
     return gcpFirewallToIngress(block, scope)
-  return groupRules(block, 'ingress', scope)
+  return groupRules(type, block, 'ingress', scope)
 }
 
 function egressFor(
@@ -1819,7 +2054,7 @@ function egressFor(
   // ingress rule: cidr_ipv4/cidr_ipv6/from_port/to_port).
   if (type === AwsResource.VpcSecurityGroupEgressRule)
     return ruleResource(block, scope)
-  return groupRules(block, 'egress', scope)
+  return groupRules(type, block, 'egress', scope)
 }
 
 // A whole argument that is exactly one `var.x` / `local.y` ref (optionally
@@ -2205,10 +2440,9 @@ function environmentOf(
 }
 
 // Blocks handled elsewhere (ingress/egress) or as tags — not attributes.
-// Blocks handled elsewhere (ingress/egress) or as tags — not attributes.
 // NOTE: `dynamic` is NOT here — it is expanded by `expandDynamicInto` inside
 // `collect` (for any named block EXCEPT the ones in this set, which have
-// dedicated extractors: ingress/egress → `ruleBlocks`,
+// dedicated extractors: ingress/egress → `listedBlocks`,
 // tags → `tagsOf`). A `dynamic "settings" { for_each = … content { … } }`
 // on an App Service / GCP resource is expanded into `settings.*` attributes
 // so `mustHaveBlock`/`denyBlockPresence` and attribute rules see its content.
@@ -2241,7 +2475,7 @@ interface Extracted {
 /**
  * Expand `dynamic "<name>" { for_each = … content { … } }` blocks into
  * attributes, for any named block EXCEPT ingress/egress/tags (those have
- * dedicated extractors — `ruleBlocks` feeds IngressRules, `tagsOf`
+ * dedicated extractors — `listedBlocks` feeds IngressRules, `tagsOf`
  * reads the tags map; expanding them here would duplicate). When the
  * `for_each` collection resolves (via scope) to a concrete list/map of
  * literals, the content is EXPANDED — one copy per element, with
@@ -2444,6 +2678,7 @@ function leftWithout(
 }
 
 function extractAttrs(
+  type: string,
   block: Record<string, unknown> | undefined,
   scope: Scope,
 ): Extracted {
@@ -2453,8 +2688,52 @@ function extractAttrs(
     blocks: [],
     conditionalBlocks: [],
   }
-  if (block) collect('', block, scope, out)
+  if (block) collect('', withRoutes(type, block, scope), scope, out)
   return out
+}
+
+/** A route that is not known, which the graph cannot follow (`graph.ts`). */
+const UNKNOWN_ROUTE = { gateway_id: NEVER_KNOWN }
+
+/**
+ * A route table with `route = local.routes`, or `[local.one]`, written out as
+ * the `route` blocks it holds (`LISTS_AS_VALUES`), which are read as written
+ * ones are. A route that is not known is `UNKNOWN_ROUTE`. A list that is not
+ * known is a `dynamic "route"` over a collection that is not known: it may hold
+ * any routes, or none.
+ */
+function withRoutes(
+  type: string,
+  block: Record<string, unknown>,
+  scope: Scope,
+): Record<string, unknown> {
+  const raw = block.route
+  if (!takesValue(type, 'route') || raw === undefined || raw === null)
+    return block
+  const list = Array.isArray(raw) ? raw : collectionOf(raw, scope)
+  if (!Array.isArray(list)) {
+    const dynamic = asObject(block.dynamic)
+    const written = Array.isArray(dynamic.route) ? dynamic.route : []
+    return {
+      ...Object.fromEntries(
+        Object.entries(block).filter(([k]) => k !== 'route'),
+      ),
+      dynamic: {
+        ...dynamic,
+        route: [
+          ...written,
+          { for_each: NEVER_KNOWN, content: [UNKNOWN_ROUTE] },
+        ],
+      },
+    }
+  }
+  const routes = list.map((r) => {
+    const known = typeof r === 'string' ? resolveRaw(r, scope) : r
+    return isBlock(known) ? known : UNKNOWN_ROUTE
+  })
+  return Array.isArray(raw) && routes.every((r, i) => r === raw[i])
+    ? block
+    : { ...block, route: routes }
 }
 
 /**
@@ -3937,7 +4216,7 @@ function normalizeOne(
   moduleOutputPolicies?: Map<string, PolicyInfo>,
   gcpPolicies?: Map<string, Grants>,
 ): NormalizedResource {
-  const extracted = extractAttrs(block, scope)
+  const extracted = extractAttrs(type, block, scope)
   const grants = block && grantsOf(type, block, scope, gcpPolicies)
   const without = withoutFiles(scope)
   return {
@@ -3966,7 +4245,7 @@ function normalizeOne(
       ),
     }),
     ...(without && {
-      withoutFiles: leftWithout(extracted, extractAttrs(block, without)),
+      withoutFiles: leftWithout(extracted, extractAttrs(type, block, without)),
     }),
     blocks: extracted.blocks,
     conditionalBlocks: extracted.conditionalBlocks.length

@@ -46,7 +46,12 @@ import {
   type ForEachElement,
   type Scope,
 } from './normalize'
-import { argumentVerdict, isUnwritten, SOLE_SCOPE_REF } from './unwritten'
+import {
+  argumentVerdict,
+  isUnwritten,
+  NEVER_KNOWN,
+  SOLE_SCOPE_REF,
+} from './unwritten'
 import {
   argumentFromOutside,
   ELEMENT_FROM_OUTSIDE,
@@ -60,7 +65,7 @@ import {
  * (could-not-evaluate), the association index treats it as an unresolvable
  * var chain (never a bogus resource ref), and it overrides the child's default.
  */
-export const UNKNOWN_ARGUMENT = '${var.' + RESERVED_UNKNOWN_VARIABLE + '}'
+export const UNKNOWN_ARGUMENT = NEVER_KNOWN
 
 /** The scope key the unknown names. Never bound (see `RESERVED_UNKNOWN_VARIABLE`). */
 const UNKNOWN_KEY = `var.${RESERVED_UNKNOWN_VARIABLE}`
