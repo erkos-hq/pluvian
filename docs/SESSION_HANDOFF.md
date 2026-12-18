@@ -702,7 +702,44 @@ The reasons for each choice are in `docs/DECISIONS.md` (two entries of 2026-12-1
 - Windows was not tested.
 
 **Next resume step (STOP after each step for its gate and PR):**
-1. [Sonnet] The next engine follow-up, agreed with the user: ask them which. It starts with the design decisions, before any code.
+1. ~~[Sonnet] The next engine follow-up, agreed with the user: ask them which. It starts with the design decisions, before any code.~~ (done — #189, released in 2.7.2; then #191, #193 in 2.8.0 and #195 in 2.8.1, 2026-12-17/18)
 2. Then the other engine follow-ups, in the order agreed with the user, and N+13's steps 2 to 6, unchanged.
+
+Start with `npm run context` from `packages/cli/`.
+
+## Session N+24 — 2026-12-18 — more mistakes in a spec refused, rules that can fail when they could not be evaluated, lists given as one value read, and 2.7.2, 2.8.0 and 2.8.1 released
+
+**Goal:** N+23's step 1, the engine follow-ups agreed with the user, one release each: the second check of a spec (2.7.2), the two changes for could-not-evaluate (2.8.0), and lists of rules or routes given as one value (2.8.1).
+
+**Shipped:**
+- **#189 (`4424a2c`), released as 2.7.2 (#190, `ce90f1d`, tag `v2.7.2`, run 50118399096):** the builder and the loader refuse more mistakes, with exit code 2 and the rule or the entry named: a setting given twice (a rule of a shipped pack may get `.onViolation`, `.id`, `.message` or `.rationale` once more), `undefined` beside other text in a compared value or in a name, an empty spec, a port that is not a whole number from 0 to 65535, and an entry of `spec` that is not a rule (counted from 1, with a hint on `...`). Code: `packages/cli/src/spec/rule.ts` (`pack()`), `src/spec/arguments.ts`, `src/spec/load.ts`.
+- **#191 (`3db8f5d`):** a could-not-evaluate finding gets a second line, `detail`, that names the missing value (`var.x has no value in the project`), in the terminal, JSON, SARIF and the extension. Names of references only, never the text of an expression. Code: `src/hcl/why-unknown.ts`, `SOLE_SCOPE_REF` in `src/hcl/unwritten.ts`.
+- **#193 (`003f4fd`):** `.onCouldNotEvaluate(Effect.Block | Effect.RequireApproval)`, per rule. The finding stays in `couldNotEvaluate`, with the effect on it; `Block` gives exit code 1. One function, `record` in `src/engine/evaluate.ts`, takes the place of the five passes' own code. Two user docs on an unknown environment were corrected.
+- **#194 (`6906169`), tag `v2.8.0`, run 50181424199:** both, as a feature release (new DSL vocabulary, three optional fields in the JSON report, `schemaVersion` still 1).
+- **#195 (`f97360e`):** a list of rules or routes given as one value (`ingress = var.rules`) is read: security groups (also the default one), the `ingress` of a network ACL (also the default one), the `security_rule` of an Azure group, and the `route` of a route table (also the default one). Code: `LISTS_AS_VALUES`, `listedBlocks`, `withRoutes` in `src/hcl/normalize.ts`, `NEVER_KNOWN` in `src/hcl/unwritten.ts`. Tests: `src/engine/evaluate.rulelists.test.ts` (71), the fixture `tests/integration/fixtures/rule-lists-as-values/`.
+- **#196 (`66f8665`), tag `v2.8.1`, run 50215783661:** the fix of #195 alone, as a patch.
+- Each release: all seven jobs passed at the first attempt, and npm (as `latest`), the VS Code Marketplace and Open VSX serve it. Checked on each published package: the violating and clean fixtures, the CHANGELOG's example, the re-run on a pin both ways, and the refusal with `PLUVIAN_NO_REEXEC=1`.
+- **Dogfood:** the same findings on every release (455 violations, 2,305 could-not-evaluate); the baseline is recorded on `f97360e`. On 2.8.0, 805 of the 2,305 got the new line.
+
+The reasons for each choice are in `docs/DECISIONS.md` (the entries of 2026-12-17 from "a rule has one of each setting" on), and what went wrong on the way is in `docs/LESSONS.md` (the entries of 2026-12-17).
+
+**Gotchas:**
+- `check-docs` compares the work tree with the index. During release prep, the READMEs' version lines count as stale until they are staged; `gen-docs` is the wrong fix.
+- `.onCouldNotEvaluate(Effect.Block)` does not reach a module that pluvian does not follow, nor a resource that `.environment()` or `.region()` leaves out because its environment or region is not known (`docs/user/how-to/scope-to-environment.md`, "When the environment is not known").
+- jiti loads the engine's index again for a spec, so `instanceof RuleBuilder` can be false for a real rule: the loader goes by shape.
+- On #195 the test-runner's sweep left 26 of 156 mutants alive, all equivalent (no verdict changes). Each survivor of the earlier rounds was checked by hand first.
+
+**Deferred / open:**
+- The check in VS Code is still not done, for 2.8.1 now: N+20's steps, and the one of N+22 with an older pin, with `erkos.pluvian-vscode@2.8.1`. A could-not-evaluate finding should show its second line there.
+- #185 and #192 (Renovate) are open and were not looked at. Four moderate Dependabot alerts (`minimatch`, dev dependencies only, since 2026-12-02) stay as decided then; CI's audit fails on high.
+- Two OPEN LOW items under the 2.8.1 entry of `docs/ROADMAP.md` (forms that are known but not worked out; a `null` in an unused field), and one under 2.8.0 (the rules on what a resource can reach have no detail line).
+- Windows was not tested.
+
+**Next resume step (STOP after each step for its gate and PR; each starts with a design that the user answers before any code):**
+1. [Opus] Ask the user the order of the items below. They said yes to items 3 and 4 on 2026-12-17.
+2. [Opus] Nearly the whole internet passes `denyIngress` and `denyEgress` (`docs/ROADMAP.md`, "Nearly the whole internet is not the internet").
+3. [Opus] A resource whose environment or region is not known is reported, not skipped, by a rule with `.environment()` or `.region()` (today by design: `environmentMatches` and `regionMatches` in `src/engine/evaluate.ts`).
+4. [Opus] The preset rules get ids of their own (`docs/ROADMAP.md`, "A preset's rule is named by its place in the spec"; the default `rule-N` is in `src/spec/rule.ts`).
+5. [Opus] The other follow-ups that the maintainer's private notes hold, and N+13's steps 2 to 6, unchanged.
 
 Start with `npm run context` from `packages/cli/`.
