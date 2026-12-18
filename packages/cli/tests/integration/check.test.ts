@@ -707,6 +707,31 @@ describe('check (end-to-end)', () => {
     expect(r.value.couldNotEvaluate).toEqual([])
   })
 
+  it('reads a list of rules or routes that is given as one value', async () => {
+    // `ingress = var.rules`, `security_rule = var.rules`, `route = local.routes`:
+    // 2.8.0 read none of them, and passed all five checks.
+    const r = await check(fixture('rule-lists-as-values'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(
+      r.value.violations
+        .map((v) => `${v.file}:${v.line} ${v.resource} ${v.detail ?? ''}`)
+        .sort(),
+    ).toEqual([
+      'terraform › terraform/acl/main.tf (acl):3 aws_network_acl.this port 22 open to 0.0.0.0/0',
+      'terraform/main.tf:113 aws_efs_mount_target.public reachable to aws_internet_gateway via: aws_efs_mount_target.public (subnet_id) → aws_subnet.public ←(subnet_id) aws_route_table_association.public (route_table_id) → aws_route_table.public (route.gateway_id) → aws_internet_gateway.igw',
+      'terraform/main.tf:18 aws_security_group.open port 22 open to 0.0.0.0/0',
+    ])
+    expect(
+      r.value.couldNotEvaluate.map(
+        (u) => `${u.file}:${u.line} ${u.resource} ${u.effect} ${u.detail}`,
+      ),
+    ).toEqual([
+      'terraform/main.tf:44 azurerm_network_security_group.unknown block var.nsg_rules has no value in the project',
+    ])
+    expect(r.value.passed).toBe(1)
+  })
+
   it('reads .tf.json files as it reads the same in .tf', async () => {
     // `clean/` is JSON too, and passes.
     const r = await check(fixture('terraform-json'), '0.0.1')

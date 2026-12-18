@@ -534,7 +534,9 @@ builds the engine:
 > (`toset(...)`), `each.*`, and module-input resolution — all of which
 > correctly remain "could not evaluate" when they would affect a result.
 > (All of them have been built since: see `docs/ROADMAP.md`. Of the `.tfvars`
-> files, those that Terraform loads by itself.)
+> files, those that Terraform loads by itself.) Since 2.8.1, (e) a list of
+> rules given as one value, `ingress = var.rules`, is read as the blocks it
+> holds, or is "could not evaluate" if that is not known.
 
 > **v1.4–v1.6 — conservative ternary evaluator.** The engine resolves the
 > common AI-generated pattern `local.is_prod = var.env == "prd"` followed

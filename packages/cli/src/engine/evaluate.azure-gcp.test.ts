@@ -213,11 +213,13 @@ describe('an Azure rule', () => {
     ).toEqual(four(OPEN))
   })
 
-  // It is a part of a rule then: in an override file, or a reference to one.
+  // It is a part of a rule then: in an override file, or a reference to one
+  // that is not known. One that is known is read as the rule it holds.
   it('is not known where it does not say what Azure wants', async () => {
-    expect(await verdicts(group('security_rule = [local.ssh]'))).toEqual(
+    expect(await verdicts(group('security_rule = [var.unknown]'))).toEqual(
       NOT_KNOWN,
     )
+    expect(await verdicts(group('security_rule = [local.ssh]'))).toEqual(OPEN)
     const override = 'resource "azurerm_network_security_rule" "r" {'
     for (const part of ['protocol = "Tcp"', 'destination_port_range = "22"'])
       expect(await verdicts(`${override}\n${part}\n}`)).toEqual(NOT_KNOWN)

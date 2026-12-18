@@ -34,6 +34,9 @@ import type { Scope } from './normalize'
  */
 export const RESERVED_UNKNOWN_VARIABLE = '__pluvian_unknown_module_argument__'
 
+/** A reference that never has a value: to the variable named above. */
+export const NEVER_KNOWN = '${var.' + RESERVED_UNKNOWN_VARIABLE + '}'
+
 /**
  * A sole `var.x` / `local.y` reference — the forms whose meaning depends on the
  * scope. A module call never passes one on (`call-args.ts`): in a module, such a

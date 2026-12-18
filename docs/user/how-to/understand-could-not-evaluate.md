@@ -74,7 +74,7 @@ More than one can be missing. Then the line has all of them up to five, with a `
 
 The line never shows the expression itself, only names: those that your files declare, `each.key`, `each.value`, `count.index`, and a reference that is the whole value. An expression can have a secret in it, and the logs of CI are often public.
 
-It is there for ports, addresses, attributes, lists and tags. It is not there yet for IAM policies and the IAM members and roles of Google Cloud, nor for a module that pluvian cannot read, where the reason already names the module. If `pluvian.json` pins a version before 2.8.0, that version prints the report, without this line.
+It is there for ports, addresses, attributes, lists and tags. It is not there yet for IAM policies and the IAM members and roles of Google Cloud, nor for the rules on what a resource can reach (`.denyIfReachable()`, `.denyIfSharedWith()`, `.denyIfReachableAttr()`), nor for a module that pluvian cannot read, where the reason already names the module. If `pluvian.json` pins a version before 2.8.0, that version prints the report, without this line.
 
 ## What to do about it
 
@@ -142,7 +142,7 @@ It only counts where pluvian tried to evaluate the rule on a resource. So these 
 
 - **A module that pluvian cannot read,** such as one from the registry. pluvian does not see the resources in it, so a security group in there can open SSH to the internet, and the rule says nothing. The module is in the report as `pluvian.module-following`. Check such a module in its own repository, put a copy of it in yours, or check the plan with another tool.
 - **A resource that the rule's `.environment()`, `.region()` or `.providerAlias()` leaves out.** That includes one whose environment or region pluvian does not know ([how to find them](./scope-to-environment.md#when-the-environment-is-not-known)).
-- **Port rules that come from a reference or a function as a whole,** as in `ingress = var.rules` (on Azure, `security_rule = var.rules`). pluvian does not read that form yet, so the rule on ports passes, also if the variable has a value that opens a port. Write them as blocks: a `dynamic "ingress"` with an unknown `for_each` does count. The [roadmap](../../ROADMAP.md) has the other forms that pluvian does not read yet.
+- **Forms that pluvian does not read yet,** such as the environment variables of a Lambda function given as one value (`variables = var.env`). The [roadmap](../../ROADMAP.md) has them. Since 2.8.1, a list of rules or routes given as one value counts, as in `ingress = var.rules` or `route = local.routes`.
 - **A resource type that the rule does not name,** and one that pluvian does not know (`NOT GOVERNED`).
 
 ## Could-not-evaluate vs. ungoverned — don't confuse them

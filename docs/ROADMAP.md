@@ -1702,17 +1702,30 @@ How to read them on `main`:
   ingress** — DONE (2.5.1; `rulesIn`, `normalize.ts`). A silent false pass:
   only the written blocks were read. They are expanded as AWS `dynamic
   "ingress"` is (`ruleBlocks`), and have the same limits.
-- **An `ingress` or `egress` that is a reference or a function as a whole is
-  never read** — OPEN, a **silent false pass**, also with
-  `.onCouldNotEvaluate()` (pre-existing, `main` too; 7c quality gate
-  round 26 F3, security gate round 26). `ruleBlocks` reads only a list of
-  blocks, so `ingress = local.rules`, `ingress = var.rules` or `ingress =
-  concat(local.rules, var.extra)` on an `aws_security_group`, with port 22
-  open to `0.0.0.0/0`, passes `denyIngress`; `egress` likewise, and
-  `security_rule = var.rules` or `[for …]` on an
-  `azurerm_network_security_group`. Fix: resolve a reference to its objects and
-  read them with the collection's writer; one that does not resolve is an
-  unresolved rule (could-not-evaluate).
+- ✅ **An `ingress` or `egress` that is a reference or a function as a whole is
+  never read** — DONE in 2.8.1 (`LISTS_AS_VALUES`, `listedBlocks` and
+  `withRoutes`, `src/hcl/normalize.ts`). A silent false pass, also with
+  `.onCouldNotEvaluate()`: `ingress = var.rules` with port 22 open to
+  `0.0.0.0/0` passed `denyIngress`, and `route = local.routes` to an internet
+  gateway passed `denyIfReachable`. Now the `ingress` and `egress` of a security
+  group, the `ingress` of a network ACL (the AWS ones with their default form),
+  the `security_rule` of an Azure group and the `route` of a route table are
+  read when they are one value: what is known as the blocks it holds, as the
+  elements of a `dynamic` block are; what is not as a rule of which nothing is
+  known, or a route that the graph cannot follow (could-not-evaluate; for rules,
+  the detail names the reference). A field that an element leaves out or gives
+  as `null` is not known, if the rule reads it. What is left:
+  - **Some forms that are known are could-not-evaluate** — OPEN, LOW,
+    precision. A `for` expression, a conditional (`var.on ? var.rules : []`),
+    `each.value.rules`, and in most cases `toset()`, `tolist()` or `flatten()`
+    over objects are not worked out, as for the `for_each` of a `dynamic`
+    block. Fix: model them in `collectionOf`.
+  - **A `null` in a field that is not used is could-not-evaluate** — OPEN, LOW,
+    precision. Terraform's docs ask for `null` in the fields of such a list that
+    are not used, and a rule that reads one could not be evaluated (`[]` is read
+    as none). A `null` can take the default of a variable's type (2026-12-10).
+    Fix: read the type of the variables that the value passes through, so that a
+    `null` that no `optional(…)` reaches is unset.
 - **A Lambda `environment { variables = <reference> }` is no env-var map**
   — OPEN, a **silent false pass** (pre-existing, `main` too; 7c security
   gate round 26). `variables = local.vars` with `vars = { DB_PASSWORD =
@@ -2625,6 +2638,11 @@ How to read them on `main`:
     (`PolicyText`, `src/hcl/model.ts`) do not say why they are not known, and
     neither do the members and roles of a Google Cloud IAM binding. Fix: carry
     `because` with those values too.
+  - **The rules on what a resource can reach have no such line** — OPEN, LOW.
+    `.denyIfReachable()`, `.denyIfSharedWith()` and `.denyIfReachableAttr()`
+    say that they could not be evaluated, but not which value is not known,
+    also for a `route` given as one value (2.8.1). Fix: carry `because` with the
+    edges that the graph cannot follow.
   - **In a module, most lines say only that a value is not known** — OPEN, LOW.
     The text can be the caller's, so "is not declared" is never said there. Fix:
     the same as for "Compound module-call arguments in the caller's scope".
