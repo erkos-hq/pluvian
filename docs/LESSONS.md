@@ -1649,3 +1649,34 @@ REST update verbs — the rulesets API is PUT-based.
   idea, and a count over the presets showed that it would stop `cisAws.map((r) => r.onViolation(Effect.Warn))`.
 - **KEEP:** find the methods that a check is for by what they do, in the test. The list in the code can miss a new one;
   the test then fails.
+
+## 2026-12-17 — report — a line that says why must never be false
+
+- **KEEP:** before pluvian prints a claim about someone's code, such as "not declared", count how often it is wrong on
+  the dogfood repositories. The plain check was wrong 546 times in their roots and 8,209 times in their modules; the
+  narrow rule in DECISIONS (2026-12-17, report) was wrong 0 times in 344 roots.
+- **AVOID:** printing an expression to explain a finding. It can hold a secret (`lookup(var.map, "…")`), and CI logs are
+  often public. **KEEP:** print the names of references only.
+
+## 2026-12-17 — engine — a value in one piece is not the same as blocks
+
+- **AVOID:** reading a field that an element leaves out as "not set" when the list is a value. The type of a variable
+  can fill it: `optional(string, "-1")` opens every port. The first version of #195 did so for three resource types,
+  and the gate found it. **KEEP:** for each new shape that the engine reads, list what Terraform fills in by itself
+  (types, defaults, `null`) before deciding what "not there" means.
+- **AVOID:** dropping the known part of a list when one part is not known. A route table with `[local.one, var.u]` lost
+  its known route to the internet. **KEEP:** keep what is known, and add one item that is not known.
+- **KEEP:** key a table of such attributes by resource type, not by name. The `egress` of an `aws_network_acl_rule` is a
+  flag for the direction, not a list, and three tests failed when it was read as one.
+
+## 2026-12-17 — tests — check each surviving mutant yourself
+
+- **KEEP:** when the test-runner lists surviving mutants, apply each one with a script that puts the file back in a
+  `finally`, run the one test file, and check that `git diff` is empty afterwards. Three rounds of #195 (7, 6 and 6
+  survivors) were closed that way in minutes, each with a test that a mutant failed.
+
+## 2026-12-17 — release — `check-docs` reads the index
+
+- **AVOID:** taking a failed `check-docs` during release prep for stale docs. It compares the work tree with the index
+  (`git diff` without `--cached`), so the version lines of the READMEs, edited by hand, count as different until they
+  are staged. `npm run gen-docs` is the wrong fix. **KEEP:** stage the release edits by name, then run it again.
