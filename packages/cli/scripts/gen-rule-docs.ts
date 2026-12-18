@@ -45,10 +45,12 @@ function describeCondition(c: Condition): string {
 function renderCondition(c: Condition): string {
   const list = (xs: readonly unknown[]) => xs.join(', ')
   switch (c.kind) {
+    // `from` names the families. A source of one is the internet when it is
+    // wide, not only when it is this text (docs/user/reference/dsl.md).
     case 'denyIngress':
-      return `Deny ingress on ports ${list(c.ports)} from ${list(c.from)}`
+      return `Deny ingress on ports ${list(c.ports)} from the internet (${list(c.from)} or another wide range)`
     case 'denyEgress':
-      return `Deny egress on ports ${list(c.ports)} from ${list(c.from)}`
+      return `Deny egress on ports ${list(c.ports)} to the internet (${list(c.from)} or another wide range)`
     case 'mustHaveTags':
       return `Require tags: ${list(c.tags)}`
     case 'mustBeTrue':

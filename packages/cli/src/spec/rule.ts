@@ -373,6 +373,12 @@ export class RuleBuilder {
     return this
   }
 
+  /**
+   * Fails when a rule of the resource opens one of the ports to the internet:
+   * a source that holds more public addresses than a /8 of IPv4 or a /16 of
+   * IPv6. So `0.0.0.0/0` and `::/0`, and `0.0.0.0/1` or `2000::/3` as well.
+   * Each source is judged by itself (`engine/ranges.ts`).
+   */
   denyIngress(...ports: Port[]): this {
     this._conditions.push({
       kind: 'denyIngress',
@@ -382,6 +388,7 @@ export class RuleBuilder {
     return this
   }
 
+  /** The same for the way out, in the security groups of AWS. */
   denyEgress(...ports: Port[]): this {
     this._conditions.push({
       kind: 'denyEgress',

@@ -732,6 +732,36 @@ describe('check (end-to-end)', () => {
     expect(r.value.passed).toBe(1)
   })
 
+  it('takes a wide source for the internet, not only 0.0.0.0/0', async () => {
+    // 2.8.1 reported two resources: the network ACL of `open.tf`, which allows
+    // `0.0.0.0/0`, and by mistake that of `closed.tf`, whose `deny` entries
+    // close all of it first. It passed the other six of `open.tf`.
+    const r = await check(fixture('wide-sources'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const wide = (range: string, limit = 8) =>
+      `port 22 open to ${range} (a public range wider than /${limit})`
+    expect(
+      r.value.violations
+        .map((v) => `${v.file}:${v.line} ${v.ruleId} ${v.resource} ${v.detail}`)
+        .sort(),
+    ).toEqual(
+      [
+        `terraform/open.tf:5 no-public-ssh aws_security_group.halves ${wide('0.0.0.0/1')}`,
+        `terraform/open.tf:14 no-public-ssh aws_security_group.ipv6 ${wide('2000::/3', 16)}`,
+        `terraform/open.tf:23 no-ssh-out aws_security_group.out ${wide('8.0.0.0/5')}`,
+        `terraform/open.tf:32 no-public-ssh aws_vpc_security_group_ingress_rule.half ${wide('128.0.0.0/1')}`,
+        'terraform/open.tf:41 no-public-ssh aws_network_acl.half_denied port 22 open to 0.0.0.0/0',
+        `terraform/open.tf:63 no-public-ssh azurerm_network_security_group.halves ${wide('0.0.0.0/1')}`,
+        `terraform/open.tf:81 no-public-ssh google_compute_firewall.halves ${wide('0.0.0.0/1')}`,
+      ].sort(),
+    )
+    expect(r.value.violations.map((v) => v.file)).not.toContain(
+      'terraform/closed.tf',
+    )
+    expect(r.value.couldNotEvaluate).toEqual([])
+  })
+
   it('reads .tf.json files as it reads the same in .tf', async () => {
     // `clean/` is JSON too, and passes.
     const r = await check(fixture('terraform-json'), '0.0.1')

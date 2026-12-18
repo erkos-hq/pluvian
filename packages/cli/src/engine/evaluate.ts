@@ -37,6 +37,15 @@ import { traceRoot } from '../hcl/trace'
 import { joinReasons } from '../hcl/why-unknown'
 import { copiedReason } from './copies'
 import { entitiesOf, mayName, mayNameInPart, type Entity } from './entities'
+import {
+  NOT_WIDE,
+  isWhole,
+  isWide,
+  meet,
+  rangeOf,
+  without,
+  type Range,
+} from './ranges'
 import { CHILD_SCOPES, PROJECT_KINDS } from './scope'
 import { Effect, AwsResource, Port, Cidr } from '../vocabulary'
 
@@ -512,11 +521,19 @@ const portInRange = (port: number, ing: IngressRule): Answer => {
   return ing.protocol?.kind === 'unresolved' ? 'unknown' : false
 }
 
-/** A `/0` is all of IPv6, however its address is written: `::0/0` is `::/0`. */
-const oneSpelling = (source: unknown): unknown =>
-  typeof source === 'string' && source.includes(':') && source.endsWith('/0')
-    ? Cidr.InternetV6
-    : source
+const EVERY_V6 = rangeOf(Cidr.InternetV6)
+
+/**
+ * The network that a source is, when its text is one in CIDR form. A text with
+ * a colon that ends in `/0` is every IPv6 address, also when it is no address
+ * that a cloud takes (`[::]/0`): versions up to 2.8.1 read it so, and no
+ * finding is lost for the way a range is read now.
+ */
+function networkOf(source: unknown): Range | undefined {
+  if (typeof source !== 'string') return undefined
+  const asBefore = source.includes(':') && source.endsWith('/0')
+  return rangeOf(source) ?? (asBefore ? EVERY_V6 : undefined)
+}
 
 /** Whether a `deny` entry of a network ACL comes before an `allow`. */
 function isBefore(deny: IngressRule, allow: IngressRule): Answer {
@@ -536,40 +553,112 @@ function sameProtocol(deny: IngressRule, allow: IngressRule): Answer {
   return denied === allowed || (denied === 'tcp' && allowed === 'all')
 }
 
-/** Whether `source`, an open one, is among its sources. */
-function sameSource(deny: IngressRule, source: unknown): Answer {
-  let answer: Answer = false
-  for (const c of deny.cidrBlocks) {
-    if (c.kind === 'unresolved') answer = 'unknown'
-    else if (oneSpelling(c.value) === oneSpelling(source)) return true
+/** What a `deny` entry of a network ACL takes from what an `allow` lets in. */
+interface Cut {
+  readonly entry: IngressRule
+  /**
+   * The entry is there, comes first, and is about the port and the protocol:
+   * none of that is in doubt.
+   */
+  readonly certain: boolean
+  /** The networks it denies, of those that are known. */
+  readonly ranges: readonly Range[]
+  /** A source of it is not known: that may be any network. */
+  readonly unknownSource: boolean
+}
+
+type Denied = Pick<Cut, 'ranges' | 'unknownSource'>
+
+/**
+ * The sources of each `deny` entry, turned into networks once: every `allow`
+ * of its ACL asks for them, for every port, and an ACL can have very many
+ * entries.
+ */
+const deniedNetworks = new WeakMap<IngressRule, Denied>()
+
+function deniedBy(deny: IngressRule): Denied {
+  const known = deniedNetworks.get(deny)
+  if (known) return known
+  const read = {
+    ranges: deny.cidrBlocks.flatMap((c) =>
+      c.kind === 'literal' ? (networkOf(c.value) ?? []) : [],
+    ),
+    unknownSource: deny.cidrBlocks.some((c) => c.kind === 'unresolved'),
   }
-  return answer
+  deniedNetworks.set(deny, read)
+  return read
+}
+
+/** The cut of a `deny` entry, unless it is sure not to count for the port. */
+function cutOf(
+  port: Port,
+  allow: IngressRule,
+  deny: IngressRule,
+): Cut | undefined {
+  const about = [
+    isBefore(deny, allow),
+    portInRange(port, deny),
+    sameProtocol(deny, allow),
+  ]
+  if (about.includes(false)) return undefined
+  return {
+    entry: deny,
+    certain: !deny.maybe && !about.includes('unknown'),
+    ...deniedBy(deny),
+  }
 }
 
 /**
- * Whether a `deny` entry of a network ACL closes the port before `allow` opens
- * it: of the entries that match, the one with the lowest number decides.
+ * Whether the `deny` entries of a network ACL close the port to `source` before
+ * `allow` opens it. Of the entries that match, the one with the lowest number
+ * decides for each address, so the earlier ones take their networks from the
+ * source: it is closed when what they leave of it is not wide (`ranges.ts`).
+ * `mayClose`: the entries that may close it, when that is not known.
  */
 function closedFirst(
   port: Port,
-  source: unknown,
+  source: Range,
   allow: IngressRule,
   denied: readonly IngressRule[],
-): Answer {
-  let answer: Answer = false
-  for (const deny of denied) {
-    const before = isBefore(deny, allow)
-    if (before === false) continue
-    const rest = [
-      portInRange(port, deny),
-      sameSource(deny, source),
-      sameProtocol(deny, allow),
-    ]
-    if (rest.includes(false)) continue
-    if (before === true && !deny.maybe && !rest.includes('unknown')) return true
-    answer = 'unknown'
-  }
-  return answer
+): { readonly closed: Answer; readonly mayClose: readonly IngressRule[] } {
+  // Only those that take something from the source, or may.
+  const cuts = denied
+    .flatMap((deny) => cutOf(port, allow, deny) ?? [])
+    .filter((c) => c.unknownSource || meet(c.ranges, [source]))
+  const left = without(
+    [source],
+    cuts.filter((c) => c.certain).flatMap((c) => c.ranges),
+  )
+  if (!isWide(left)) return { closed: true, mayClose: [] }
+  // Those that may take more: one that may not count, or may deny anything.
+  const doubts = cuts.filter((c) => !c.certain || c.unknownSource)
+  const open =
+    !doubts.some((c) => c.unknownSource) &&
+    isWide(
+      without(
+        left,
+        doubts.flatMap((c) => c.ranges),
+      ),
+    )
+  return open
+    ? { closed: false, mayClose: [] }
+    : { closed: 'unknown', mayClose: doubts.map((c) => c.entry) }
+}
+
+/**
+ * What a finding says after an open source: that it is wide, where it is not
+ * every address (a reader may not take `0.0.0.0/1` for the internet), and that
+ * the rule is for all traffic.
+ */
+function noteOn(source: unknown, allTraffic: boolean): string {
+  const range = networkOf(source)
+  const notes = [
+    ...(range && !isWhole(range)
+      ? [`a public range wider than /${range.v6 ? NOT_WIDE.v6 : NOT_WIDE.v4}`]
+      : []),
+    ...(allTraffic ? ['all traffic'] : []),
+  ]
+  return notes.length > 0 ? ` (${notes.join(', ')})` : ''
 }
 
 const becauseOf = (v: NormalizedValue | undefined): string | undefined =>
@@ -610,7 +699,8 @@ const valuesOf = (e: IngressRule): (NormalizedValue | undefined)[] => [
 
 /**
  * Shared port/CIDR check for deny-ingress and deny-egress (three-way):
- * does any rule in `rules` open a targeted port to a targeted CIDR?
+ * does any rule in `rules` open a targeted port to the internet, a wide source
+ * of a family in `from` (`ranges.ts`)?
  * `deniedOn`: the `deny` entries about a port, when the rules are those of a
  * network ACL.
  */
@@ -636,20 +726,21 @@ function evalPortCidr(
       return inRange === true
         ? { reason: NOT_KNOWN, behind: [source] }
         : { reason: MAYBE_ALL, behind: [ing.protocol, source] }
-    if (!c.from.includes(oneSpelling(source.value) as Cidr)) return false
-    const entries = denied.get(port) ?? []
-    const closed = closedFirst(port, source.value, ing, entries)
+    // The internet: a wide network of a family that the rule denies.
+    const range = networkOf(source.value)
+    const family = range?.v6 ? Cidr.InternetV6 : Cidr.Internet
+    if (!range || !c.from.includes(family) || !isWide([range])) return false
+    const { closed, mayClose } = closedFirst(
+      port,
+      range,
+      ing,
+      denied.get(port) ?? [],
+    )
     if (closed === true) return false
     if (closed === 'unknown')
       return {
         reason: 'a `deny` entry of the network ACL may close the port first',
-        behind: [
-          ing.ruleNumber,
-          ing.protocol,
-          ...entries
-            .filter((e) => closedFirst(port, source.value, ing, [e]) !== false)
-            .flatMap(valuesOf),
-        ],
+        behind: [ing.ruleNumber, ing.protocol, ...mayClose.flatMap(valuesOf)],
       }
     if (inRange === 'unknown')
       return { reason: MAYBE_ALL, behind: [ing.protocol] }
@@ -684,7 +775,7 @@ function evalPortCidr(
         const open = c.ports.filter((_, i) => answers[i] === true)
         if (open.length > 0 && source.kind === 'literal') {
           opened.add(
-            `port ${open.join('/')} open to ${source.value}${all ? ' (all traffic)' : ''}`,
+            `port ${open.join('/')} open to ${source.value}${noteOn(source.value, all)}`,
           )
           break
         }

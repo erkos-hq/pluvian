@@ -77,10 +77,21 @@ Grouped by what they check. The first argument is often a typed enum (`Port`, `A
 
 | Method                              | Fires when                                                                                                                    |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `.denyIngress(Port…)`               | An ingress rule (SG / NACL / GCP firewall / Azure NSG) opens one of the ports to the internet: `0.0.0.0/0` or `::/0` (IPv6).  |
+| `.denyIngress(Port…)`               | An ingress rule (SG / NACL / GCP firewall / Azure NSG) opens one of the ports to the internet: a wide source (see below).     |
 | `.denyEgress(Port…)`                | The same for egress, only in AWS security groups: an `egress` block or list, or `aws_vpc_security_group_egress_rule`.         |
 
 `denyIngress` reads the cloud-neutral `ingress` field — one rule covers AWS SGs, AWS NACLs, GCP firewalls, and Azure NSGs.
+
+#### What counts as the internet
+
+A source that holds more public addresses than a `/8` of IPv4, or than a `/16` of IPv6. So `0.0.0.0/0` and `::/0` count, and so do `0.0.0.0/1`, `8.0.0.0/5` and `2000::/3`: such a range does not even fix the first number of the address, and hardly any organisation has that many addresses. Up to 2.8.1, only `0.0.0.0/0` and `::/0` counted.
+
+- **A `/8` of IPv4, a `/16` of IPv6, or anything narrower does not count,** nor does a range that is not public: `10.0.0.0/8`, or `10.0.0.0/7`, of which only `11.0.0.0/8` is public.
+- **Not public** are `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16` and `224.0.0.0/3`. In IPv6, only `2000::/3` is public.
+- **Each source is judged by itself.** Many sources, none of them wide, pass, however much they cover together.
+- **A range is read as a number.** `1.2.3.4/0` and `0.0.0.0/00` are every address, as `0.0.0.0/0` is. In Azure, `*`, `Internet`, `any`, `/0` and `0.0.0.0` are every address too.
+- **In a network ACL, the `deny` entries that come first are taken off.** An entry that allows `0.0.0.0/0` is closed when they leave nothing wide of it, and open when they leave one half of it. Up to 2.8.1, only a `deny` with the same text as the source closed it, so an ACL that denied each half and then allowed `0.0.0.0/0` was reported. When pluvian does not know whether a `deny` entry counts (its number, its ports, its protocol or its source is not known) and that entry could close the port, the rule could not be evaluated.
+- **The finding says why,** when the source is not every address: `port 22 open to 0.0.0.0/1 (a public range wider than /8)`.
 
 Since 2.8.1, a list of rules given as one value counts too, as in `ingress = var.rules` or, on Azure, `security_rule = var.rules`: what pluvian knows is read as the rules it holds, and what it does not know could not be evaluated. The `route` of a route table counts the same way, for `.denyIfReachable()`. If an element of a list of rules leaves out a field that pluvian reads, or gives it as `null`, that field is not known, as the type of a variable can give it a default: the rule could not be evaluated, unless the rest of the element already opens the port.
 

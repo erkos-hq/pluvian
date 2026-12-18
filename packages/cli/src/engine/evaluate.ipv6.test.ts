@@ -173,8 +173,9 @@ describe('every IPv6 address, however it is written', () => {
     },
   )
 
-  it('is no IPv4 one, and no smaller network', async () => {
-    for (const cidr of ['::/1', 'fe80::/10', '::1/128', '0/0', '::'])
+  it('is no network without public addresses, and no text that is no network', async () => {
+    // `::/1` holds every public one: `evaluate.widesources.test.ts`.
+    for (const cidr of ['8000::/1', 'fe80::/10', '::1/128', '0/0', '::'])
       expect(await verdicts(ingress(`ipv6_cidr_blocks = ["${cidr}"]`))).toEqual(
         [],
       )

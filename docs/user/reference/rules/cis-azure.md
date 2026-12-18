@@ -20,7 +20,7 @@ export const spec = [...coreSecurity, ...cisAzure]
 - **Severity:** ✗ block
 - **Resources:** `azurerm_network_security_group`
 - **Conditions:**
-  - Deny ingress on ports 22, 3389 from 0.0.0.0/0, ::/0
+  - Deny ingress on ports 22, 3389 from the internet (0.0.0.0/0, ::/0 or another wide range)
 - **Message:** SSH/RDP must not be open to the internet
 - **Rationale:** CIS Azure §6.1-6.2
 - **Framework mapping (derived):** CIS Azure §6.1-6.2

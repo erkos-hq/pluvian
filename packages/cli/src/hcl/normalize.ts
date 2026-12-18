@@ -1850,9 +1850,19 @@ const isNacl = (type: string): boolean =>
   type === AwsResource.NetworkAcl ||
   type === AwsResource.DefaultNetworkAcl
 
-// Azure "any source" sentinels — all mean the public internet. Normalized
-// to the CIDR the cloud-neutral `denyIngress` already recognizes.
-const AZURE_ANY_SOURCE = new Set(['*', 'internet', 'any', '0.0.0.0/0'])
+// Azure "any source" sentinels, normalized to the CIDR that the cloud-neutral
+// `denyIngress` takes for every address. `*`, `any`, `internet` and `0.0.0.0/0`
+// mean any source. `/0` and `0.0.0.0` are taken for it too, as other scanners
+// do. Neither is a network in CIDR form. `0.0.0.0` as one address is one that
+// no host has, so no team needs a rule that allows it.
+const AZURE_ANY_SOURCE = new Set([
+  '*',
+  'internet',
+  'any',
+  '0.0.0.0/0',
+  '/0',
+  '0.0.0.0',
+])
 
 /** Parse a port spec ("22", "*", "80-90") to a pair (Azure + GCP share this). */
 function parsePortRange(r: string): { from: number; to: number } | undefined {

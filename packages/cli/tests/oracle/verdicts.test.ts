@@ -8,6 +8,7 @@ import {
   valueVerdict,
   type Parent,
 } from '../../scripts/oracle/verdicts'
+import { isWide, rangeOf } from '../../src/engine/ranges'
 import type { Condition } from '../../src/spec/rule'
 import {
   AwsAttribute,
@@ -113,6 +114,128 @@ describe('denyIngress on an aws_security_group', () => {
 
   it('is not read on a resource type the oracle does not know', () => {
     expect(valueVerdict(ssh, AwsResource.NetworkAcl, sg(rule()))).toBe('?')
+  })
+})
+
+describe('the internet for denyIngress', () => {
+  const v4 = (cidr: string, c: Condition = ssh) =>
+    valueVerdict(c, SG, sg(rule({ cidr_blocks: [cidr] })))
+  const v6 = (cidr: string, c: Condition = ssh) =>
+    valueVerdict(c, SG, sg(rule({ cidr_blocks: [], ipv6_cidr_blocks: [cidr] })))
+
+  it('is a source with more public addresses than a /8 of IPv4', () => {
+    for (const cidr of [
+      '0.0.0.0/0',
+      '0.0.0.0/1',
+      '128.0.0.0/1',
+      '8.0.0.0/5',
+      '8.0.0.0/7',
+      '0.0.0.0/5',
+      '100.0.0.0/7',
+      // A length with zeros before it is the same number.
+      '0.0.0.0/00',
+      '0.0.0.0/0000',
+    ])
+      expect([cidr, v4(cidr)]).toEqual([cidr, 'V'])
+    for (const cidr of [
+      '17.0.0.0/8',
+      '203.0.113.0/24',
+      '10.0.0.0/8',
+      '10.0.0.0/7',
+      '126.0.0.0/7',
+      '224.0.0.0/3',
+      '0.0.0.0',
+      '/0',
+      '0.0.0.0/33',
+      '0.0.0.0/033',
+      '256.0.0.0/1',
+      '0.256.0.0/1',
+      '0000.0.0.0/0',
+      // 10.0.0.0/7, written by an address inside it.
+      '11.0.0.0/7',
+      '0.0.0.0/0/5',
+      '0.0.0.0/',
+      // The length is digits and no more.
+      '0.0.0.0/+0',
+      '0.0.0.0/ 0',
+      '0.0.0.0/0 ',
+      '0.0.0.0/0.0',
+      // A /8, whatever the zeros before the 8.
+      '10.0.0.0/0008',
+      '16.0.0.0/0008',
+    ])
+      expect([cidr, v4(cidr)]).toEqual([cidr, 'P'])
+  })
+
+  it('is a source with more public addresses than a /16 of IPv6', () => {
+    for (const cidr of [
+      '::/0',
+      '0:0:0:0:0:0:0:0/0',
+      '2000::/3',
+      '::/1',
+      '2a00::/12',
+      '3ffe::/15',
+      // Two /16, the least that is wide.
+      '2000::/15',
+      // A plan can hold capital letters.
+      '2A00::/12',
+      '2000::/003',
+    ])
+      expect([cidr, v6(cidr)]).toEqual([cidr, 'V'])
+    for (const cidr of [
+      '2a00::/16',
+      '2001:db8::/32',
+      '8000::/1',
+      'fc00::/7',
+      '1ffe::/15',
+      '::',
+      '::/129',
+      '2000:zz::/3',
+      '2000::/3/3',
+    ])
+      expect([cidr, v6(cidr)]).toEqual([cidr, 'P'])
+  })
+
+  // The engine takes a text with a colon that ends in `/0` for `::/0`, as it
+  // did up to 2.8.1 (`evaluate.widesources.test.ts`). The oracle reads what a
+  // plan holds, and no provider lets such a text into one.
+  it('is not a text that no plan can hold, though the engine reports it', () => {
+    for (const cidr of ['[::]/0', ' ::/0', 'x:y/0', '::x/0', ':1/0'])
+      expect([cidr, v6(cidr)]).toEqual([cidr, 'P'])
+  })
+
+  it('is of a family that the rule names', () => {
+    const only = (from: Cidr): Condition => ({ ...ssh, from: [from] })
+    expect(v6('2000::/3', only(Cidr.Internet))).toBe('P')
+    expect(v4('0.0.0.0/1', only(Cidr.Internet))).toBe('V')
+    expect(v4('0.0.0.0/1', only(Cidr.InternetV6))).toBe('P')
+    expect(v6('2000::/3', only(Cidr.InternetV6))).toBe('V')
+  })
+
+  it('is what the engine takes for it, counted in another way', () => {
+    // The oracle counts by the first number of the address, the engine with
+    // ranges (`src/engine/ranges.ts`). Every network down to a /10 of IPv4 and
+    // a /15 of IPv6, each with the address that follows its first one.
+    const differ: string[] = []
+    const compare = (cidr: string, verdict: string) => {
+      const range = rangeOf(cidr)
+      if (!range || (verdict === 'V') !== isWide([range])) differ.push(cidr)
+    }
+    for (let length = 0; length <= 10; length++)
+      for (let n = 0; n < 2 ** length; n++) {
+        const first = n * 2 ** (32 - length)
+        for (const at of [first, first + 1]) {
+          const cidr = `${Math.floor(at / 2 ** 24)}.${Math.floor(at / 2 ** 16) % 256}.${Math.floor(at / 256) % 256}.${at % 256}/${length}`
+          compare(cidr, v4(cidr))
+        }
+      }
+    for (let length = 0; length <= 15; length++)
+      for (let n = 0; n < 2 ** length; n++) {
+        const group = (n * 2 ** (16 - length)).toString(16)
+        for (const cidr of [`${group}::/${length}`, `${group}::1/${length}`])
+          compare(cidr, v6(cidr))
+      }
+    expect(differ).toEqual([])
   })
 })
 

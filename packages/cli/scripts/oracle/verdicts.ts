@@ -4,6 +4,7 @@
  * instead of HCL text. A condition or a resource type it does not read is `?`.
  */
 import type { Condition } from '../../src/spec/rule'
+import { Cidr } from '../../src/vocabulary'
 import { AwsAttribute, AwsResource } from '../../src/vocabulary/aws'
 import {
   RANK,
@@ -42,9 +43,64 @@ const BY_NUMBER = new Map([
   ['17', 'udp'],
 ])
 
-/** `0.0.0.0/0`, or any spelling of the IPv6 `/0`. */
-const isInternet = (cidr: string, from: readonly string[]): boolean =>
-  from.includes(cidr.includes(':') && cidr.endsWith('/0') ? '::/0' : cidr)
+/**
+ * How many of the addresses that start with each first number of an IPv4
+ * address are public, in /16 networks: a /8 has 256 of them.
+ */
+const publicIn = (first: number): number =>
+  first === 0 || first === 10 || first === 127 || first >= 224
+    ? 0
+    : first === 100
+      ? 256 - 64
+      : first === 172
+        ? 256 - 16
+        : first === 169 || first === 192
+          ? 256 - 1
+          : 256
+
+/**
+ * Whether a source is the internet: a network with more public addresses than
+ * a /8 of IPv4 or a /16 of IPv6, of a family that `from` names. Counted by the
+ * first number of the address, and not with the engine's ranges
+ * (`src/engine/ranges.ts`), so the oracle does not take the engine's reading on
+ * trust. A plan has no network that the provider refused, so of an IPv6
+ * address only the first group is read.
+ */
+function isInternet(cidr: string, from: readonly string[]): boolean {
+  const [address = '', written = '', ...more] = cidr.split('/')
+  if (more.length > 0 || !/^\d+$/.test(written)) return false
+  // Zeros before the length do not change it.
+  const length = Number(written)
+  const count = (
+    first: number,
+    bits: number,
+    isPublic: (n: number) => number,
+  ) => {
+    const size = 2 ** (bits - length)
+    const start = first - (first % size)
+    let found = 0
+    for (let n = start; n < start + size; n++) found += isPublic(n)
+    return found
+  }
+  if (address.includes(':')) {
+    if (
+      !from.includes(Cidr.InternetV6) ||
+      length > 128 ||
+      !/^[0-9a-f:.]+$/i.test(address)
+    )
+      return false
+    const first = address.startsWith('::') ? 0 : parseInt(address, 16)
+    // The public addresses are `2000::/3`. More than one /16 of them is wide.
+    return (
+      length < 16 &&
+      count(first, 16, (n) => (n >= 0x2000 && n <= 0x3fff ? 1 : 0)) > 1
+    )
+  }
+  const octets = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(address)
+  if (!from.includes(Cidr.Internet) || length > 32 || !octets) return false
+  if (octets.slice(1).some((octet) => Number(octet) > 255)) return false
+  return length < 8 && count(Number(octets[1]), 8, publicIn) > 256
+}
 
 /** Whether one ingress entry opens `port` to a source in `from`. */
 function entryOpens(

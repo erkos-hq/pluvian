@@ -9,6 +9,57 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.8.2 (unreleased)
+
+### Fixed — a source that is nearly every address was not taken for the internet
+
+`.denyIngress()` and `.denyEgress()` looked for the texts `0.0.0.0/0` and `::/0`. A source that is as open, and written
+in another way, passed:
+
+```hcl
+resource "aws_security_group" "open" {
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/1", "128.0.0.0/1"] # every address, in two halves
+  }
+}
+```
+
+The two halves passed in AWS, Azure and GCP, and in every form a rule can have. So did one half alone, `8.0.0.0/5`,
+`2000::/3` (every public IPv6 address) and `0.0.0.0/00`.
+
+Now a source is the internet when it is **wide**: it holds more public addresses than a `/8` of IPv4, or than a `/16` of
+IPv6. Such a range does not even fix the first number of an address, and hardly any organisation holds that many.
+
+- **A `/8` of IPv4 or a `/16` of IPv6 passes, and so does anything narrower, as before.** So does a range that is not
+  public: `10.0.0.0/8`, and also `10.0.0.0/7`, of which only `11.0.0.0/8` is public.
+- **A range is read as a number.** `1.2.3.4/0` and `0.0.0.0/00` are every address. In Azure, `/0` and `0.0.0.0` are any
+  source, as `*` and `Internet` are.
+- **The finding says why,** when the source is not every address:
+  `port 22 open to 0.0.0.0/1 (a public range wider than /8)`.
+- **A network ACL is judged by what its `deny` entries leave.** The entries that come before an `allow` are taken off its
+  source, and the port is open when what is left is wide. Up to 2.8.1 a `deny` closed a source only when it had the same
+  text. So an ACL that denies both halves and then allows `0.0.0.0/0` was reported, though it lets nothing in.
+- **Each source is judged by itself.** Many sources, none of them wide, pass, whatever they cover together.
+
+[What counts as the internet](https://github.com/erkos-hq/pluvian/blob/main/docs/user/reference/dsl.md#what-counts-as-the-internet)
+has the details.
+
+### Before you upgrade
+
+- **A rule with `.denyIngress()` or `.denyEgress()` can report a source that 2.8.1 passed,** and give exit code 1 if the
+  rule blocks. That is a range that holds more public addresses than a `/8` of IPv4 or a `/16` of IPv6, a `/0` written
+  in another way, and `/0` or `0.0.0.0` as an Azure source. On the 26 public repositories that we test each release on,
+  no finding changes.
+- **A range of one organisation is reported if it is wide.** A few holders have two `/8` of IPv4 side by side. An
+  ignore comment with the reason waives it.
+- **A network ACL that 2.8.1 reported can pass:** one whose `deny` entries close the source before the `allow`. If
+  pluvian does not know whether such an entry counts, as when its number is a variable without a value, the rule could
+  not be evaluated. That holds for a wide source that 2.8.1 passed too.
+- **The version in `pluvian.json` decides which pluvian the CLI runs.** So raise it to `2.8.2`.
+
 ## 2.8.1
 
 A fix release: a list of rules or routes given as one value, as in `ingress = var.rules`, is read now. Up to 2.8.0 it
