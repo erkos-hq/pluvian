@@ -3,6 +3,6 @@
   "packageManager": "npm",
   "testRunner": "vitest",
   "coverageAnalysis": "perTest",
-  "mutate": ["src/engine/evaluate.ts"],
+  "mutate": ["src/engine/evaluate.ts", "src/engine/ranges.ts"],
   "reporters": ["clear-text", "html", "progress"]
 }

@@ -170,7 +170,7 @@ export const spec = [...coreSecurity, ...cisAws]
 - **Severity:** ‼ warn
 - **Resources:** `aws_network_acl`, `aws_network_acl_rule`
 - **Conditions:**
-  - Deny ingress on ports 22, 3389 from 0.0.0.0/0, ::/0
+  - Deny ingress on ports 22, 3389 from the internet (0.0.0.0/0, ::/0 or another wide range)
 - **Message:** Network ACLs must not allow public SSH/RDP ingress
 - **Rationale:** NACLs are stateless subnet firewalls — public SSH/RDP at the subnet edge is the same risk the SG rule catches one layer up
 

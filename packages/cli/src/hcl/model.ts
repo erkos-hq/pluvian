@@ -54,7 +54,7 @@ export type NormalizedValue =
 export interface IngressRule {
   readonly fromPort: NormalizedValue
   readonly toPort: NormalizedValue
-  readonly cidrBlocks: NormalizedValue[]
+  readonly cidrBlocks: readonly NormalizedValue[]
   /** All traffic (`-1`, `all`) opens every port, whatever the ports say. One
    *  that is not known is here for AWS only (`withProtocol`). */
   readonly protocol?: NormalizedValue

@@ -2201,14 +2201,22 @@ How to read them on `main`:
   one value with the whole list in it, which `denyIngress` finds no address in;
   also in an inline `security_rule`. A variable is could-not-evaluate. Fix: read
   the list in `azureRuleToIngress` with `resolveCidrList` (`normalize.ts`).
-- **Nearly the whole internet is not the internet** — OPEN, a **silent false
-  pass**, LOW (pre-existing; found with the item above). `denyIngress` and
-  `denyEgress` look for `0.0.0.0/0` and `::/0`, so `["0.0.0.0/1",
-  "128.0.0.0/1"]` and `2000::/3` (all public IPv6 addresses) pass. The other way
-  round, a network ACL that denies the two halves before it allows `0.0.0.0/0`
-  is a false violation. Nor do they know other ways to write everyone: `0.0.0.0`,
-  `/0` and `1.2.3.4/0` as an Azure source. Fix: decide how wide a network may be;
-  a rule could say so.
+- ✅ **Nearly the whole internet is not the internet** — DONE (2.8.2;
+  `engine/ranges.ts`). A **silent false pass**, LOW (pre-existing; found with
+  the item above): `denyIngress` and `denyEgress` looked for the texts
+  `0.0.0.0/0` and `::/0`, so `["0.0.0.0/1", "128.0.0.0/1"]` and `2000::/3` (all
+  public IPv6 addresses) passed. A source is the internet now when it holds more
+  public addresses than a /8 of IPv4 or a /16 of IPv6, read as a number
+  (`1.2.3.4/0` is every address), and `/0` and `0.0.0.0` are any source in
+  Azure. The other way round, a network ACL that denied the two halves before it
+  allowed `0.0.0.0/0` was a false violation: the `deny` entries that come first
+  are taken off what an entry allows. Left:
+  - **Sources are not added up** — OPEN, LOW, a silent false pass. Each source
+    is judged by itself, so 256 sources of a /8 pass. Adding up the sources of a
+    resource would give a rule written as one block another verdict than the
+    same rule written as one resource for each source.
+  - **The limit is fixed** — OPEN, INFO. A rule cannot say that a /16 is too
+    wide for it, or that a /4 is fine.
 - ✅ **`aws_security_group_rule` with a list variable for `cidr_blocks` has no
   sources** — DONE (2.5.1, with "All traffic" above). A silent false pass:
   `cidr_blocks = var.cidrs` passed, whatever the variable had. The rule is now

@@ -22,7 +22,7 @@ Covers network exposure, encryption at rest, IAM least-privilege, audit logging,
 - **Severity:** ✗ block
 - **Resources:** `aws_security_group`
 - **Conditions:**
-  - Deny ingress on ports 22, 3389 from 0.0.0.0/0, ::/0
+  - Deny ingress on ports 22, 3389 from the internet (0.0.0.0/0, ::/0 or another wide range)
 - **Message:** SSH and RDP must not be open to the internet
 - **Rationale:** Common control: no public SSH/RDP — CIS §5.2, PCI 1.2.1, NIST AC-17
 - **Framework mapping (derived):** CIS §5.2; PCI 1.2.1; NIST AC-17
@@ -32,7 +32,7 @@ Covers network exposure, encryption at rest, IAM least-privilege, audit logging,
 - **Severity:** ✗ block
 - **Resources:** `aws_security_group`
 - **Conditions:**
-  - Deny ingress on ports 5432, 3306 from 0.0.0.0/0, ::/0
+  - Deny ingress on ports 5432, 3306 from the internet (0.0.0.0/0, ::/0 or another wide range)
 - **Message:** Database ports must not be open to the internet
 - **Rationale:** Common control: restrict DB ingress — PCI 1.2.1, NIST SC-7
 - **Framework mapping (derived):** PCI 1.2.1; NIST SC-7

@@ -130,6 +130,11 @@ export enum Port {
   MySQL = 3306,
 }
 
+/**
+ * The internet, for each family of addresses. A rule that names one reports
+ * every source of that family that is wide, not only this text
+ * (`engine/ranges.ts`).
+ */
 export enum Cidr {
   Internet = '0.0.0.0/0',
   InternetV6 = '::/0',

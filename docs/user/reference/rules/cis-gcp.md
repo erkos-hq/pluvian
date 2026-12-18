@@ -230,7 +230,7 @@ export const spec = [...coreSecurity, ...cisGcp]
 - **Severity:** ✗ block
 - **Resources:** `google_compute_firewall`
 - **Conditions:**
-  - Deny ingress on ports 22 from 0.0.0.0/0, ::/0
+  - Deny ingress on ports 22 from the internet (0.0.0.0/0, ::/0 or another wide range)
 - **Message:** Firewall rules must not open SSH to the internet
 - **Rationale:** CIS GCP §4.6 — no public SSH
 - **Framework mapping (derived):** CIS GCP §4.6 — no public SSH
