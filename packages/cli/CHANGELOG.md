@@ -9,7 +9,7 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
-## 2.9.0 (unreleased)
+## 2.9.0
 
 A rule for one environment or for some regions no longer leaves out a resource whose environment or region pluvian
 cannot tell. Up to 2.8.2 such a resource was left out, and the report did not mention it. Now the rule is evaluated on
