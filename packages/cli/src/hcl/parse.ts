@@ -15,6 +15,7 @@ import {
   isLocalSource,
   ModuleFolder,
   moduleFolder,
+  oneForm,
   unknownSource,
 } from './module-folder'
 import { checkName, follow, isBelow } from './paths'
@@ -53,7 +54,6 @@ import {
   givenProviderDefaults,
   providerRegions,
   givenProviderRegions,
-  providerNamed,
   mergeProviderRegions,
   buildDataPolicies,
   buildGcpPolicies,
@@ -63,6 +63,7 @@ import {
   Hcl2JsonRoot,
   Scope,
 } from './normalize'
+import { withProviderNames } from './provider-names'
 import { providersIn } from './providers'
 
 const toPosix = (p: string): string => p.split(path.sep).join('/')
@@ -325,9 +326,10 @@ async function parseFile(file: string): Promise<ParsedFile> {
   const override = isOverrideFile(name)
   if (isTfJson(name)) {
     const { parsed, headers, directives } = await readTfJson(name, text)
+    withProviderNames(parsed, oneForm)
     return { file, parsed, lineOf: linesOf(headers), override, directives }
   }
-  const parsed = (await hcl2json(name, text)) as Hcl2JsonRoot
+  const parsed = withProviderNames((await hcl2json(name, text)) as Hcl2JsonRoot)
   const blocks = readBlocks(text)
   const hiding = hidingArgument(file, blocks)
   if (hiding) throw new Error(hiding)
@@ -694,10 +696,9 @@ async function followModules(
               pm as Record<string, unknown>,
             )) {
               if (typeof ref === 'string') {
-                const s = providerNamed(ref)
-                const dot = s.indexOf('.')
+                const dot = ref.indexOf('.')
                 if (dot !== -1)
-                  providerAliasRemap.set(childName, s.slice(dot + 1))
+                  providerAliasRemap.set(childName, ref.slice(dot + 1))
               }
             }
           }

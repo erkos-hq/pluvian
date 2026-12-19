@@ -2259,6 +2259,13 @@ How to read them on `main`:
   - **The other passes do not look at the scope methods** — OPEN, INFO. A rule
     on outputs, variables, locals, `terraform` blocks or module calls applies
     whatever `.environment()` or `.region()` says, as `requireResource` does.
+- ✅ **The name of a provider configuration was compared as text** — DONE
+  (2.9.1; `hcl/provider-names.ts`). A **silent false pass** (pre-existing):
+  `provider = aws . west` is `aws.west` to Terraform, and pluvian did not find
+  that configuration. So `.providerAlias()` left the resource out, its region
+  was not known, and its environment could be that of other default tags. The
+  names are written in one form right after parsing: in `provider`, in
+  `providers` and in `alias`.
 - ✅ **`aws_security_group_rule` with a list variable for `cidr_blocks` has no
   sources** — DONE (2.5.1, with "All traffic" above). A silent false pass:
   `cidr_blocks = var.cidrs` passed, whatever the variable had. The rule is now

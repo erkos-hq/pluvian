@@ -118,7 +118,8 @@ export type Scope = Map<string, unknown>
  *    `partial`, and to add proven-present keys to a `resolved`/`partial` set).
  *  - `tagValues`: the value of each such key as written, a reference too
  *    (used by `environmentOf` so `.environment(X)` scoping works when the
- *    `environment` tag lives on the provider, not the resource).
+ *    `environment` tag lives on the provider, not the resource). Worked out
+ *    already (`WorkedOut`) where the provider block has a `for_each`.
  *  - `readInParts`: there only where the default tags of a configuration
  *    are not known as a whole, such as a `merge(...)`, which is never
  *    worked out as one map here, a conditional, a reference without a
@@ -1124,7 +1125,8 @@ function providerTagBlock(
  * literal. A map that is UNRESOLVABLE as a whole (no default, a function
  * call such as `merge(...)`, a compound expression) gives no key: its keys
  * are not statically proven present, so claiming them could hide a real
- * violation. A key of a map that is read is kept with its value as written.
+ * violation. A key of a map that is read is kept with its value as written,
+ * or worked out, in a block with a `for_each`.
  * Multiple provider blocks contribute additively (presence is union). A map
  * that is not known as a whole is read part by part for the environment, and
  * kept by the name of its configuration (`readInParts`). Default tags that a
@@ -1171,7 +1173,12 @@ export function providerDefaults(
           resolved as Record<string, unknown>,
         )) {
           keys.add(k)
-          values[k] = v
+          // In a block with `for_each` (OpenTofu) `each.key` is that of the
+          // block, not that of the resource which has the tag.
+          values[k] =
+            block.for_each === undefined
+              ? v
+              : new WorkedOut(scopingValueOf(v, scope))
         }
       }
     }
@@ -1306,7 +1313,7 @@ export function givenProviderDefaults(
   const inParts = new Map(pd?.readInParts)
   for (const [name, given] of Object.entries(providers)) {
     if (typeof given !== 'string') continue
-    const read = callers?.readInParts?.get(providerNamed(given))
+    const read = callers?.readInParts?.get(given)
     if (read === undefined) inParts.delete(name)
     else inParts.set(name, read)
   }
@@ -1379,7 +1386,7 @@ export function givenProviderRegions(
   const out: ProviderRegionMap = new Map(regions)
   for (const [name, given] of Object.entries(providers)) {
     if (typeof given !== 'string') continue
-    const region = callers?.get(providerNamed(given))
+    const region = callers?.get(given)
     if (region === undefined) out.delete(name)
     else out.set(name, region)
   }
@@ -4831,9 +4838,7 @@ const escapeRegExp = (s: string): string =>
 
 /**
  * The provider alias a resource is pinned to (`provider = aws.dr` → "dr"), or
- * undefined for the default provider. hcl2json emits the value as
- * `${aws.dr}` (interpolated) — strip the wrapper and take the segment after
- * the dot. A bare `aws` (no dot) is the default provider → undefined.
+ * undefined for the default provider, a bare `aws`: what is after the dot.
  */
 function providerAliasOf(
   block: Record<string, unknown> | undefined,
@@ -4845,18 +4850,14 @@ function providerAliasOf(
 }
 
 /**
- * The provider configuration that a reference names (`aws.dr`,
- * `google-beta`), without the `${…}` that hcl2json puts around it.
+ * What a resource's `provider` says: `aws.dr`, `google-beta`. None if it has
+ * none. The names are in one form since parsing (`provider-names.ts`).
  */
-export const providerNamed = (ref: string): string =>
-  ref.replace(/^\$\{|\}$/g, '').trim()
-
-/** What a resource's `provider` says: `aws.dr`, `google-beta`. None if it has none. */
 function providerWritten(
   block: Record<string, unknown> | undefined,
 ): string | undefined {
   const p = block?.provider
-  return typeof p === 'string' ? providerNamed(p) : undefined
+  return typeof p === 'string' ? p : undefined
 }
 
 /**

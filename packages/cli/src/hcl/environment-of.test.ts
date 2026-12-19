@@ -2769,6 +2769,26 @@ describe('the tags of a provider block of the module, and an element of its own'
     )
   })
 
+  it('nor is it in a block with instances (OpenTofu)', async () => {
+    const keyed = (value: string) => `
+      provider "aws" {
+        alias    = "by"
+        for_each = toset(["a"])
+        default_tags {
+          tags = { environment = ${value} }
+        }
+      }
+      resource "aws_db_instance" "x" {
+        provider = aws.by["a"]
+      }`
+    expect(await environmentOf(called(keyed('var.env')))).toEqual(
+      notKnown(CALLERS_VALUE),
+    )
+    expect(await environmentOf(called(keyed('var.own')))).toEqual(
+      known('staging'),
+    )
+  })
+
   it('an element of a resource of its own is read, in a module called for each element of what was given', async () => {
     const files = {
       ...called(`

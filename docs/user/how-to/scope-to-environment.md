@@ -109,7 +109,7 @@ rule()
   .message("DR-account buckets must have cross-region replication");
 ```
 
-`.providerAlias('dr')` matches resources whose provider alias is `dr`. A module call's `providers = { aws = aws.dr }` map is followed, so a child module's default provider resolves to the parent alias correctly. The alias is written on the resource, so it is always known: a resource on another provider is left out.
+`.providerAlias('dr')` matches resources whose provider alias is `dr`. A module call's `providers = { aws = aws.dr }` map is followed, so a child module's default provider resolves to the parent alias correctly. The alias is written on the resource, so it is always known: a resource on another provider is left out. Since 2.9.1 it does not matter how the name is spelled: `aws . dr` and `"aws.dr"` are `aws.dr`, as they are for Terraform.
 
 ## Region scoping (data residency — GDPR / LGPD)
 

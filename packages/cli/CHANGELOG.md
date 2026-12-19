@@ -9,6 +9,44 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.9.1 (unreleased)
+
+### Fixed — the name of a provider configuration was compared as text
+
+In `provider = aws.west` Terraform reads names, not text. So it takes spaces, tabs and comments around the dot, and
+quotes around it all:
+
+```hcl
+resource "aws_db_instance" "orders" {
+  provider          = aws . west # the same as aws.west
+  storage_encrypted = false
+}
+```
+
+pluvian compared the text, and did not find the configuration `aws.west`. So a rule with `.providerAlias("west")` left
+this resource out, the region of the resource was not known, and its environment could be that of other default tags.
+
+Now each spelling that Terraform takes is the same name:
+
+- **In the `provider` of a resource or a data source,** in `.tf` and in `.tf.json` files.
+- **In the `providers` of a module call,** on both sides: `aws . replica = aws . west`. With a space in the name on the
+  left, the module kept the configuration of that name that the root has, if any, and so its region.
+- **In the `alias` of a provider block** that is written in parentheses: `alias = ("west")`.
+- **With the key of an instance after it,** which OpenTofu has: `aws.west["a"]` is the configuration `aws.west`. What
+  its block takes from the key, as in `region = each.value`, is not known.
+
+A region rule found `aws .west`, with a space before the dot only, up to 2.8.2, and not on 2.9.0. It finds it again.
+
+### Before you upgrade
+
+- **Nothing changes in a project that writes each of these names as `aws.west`.** On the 26 public repositories that we
+  test each release on, no finding changes.
+- **Where a name is written in another way,** a rule with `.providerAlias()`, `.region()`, `.environment()` or
+  `.denyNonApprovedRegion()` can report a resource that 2.9.0 left out, passed or could not evaluate, and give exit
+  code 1 if the rule blocks. Where 2.9.0 went by the region or the environment of another configuration, a finding can
+  also go, or become could-not-evaluate.
+- **The version in `pluvian.json` decides which pluvian the CLI runs.** So raise it to `2.9.1`.
+
 ## 2.9.0
 
 A rule for one environment or for some regions no longer leaves out a resource whose environment or region pluvian
