@@ -105,7 +105,7 @@ describe('normalize — providerRegion resolution', () => {
       },
       resource: {
         aws_instance: {
-          x: [{ ami: 'ami-1', provider: '${aws.eu}' }],
+          x: [{ ami: 'ami-1', provider: 'aws.eu' }],
           y: [{ ami: 'ami-2' }],
         },
       },
@@ -208,7 +208,7 @@ describe('evaluate (denyNonApprovedRegion) — GDPR/LGPD residency', () => {
       },
       resource: {
         aws_s3_bucket: {
-          eu_bucket: [{ provider: '${aws.eu}' }],
+          eu_bucket: [{ provider: 'aws.eu' }],
           us_bucket: [{}],
         },
       },
@@ -249,7 +249,7 @@ describe('evaluate — .region() scoping', () => {
       },
       resource: {
         aws_db_instance: {
-          eu_db: [{ provider: '${aws.eu}', storage_encrypted: false }],
+          eu_db: [{ provider: 'aws.eu', storage_encrypted: false }],
           us_db: [{ storage_encrypted: false }],
         },
       },

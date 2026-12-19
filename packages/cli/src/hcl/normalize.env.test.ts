@@ -704,7 +704,7 @@ describe('mergeProviderDefaults — nested-module inheritance', () => {
       expect(given(undefined)).toEqual({ aws: 'default', 'aws.west': 'west' })
       expect(givenProviderDefaults(caller, caller, undefined)).toBe(caller)
       // The default one of the module is another one of the caller.
-      expect(given({ aws: '${aws.west}' })).toEqual({
+      expect(given({ aws: 'aws.west' })).toEqual({
         aws: 'west',
         'aws.west': 'west',
       })

@@ -64,27 +64,47 @@ export const providersIn = (
   files: readonly { readonly parsed: Hcl2JsonRoot }[],
 ): ReadonlySet<string> => new Set(files.flatMap((f) => inFile(f.parsed)))
 
-function inFile(parsed: Hcl2JsonRoot): string[] {
-  const file = parsed as Record<string, unknown>
-  const typed = [
+/** The blocks with a type, by that type: `{ aws_s3_bucket: { <name>: [block] } }`. */
+const typedIn = (file: Record<string, unknown>): [string, unknown][] =>
+  [
     file.resource,
     file.data,
     file.ephemeral,
     file.action,
     ...labelled(file.check).map((check) => check.data),
   ].flatMap(entriesOf)
+
+/**
+ * Where a file names a provider configuration: the provider blocks, which can
+ * have an `alias`, the blocks that can have a `provider`, and the module calls,
+ * which can have `providers`.
+ */
+export function namingProviders(parsed: Hcl2JsonRoot): {
+  readonly configurations: Record<string, unknown>[]
+  readonly references: Record<string, unknown>[]
+  readonly calls: Record<string, unknown>[]
+} {
+  const file = parsed as Record<string, unknown>
+  return {
+    configurations: labelled(file.provider),
+    references: [
+      ...typedIn(file).flatMap(([, byName]) => labelled(byName)),
+      ...listOf(file.import),
+    ],
+    calls: labelled(file.module),
+  }
+}
+
+function inFile(parsed: Hcl2JsonRoot): string[] {
+  const file = parsed as Record<string, unknown>
+  const { references, calls } = namingProviders(parsed)
   return [
     ...entriesOf(file.provider).map(([name]) => name),
-    ...typed.flatMap(([type, byName]) => [
-      ofType(type),
-      ...labelled(byName).flatMap((block) => firstName(block.provider)),
-    ]),
-    ...listOf(file.import).flatMap((block) => [
-      ...ofAddress(block.to),
-      ...firstName(block.provider),
-    ]),
+    ...typedIn(file).map(([type]) => ofType(type)),
+    ...references.flatMap((block) => firstName(block.provider)),
+    ...listOf(file.import).flatMap((block) => ofAddress(block.to)),
     ...listOf(file.removed).flatMap((block) => ofAddress(block.from)),
-    ...labelled(file.module).flatMap((call) => [
+    ...calls.flatMap((call) => [
       ...namedBy(call.source),
       ...entriesOf(call.providers).flatMap(([, ref]) => firstName(ref)),
     ]),

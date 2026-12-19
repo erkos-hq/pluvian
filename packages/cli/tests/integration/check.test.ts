@@ -596,6 +596,30 @@ describe('check (end-to-end)', () => {
     }
   })
 
+  it('reads the name of a provider configuration in each spelling that Terraform takes', async () => {
+    // 2.9.0 compared the text: it reported one of these eight, gave five
+    // regions as not known, and passed `copy`, as in the region of the root's
+    // own replica.
+    const r = await check(fixture('provider-names'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(
+      r.value.violations.map((v) => `${v.ruleId} ${v.resource}`).sort(),
+    ).toEqual([
+      'eu-only aws_db_instance.commented',
+      'eu-only aws_db_instance.copy',
+      'eu-only aws_db_instance.encrypted',
+      'eu-only aws_db_instance.orders',
+      'eu-only aws_db_instance.spaced',
+      'west-encrypted aws_db_instance.commented',
+      'west-encrypted aws_db_instance.orders',
+      'west-encrypted aws_db_instance.spaced',
+    ])
+    expect(r.value.couldNotEvaluate).toEqual([])
+    // `encrypted` passes the first rule, and `in_the_eu` the second.
+    expect(r.value.passed).toBe(2)
+  })
+
   it('flags a local/unencrypted state backend (#17)', async () => {
     // An explicit `backend "local"` fires both requireEncryptedBackend (no
     // encrypt) and denyLocalBackend (local is forbidden).

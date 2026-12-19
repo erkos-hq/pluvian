@@ -25,9 +25,7 @@ describe('evaluate — provider-alias scoping (.providerAlias)', () => {
     const parsed = {
       resource: {
         aws_instance: {
-          x: [
-            { provider: '${aws.dr}', root_block_device: [{ encrypted: true }] },
-          ],
+          x: [{ provider: 'aws.dr', root_block_device: [{ encrypted: true }] }],
           y: [{ root_block_device: [{ encrypted: false }] }],
         },
       },
@@ -50,7 +48,7 @@ describe('evaluate — provider-alias scoping (.providerAlias)', () => {
         aws_instance: {
           x: [
             {
-              provider: '${aws.dr}',
+              provider: 'aws.dr',
               root_block_device: [{ encrypted: false }],
             },
           ],
@@ -76,9 +74,7 @@ describe('evaluate — provider-alias scoping (.providerAlias)', () => {
     const parsed = {
       resource: {
         aws_instance: {
-          x: [
-            { provider: '${aws}', root_block_device: [{ encrypted: false }] },
-          ],
+          x: [{ provider: 'aws', root_block_device: [{ encrypted: false }] }],
         },
       },
     }
@@ -106,7 +102,7 @@ describe('evaluate — provider-alias scoping (.providerAlias)', () => {
         aws_instance: {
           x: [
             {
-              provider: '${aws.dr}',
+              provider: 'aws.dr',
               root_block_device: [{ encrypted: false }],
             },
           ],
