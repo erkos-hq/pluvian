@@ -11,11 +11,11 @@ The `"version"` in `pluvian.json` decides which pluvian checks your project. Unt
 2. In the project's folder, run `update` of the version that you picked:
 
    ```bash
-   npx @erkos/pluvian@2.8.2 update
+   npx @erkos/pluvian@2.9.0 update
    ```
 
    ```
-     updated  "pluvian.json": 2.5.8 → 2.8.2
+     updated  "pluvian.json": 2.5.8 → 2.9.0
    ```
 
    Write the whole version, and not `@2`: npm can start an older 2.x that is in its cache or installed in your project.
