@@ -9,6 +9,158 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.9.0 (unreleased)
+
+A rule for one environment or for some regions no longer leaves out a resource whose environment or region pluvian
+cannot tell. Up to 2.8.2 such a resource was left out, and the report did not mention it. Now the rule is evaluated on
+it, and where it would not hold, the finding is could-not-evaluate. More ways to say the environment and the region are
+read too, so more resources get a verdict.
+
+Read **Before you upgrade** if your spec calls `.environment()`, `.region()` or `.denyNonApprovedRegion()`, or if your
+`pluvian.json` gives a root an `environment`. A project that has none of these gets the same findings, counts and exit
+codes as on 2.8.2. On the 26 public repositories that we test each release on, no finding changes: the presets call
+none of them.
+
+**The version in `pluvian.json` decides which pluvian the CLI runs.** To get this, raise it to `2.9.0`.
+
+### Changed — a resource whose environment or region is not known is reported
+
+```ts
+rule()
+  .id('prod-db-encrypted')
+  .resource(AwsResource.DbInstance)
+  .environment(Environment.Production)
+  .mustBeTrue(AwsAttribute.StorageEncrypted)
+  .message('A production database must be encrypted at rest'),
+```
+
+```hcl
+resource "aws_db_instance" "orders" {
+  storage_encrypted = false # and no tags: is this production?
+}
+```
+
+2.8.2 passed this project with `0 checks`. Now:
+
+```text
+── COULD NOT EVALUATE ──
+? aws_db_instance.orders  (terraform/main.tf:1): environment is not known (prod-db-encrypted)
+    no environment tag, and pluvian.json gives this root no environment. If it is production: must be true: storage_encrypted
+```
+
+- **Where the rule holds, it passes,** and the check is counted: it holds whatever the environment is.
+- **Where the rule would be a violation, the finding is could-not-evaluate.** The reason is `environment is not known`,
+  `region is not known` or `environment and region are not known`. The line below it says why, and what the rule would
+  report if it applies.
+- **A resource that is known to be in another environment or region is left out, as before.** So is one on another
+  provider alias under `.providerAlias()`.
+- **`.onCouldNotEvaluate()` works on it.** With `Effect.Block`, a resource that may be in production and would break
+  the rule gives exit code 1. Without it, the finding is in the report and changes nothing.
+- **An ignore comment waives it,** as it does any finding.
+- **The same goes for `.region(...)`** where no provider block gives the resource a region, or the region is a reference
+  with no value in the project. An `azurerm` provider block has no region, so this goes for every Azure resource.
+
+### Changed — more ways to say the environment are read
+
+- **Tags given as one value.** `tags = local.common_tags`, a variable with a value, and `merge(...)` of such maps are
+  read for the `environment` tag. Up to 2.8.2 only a map written in the resource counted. Where a later part of a
+  `merge` is not known and could give another value, the environment is not known. So it is where the call of a module
+  gives the tags as an expression (`tags = merge(local.common, { Name = "db" })` in a `module` block) and does not write
+  `environment` in it: a map that the call gives whole is read, but for a value in it that is an expression which
+  pluvian does not work out. In a module that the module passes the tags on to, such a map is read in the same way, and
+  a tag that the expression of the call writes is not known.
+- **A `merge(...)` in the `default_tags` of a provider block is read too,** part by part, as the tags of a resource
+  are. With `tags = merge(var.extra, { environment = "production" })` there, the resources of that block are production.
+  Where a part that is not known comes after the tag, the environment is not known, unless the resource writes
+  `environment` itself. So it is where pluvian does not know the default tags at all (`tags = var.default_tags`, where
+  nothing sets the variable, or a `dynamic "default_tags"` block). Such a map follows the provider configuration that
+  the call of a module gives it (`providers = { aws = aws.west }`). Up to 2.8.2 only a map, or a reference to one, was
+  read in a provider block: a `merge(...)` there gave no tag.
+- **The key in any letter case:** `Environment = "production"`. No other key is read, such as `env`. Where a resource
+  has `environment` and the key in another letter case too, `environment` counts, also where one of the two is in the
+  `default_tags` of the provider. So a key in another letter case counts only where pluvian reads every part of the
+  tags: with `merge(var.tags, { Environment = "production" })` and no value for `var.tags`, the environment is not
+  known, as that part can hold `environment` itself. With `environment` written there, it is production.
+- **A reference as the value of the tag is followed in a `merge` too:** `merge(local.common, { environment = var.env })`.
+- **The value by name, in any letter case:** `development`, `dev` and `sandbox`; `staging`, `stg` and `stage`;
+  `production`, `prod` and `prd`. These are the names that `init` knows. Any other value, such as `qa`, is not known.
+- **The same names in `pluvian.json`,** for the `environment` of a root. Any other text there is refused, and the
+  check stops with exit code 2. Up to 2.8.2 it was taken, and no rule with `.environment()` applied to that root.
+
+### Fixed — the region of a provider block
+
+- **A region given by a reference is worked out,** from a local, the default of a variable or a `.tfvars` file that
+  Terraform loads by itself: `region = var.region`. Up to 2.8.2 `.region(...)` did not know such a region and left the
+  resource out. `.denyNonApprovedRegion()` compared the text of the reference with the list, and reported
+  `resource is in region "${var.region}"`, also where the variable held an approved region.
+- **A resource takes the region of a block of its own provider.** Up to 2.8.2 a root had one region for each alias,
+  whatever the provider. So an Azure or a Google resource could be judged by the region of an `aws` block. Now its
+  region is not known, unless a block of its own provider gives one.
+- **The provider configurations that the call of a module gives it are followed.** With
+  `providers = { aws.replica = aws.west }`, a resource of the module with `provider = aws.replica` has the region of the
+  caller's `aws.west`. So it is for the default one (`aws.replica = aws`), and in a module that the module calls. Up to
+  2.8.2 only `aws = aws.<alias>` was followed, one module deep, and that resource had the region of a block
+  `aws.replica` of the root, or none.
+- **`.denyNonApprovedRegion()` says which value is missing** where the region is a reference with no value:
+  `var.region has no value in the project`.
+
+[How to scope a rule](https://github.com/erkos-hq/pluvian/blob/main/docs/user/how-to/scope-to-environment.md) has the
+details.
+
+### Changed — an expression that the call of a module gives is not worked out with the names of the module
+
+- **Not for the environment, and not for the region.** Take `env = "${var.prefix}production"` in a `module` block, where
+  `var.prefix` has no value, and `tags = { environment = var.env }` in the module. If the module has a variable `prefix`
+  of its own, 2.8.2 worked the text out with that one, and went by an environment that the project does not say. Now
+  the environment is not known, and the finding says `the call of this module gives a value that pluvian does not know`.
+  The same goes for the region of a provider block in a module (`region = var.region`), for tags that the module passes
+  on to a module that it calls, and for a resource or a module that the module makes for each element of what it was
+  given (`for_each = toset(var.envs)`).
+- **A value that the call works out is read as before:** `env = local.env`, where the local has a value. So is a part
+  that the project writes, beside one that it does not: with `for_each = var.dbs` in the call, an element whose
+  environment is written is known, and one whose environment is such a text is not.
+- **Other rules are not changed,** but for `.denyNonApprovedRegion()`, which goes by the same region. They read such an
+  argument in the module, as on 2.8.2.
+
+### Before you upgrade
+
+- **A rule with `.environment()` or `.region()` can report where 2.8.2 reported nothing.** Two kinds of findings are
+  new. A could-not-evaluate finding, for a resource whose environment or region is not known: it changes the exit code
+  only if the rule has `.onCouldNotEvaluate()`. And a violation, for a resource that 2.8.2 could not place and this
+  version can: it gives exit code 1 if the rule blocks. Run the check once with the new version before you raise the
+  pin in CI.
+- **The `enterprise` profile has one such rule,** on `prevent_destroy` for production. On the 26 public repositories it
+  gives 98 could-not-evaluate findings where 2.8.2 gave none: none of them says which environment a resource is in.
+  To make them go, give each root its environment in `pluvian.json`.
+- **A tag `Environment`, and a value such as `Prod` or `stg`, count now.** A rule for production applies to a resource
+  with `Environment = "Prod"`, which 2.8.2 left out. Where the `default_tags` of the provider have `environment` too,
+  the resource has both tags, and `environment` counts, as on 2.8.2.
+- **A violation can become could-not-evaluate where the tags of a resource are not known.** With `tags = var.tags` and
+  nothing that gives `var.tags` a value, 2.8.2 went by the `default_tags` of the provider. A tag of the resource
+  replaces the one of the provider, so tags that are not known can name another environment, and the environment is not
+  known now. The same goes for a map with a key that is not known and can be `environment`:
+  `{ environment = "production", (var.key) = "dev" }`, which 2.8.2 read as production. And for the `default_tags` of a
+  provider block that are a `merge(...)`, or that pluvian does not know as a whole in another way (a variable without
+  a value, a conditional, a function call, a `dynamic` block): they count now for the resources of that block. Where
+  2.8.2 gave such a resource an environment all the same, it can be another one now, or not known.
+  Give the variable a default, or give the root its environment in `pluvian.json`.
+- **`pluvian.json` with an `environment` that is no name of an environment stops the check with exit code 2.** The
+  message names the texts that are taken. A root mapped to `prod` gets the rules for production, which 2.8.2 did not
+  apply to it.
+- **`.denyNonApprovedRegion()` can give another verdict.** Where the region of the provider is a reference, the rule
+  goes by its value. A violation that named `"${var.region}"` becomes a pass if the value is in the list. It stays a
+  violation, with the value, if it is not. It is could-not-evaluate if the reference has no value in the project, or
+  if the block is in a module and the call gives the region as a text that pluvian does not work out.
+  An Azure or a Google resource that 2.8.2 judged by the region of an `aws` block is could-not-evaluate, unless a block
+  of its own provider gives a region.
+- **The environment of a resource in a module can be not known where 2.8.2 gave one.** Only where the call of the
+  module gives the value of the tag as a text with an expression that pluvian does not work out
+  (`env = "${var.prefix}production"`, with no value for `var.prefix`) and the module has a variable or a local of a name
+  in that expression. 2.8.2 went by that name. A violation of a rule for that environment is could-not-evaluate now.
+  None of the 26 public repositories has this.
+- **The JSON report has no new field.** The new findings are entries of `couldNotEvaluate` with the reasons above.
+- **The version in `pluvian.json` decides which pluvian the CLI runs.** So raise it to `2.9.0`.
+
 ## 2.8.2
 
 A fix release: `.denyIngress()` and `.denyEgress()` take a source that is nearly every address, such as `0.0.0.0/1`, for

@@ -9,7 +9,7 @@
  * names (`isOwn`). Of such a text, only its names are said.
  */
 import { expressionIn, matchBracket, splitText, withTexts } from './expression'
-import type { Scope } from './normalize'
+import type { Scope, TagsRead } from './normalize'
 import {
   isDeclared,
   RESERVED_UNKNOWN_VARIABLE,
@@ -35,12 +35,18 @@ export interface Said {
   readonly merged: Map<string, readonly string[] | null>
   /** Whether each key of an argument of a `merge` is known. */
   readonly keysKnown: Map<string, boolean>
+  /** What a text of tags says of the environment (`tagsRead`). */
+  readonly tagsOfText: Map<string, TagsRead>
+  /** The same for a variable or a local, by the depth left and its name. */
+  readonly tagsOfName: Map<string, TagsRead>
 }
 
 export const nothingSaid = (): Said => ({
   why: new Map(),
   merged: new Map(),
   keysKnown: new Map(),
+  tagsOfText: new Map(),
+  tagsOfName: new Map(),
 })
 
 /**
@@ -129,11 +135,14 @@ const short = (name: string): string =>
  *  The default of one can only have an escaped one: `$${…}`. */
 const GIVEN = /(?<!\$)\$\{|(?<!%)%\{/
 
+/** Why a value is not known that the call of a module gives as an expression. */
+export const GIVEN_BY_CALL =
+  'the call of this module gives a value that pluvian does not know'
+
 function sayReference(ref: Reference, scope: Scope, own: boolean): string {
   const { root, key, name } = ref
   const notKnown = `pluvian does not know the value of ${short(name)}`
-  if (key === `var.${RESERVED_UNKNOWN_VARIABLE}`)
-    return 'the call of this module gives a value that pluvian does not know'
+  if (key === `var.${RESERVED_UNKNOWN_VARIABLE}`) return GIVEN_BY_CALL
   if (!declares(scope, key))
     return scope.has(ALL_READ) && !needsNone(ref)
       ? `${short(key)} is not declared in this folder`

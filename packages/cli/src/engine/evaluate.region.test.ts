@@ -12,8 +12,10 @@ import { AwsResource, AwsAttribute } from '../vocabulary'
 const valid = (b: ReturnType<typeof rule>): Rule =>
   (b.validate(0) as { ok: true; value: Rule }).value
 
+const known = (value: string) => ({ kind: 'literal' as const, value })
+
 describe('providerRegions — extraction', () => {
-  it('builds an alias→region map from provider blocks', () => {
+  it('has the region of each provider configuration, by its name', () => {
     const parsed = {
       provider: {
         aws: [{ region: 'us-east-1' }, { alias: 'eu', region: 'eu-west-1' }],
@@ -21,31 +23,54 @@ describe('providerRegions — extraction', () => {
       },
     }
     const map = providerRegions([parsed as never])
-    expect(map.get('')).toBe('us-east-1')
-    expect(map.get('eu')).toBe('eu-west-1')
-    // google has no alias → also keyed '' but first-write wins (aws got there first)
-    expect(map.get('')).toBe('us-east-1')
+    expect([...map]).toEqual([
+      ['aws', known('us-east-1')],
+      ['aws.eu', known('eu-west-1')],
+      ['google', known('europe-west1')],
+    ])
+  })
+
+  it('keeps the first of two blocks with the same name', () => {
+    const map = providerRegions([
+      { provider: { aws: [{ region: 'us-east-1' }] } } as never,
+      { provider: { aws: [{ region: 'eu-west-1' }] } } as never,
+    ])
+    expect([...map]).toEqual([['aws', known('us-east-1')]])
+  })
+
+  it('has no entry for a block without a region', () => {
+    const map = providerRegions([
+      {
+        provider: {
+          aws: [{}, { alias: 'eu', region: null }],
+          azurerm: [{ features: [{}] }],
+        },
+      } as never,
+    ])
+    expect(map.size).toBe(0)
   })
 
   it('returns an empty map when no provider blocks', () => {
     expect(providerRegions([{} as never]).size).toBe(0)
   })
 
-  it('mergeProviderRegions: child overrides parent aliases', () => {
+  it('mergeProviderRegions: child overrides the parent of the same name', () => {
     const parent = new Map([
-      ['', 'us-east-1'],
-      ['eu', 'eu-west-1'],
+      ['aws', known('us-east-1')],
+      ['aws.eu', known('eu-west-1')],
     ])
-    const child = new Map([['eu', 'eu-central-1']])
+    const child = new Map([['aws.eu', known('eu-central-1')]])
     const merged = mergeProviderRegions(parent, child)
-    expect(merged.get('')).toBe('us-east-1')
-    expect(merged.get('eu')).toBe('eu-central-1')
+    expect([...merged]).toEqual([
+      ['aws', known('us-east-1')],
+      ['aws.eu', known('eu-central-1')],
+    ])
   })
 
   it('mergeProviderRegions: child inherits parent when child is empty', () => {
-    const parent = new Map([['', 'us-east-1']])
+    const parent = new Map([['aws', known('us-east-1')]])
     const merged = mergeProviderRegions(parent, undefined)
-    expect(merged.get('')).toBe('us-east-1')
+    expect([...merged]).toEqual([['aws', known('us-east-1')]])
   })
 })
 
@@ -242,9 +267,11 @@ describe('evaluate — .region() scoping', () => {
       regions,
     )
     const r = evaluate([euEncrypted], res)
-    // eu_db is in eu-west-1 (scoped) → violation. us_db is in us-east-1 (not
-    // scoped) → skipped (no violation, no pass).
+    // eu_db is in eu-west-1 (scoped) → violation. us_db is known to be in
+    // us-east-1 (not scoped) → left out (no violation, no pass, no finding).
     expect(r.violations).toHaveLength(1)
     expect(r.violations[0]?.resource).toBe('aws_db_instance.eu_db')
+    expect(r.couldNotEvaluate).toEqual([])
+    expect(r.passed).toBe(0)
   })
 })

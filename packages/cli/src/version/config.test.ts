@@ -188,6 +188,16 @@ describe('readEngineConfig — pluvian.json must have the documented shape', () 
       /"terraform"/,
     ],
     [
+      'a root environment is no name of an environment',
+      '{"spec":"s","terraform":{"path":"p","environment":"qa"}}',
+      /"environment"/,
+    ],
+    [
+      'a root environment is empty',
+      '{"spec":"s","terraform":["a",{"path":"b","environment":""}]}',
+      /"environment"/,
+    ],
+    [
       'a list entry is null',
       '{"spec":"s","terraform":["a",null]}',
       /"terraform"/,
@@ -219,7 +229,19 @@ describe('readEngineConfig — pluvian.json must have the documented shape', () 
     expect(detail).not.toContain('hunter2')
   })
 
+  it('says which names a root environment can have, and not the one it has', () => {
+    const detail = invalid(
+      '{"spec":"s","terraform":{"path":"p","environment":"hunter2"}}',
+    )
+    expect(detail).toBe(
+      'the "environment" of a root in "terraform" must be development, staging or production (or dev, sandbox, stg, stage, prd, prod), in any letter case',
+    )
+    expect(detail).not.toContain('hunter2')
+  })
+
   it.each([
+    '{"spec":"s","terraform":{"path":"p","environment":"Production"}}',
+    '{"spec":"s","terraform":{"path":"p","environment":"STG"}}',
     '{"spec":"s","terraform":"t"}',
     '{"version":"2.4.4","spec":"s","terraform":"t"}',
     '{"version":"^2","spec":"s","terraform":"t"}', // a non-exact pin is a mismatch, not a bad shape

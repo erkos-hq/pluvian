@@ -30,6 +30,7 @@ import {
   NormalizedBackend,
   OwnChild,
   providerSource,
+  tagField,
 } from './model'
 import {
   MEMO,
@@ -39,9 +40,23 @@ import {
   ROOT_SCOPE,
   isUnwritten,
 } from './unwritten'
-import { ELEMENT_FROM_OUTSIDE, readsOutside } from './outside'
+import {
+  argumentGiven,
+  ELEMENT_FROM_OUTSIDE,
+  ELEMENT_GIVEN,
+  holdsExpression,
+  readsGiven,
+  readsOutside,
+} from './outside'
 import { toBool, toNumber } from './scalar'
 import { derived, withoutFiles } from './without-files'
+import {
+  Later,
+  now,
+  unworkedKey,
+  WITHOUT_GIVEN,
+  withoutGiven,
+} from './without-given'
 import { codeMask, CodeMask } from './code-mask'
 import {
   canBe,
@@ -56,8 +71,9 @@ import {
   quotedText,
 } from './expression'
 import { lineFinder, LineFinder } from './block-lines'
-import { objectKeys } from './object-keys'
+import { objectKeys, templateKeyPrefix } from './object-keys'
 import {
+  GIVEN_BY_CALL,
   joinReasons,
   MAX_TEXT,
   NAMES,
@@ -100,29 +116,48 @@ export type Scope = Map<string, unknown>
  *  - `tagKeys`: keys guaranteed present on every resource under the provider
  *    (used by `tagsOf` to upgrade an `unresolved` resource-tag map to
  *    `partial`, and to add proven-present keys to a `resolved`/`partial` set).
- *  - `tagValues`: the literal value for each such key (used by
- *    `environmentOf` so `.environment(X)` scoping works when the
+ *  - `tagValues`: the value of each such key as written, a reference too
+ *    (used by `environmentOf` so `.environment(X)` scoping works when the
  *    `environment` tag lives on the provider, not the resource).
- * Keys whose value is an unresolvable reference are OMITTED (not statically
- * proven present). Threaded through `followModules` so a child module with no
- * provider block of its own inherits the root's defaults (matches Terraform
- * provider inheritance); a child's own provider defaults merge in, with the
- * child's value winning on key conflicts.
+ *  - `readInParts`: there only where the default tags of a configuration
+ *    are not known as a whole, such as a `merge(...)`, which is never
+ *    worked out as one map here, a conditional, a reference without a
+ *    value, or tags that a `dynamic` block makes. They can hold the
+ *    tag that names the environment. So this is what they say of the
+ *    environment, by the name of their provider configuration (`aws`,
+ *    `aws.west`), as the regions are kept (`ProviderRegionMap`): a map like
+ *    that is read as the tags of a resource are (`environmentIn`), and the tags
+ *    are a part that is not read where a `dynamic` block makes them, or
+ *    where two blocks of the configuration have default tags.
+ *    `environmentOf` goes by it, in place of `tagValues`, for a resource of
+ *    that configuration and for no other.
+ * Threaded through `followModules` so a child module with no provider block
+ * of its own inherits the root's defaults (matches Terraform provider
+ * inheritance); a child's own provider defaults merge in, with the child's
+ * value winning on key conflicts.
  */
 export interface ProviderDefaults {
   readonly tagKeys: string[]
   readonly tagValues: Record<string, unknown>
+  readonly readInParts?: ReadonlyMap<string, TagsRead>
 }
 
 /**
- * A map of provider alias → region string, built from `provider {}` blocks in
- * a directory. The default (no-alias) provider is keyed `""`. Used to resolve
+ * The region of each provider configuration of a directory, by the name that
+ * Terraform gives it: `aws` for the default one, `aws.eu` for an alias. So a
+ * Google resource does not get the region of the AWS provider. Used to resolve
  * a resource's `providerRegion` for GDPR/LGPD residency rules — a resource
  * pinned to `provider = aws.eu` gets the region of the `aws.eu` provider
- * block. Threaded through `followModules` so child modules inherit the root's
- * region map (a child with no provider block uses the parent's regions).
+ * block. A region that is a reference is followed to its value, and is not
+ * known if it has none. Threaded through `followModules` so child modules
+ * inherit the root's region map (a child with no provider block uses the
+ * parent's regions).
  */
-export type ProviderRegionMap = Map<string, string>
+export type ProviderRegionMap = Map<string, NormalizedValue>
+
+/** The name of a provider configuration: `aws`, or `aws.eu` under an alias. */
+const configurationName = (provider: string, alias?: string): string =>
+  alias ? `${provider}.${alias}` : provider
 
 const KNOWN_TYPES = new Set<string>([
   ...Object.values(AwsResource),
@@ -721,6 +756,34 @@ const valueOf = (raw: unknown, scope: Scope): NormalizedValue =>
   explained(raw, scope, resolveValue(raw, scope))
 
 /**
+ * The value that says which environment or region a resource is in. Where it
+ * reads a text that the call of this module gave (`readsGiven`), the names in
+ * that text are the caller's, and `valueOf` looks them up here, where a
+ * variable of the same name can make a name of it that is not the caller's. A
+ * rule that goes by the name would then be applied, or left out, by a name
+ * that pluvian made up. So such a value is what it is without what was given
+ * (`withoutGiven`): known where the part that it reads is one that the caller
+ * worked out, so that it is the same value there, and not known where it is
+ * not. A directive is not worked out at all, so its text says nothing.
+ * (Exported for direct unit testing.)
+ */
+export function scopingValueOf(raw: unknown, scope: Scope): NormalizedValue {
+  const value = valueOf(raw, scope)
+  // What is not known anyway keeps its own reason.
+  if (value.kind !== 'literal' || typeof raw !== 'string') return value
+  if (!/[$%]\{/.test(raw) || !readsGiven(raw, scope)) return value
+  const without = raw.includes('%{')
+    ? undefined
+    : resolveValue(raw, withoutGiven(scope))
+  // The same value both ways. No input is known that gives another one
+  // there: where one does, pluvian does not choose between the two.
+  return without?.kind === 'literal' &&
+    JSON.stringify(without.value) === JSON.stringify(value.value)
+    ? value
+    : { kind: 'unresolved', expr: raw, because: GIVEN_BY_CALL }
+}
+
+/**
  * Resolve a list of raw cidr/source-range or port values to `NormalizedValue[]`,
  * spreading any list-yielding result (a whole-list ref or a `concat`/`toset`/
  * `flatten` function call) into individual entries. Each raw entry may be a
@@ -909,7 +972,9 @@ function resolveArgValue(
  * Resolve an HCL array-literal string (`[a, b, ...]`) to a JS array, following
  * refs and nested function calls inside. Each element is resolved via
  * `resolveArgValue`; if ANY element is unresolvable the whole array degrades
- * to undefined (honest — a partial array would be a guess). Nested arrays are
+ * to undefined (honest — a partial array would be a guess). Not so in a scope
+ * without what the call gave (`without-given.ts`): there such an element is
+ * the unknown, in its place, and no rule reads that array. Nested arrays are
  * preserved as-is (flatten spreads them; other functions reject them). Used
  * by `resolveArgValue` for array-literal arguments like `flatten([var.a, var.b])`.
  */
@@ -925,7 +990,14 @@ function resolveArrayLiteral(
   for (const el of splitTopLevelEntries(body)) {
     if (el.trim().length === 0) continue
     const resolved = resolveArgValue(el, scope, depth - 1)
-    if (resolved === undefined) return undefined
+    if (resolved === undefined) {
+      if (!scope.has(WITHOUT_GIVEN)) return undefined
+      // In a scope without what the call gave, an item that is not known is
+      // the unknown in its place, as a text that is not worked out is in a
+      // list that a variable holds: the items beside it are read.
+      out.push(NEVER_KNOWN)
+      continue
+    }
     out.push(resolved)
   }
   return out
@@ -1021,33 +1093,46 @@ export function buildScope(roots: Hcl2JsonRoot[]): Scope {
   return scope
 }
 
+/** Whether the default tags of a provider are labels: GCP (google). */
+const hasLabels = (provName: string): boolean => provName === 'google'
+
+/** The name of the block of default tags in a provider block. */
+const defaultsBlock = (provName: string): string =>
+  hasLabels(provName) ? 'default_labels' : 'default_tags'
+
 /**
- * The tag/label map a provider block carries, accounting for provider naming:
- * AWS and Azure nest it under `default_tags { tags = … }`; GCP (google) uses
- * `default_labels { labels = … }`. hcl2json emits the nested block as an
- * array of one object. Returns the raw map (object | undefined).
+ * The block of default tags that a provider block has, accounting for
+ * provider naming: AWS and Azure write `default_tags { tags = … }`; GCP
+ * (google) uses `default_labels { labels = … }`. hcl2json emits the nested
+ * block as an array of one object. Undefined where the provider block has
+ * none; the raw map is under `tags` (`labels`), where the block gives one.
  */
-function providerTagMap(
+function providerTagBlock(
   provName: string,
   block: Record<string, unknown>,
-): unknown {
-  const nested = provName === 'google' ? 'default_labels' : 'default_tags'
-  const inner = provName === 'google' ? 'labels' : 'tags'
-  const dt = block[nested]
+): Record<string, unknown> | undefined {
+  const dt = block[defaultsBlock(provName)]
+  if (dt === undefined) return undefined
   // hcl2json wraps a nested block as `[ { … } ]`.
-  const dtObj = Array.isArray(dt) ? asObject(dt[0]) : asObject(dt)
-  return dtObj[inner]
+  return Array.isArray(dt) ? asObject(dt[0]) : asObject(dt)
 }
 
 /**
  * Collect provider default_tags/default_labels across all parsed files in a
  * directory. Each provider's tag map is resolved through `scope`: a literal
  * map yields its keys; a sole `var.x`/`local.y` reference is followed to its
- * literal. Keys whose value is UNRESOLVABLE (no default, a function call, a
- * compound expression) are OMITTED — they are not statically proven present,
- * so claiming them could hide a real violation. Multiple provider blocks
- * contribute additively (presence is union). Returns undefined when no
- * provider declares any resolvable default tags.
+ * literal. A map that is UNRESOLVABLE as a whole (no default, a function
+ * call such as `merge(...)`, a compound expression) gives no key: its keys
+ * are not statically proven present, so claiming them could hide a real
+ * violation. A key of a map that is read is kept with its value as written.
+ * Multiple provider blocks contribute additively (presence is union). A map
+ * that is not known as a whole is read part by part for the environment, and
+ * kept by the name of its configuration (`readInParts`). Default tags that a
+ * `dynamic` block makes are not read (`madeByDynamic`). Where two blocks of
+ * one name have a block of default tags and one of them has such a map, or a
+ * `dynamic` one, the tags of that name are not read (`twoBlocks`). Returns
+ * undefined when no provider declares default tags that give a key or such
+ * a reading.
  */
 export function providerDefaults(
   roots: Hcl2JsonRoot[],
@@ -1055,17 +1140,33 @@ export function providerDefaults(
 ): ProviderDefaults | undefined {
   const keys = new Set<string>()
   const values: Record<string, unknown> = {}
+  // By the name of a configuration: its map that is not known as a whole
+  // (none where a `dynamic` block makes the default tags), and how many of
+  // its blocks have a block of default tags.
+  const parts = new Map<string, { map?: string; provName: string }>()
+  const written = new Map<string, number>()
   for (const root of roots) {
     for (const [provName, blocks] of Object.entries(root.provider ?? {})) {
       for (const b of Array.isArray(blocks) ? blocks : []) {
-        const map = providerTagMap(provName, asObject(b))
+        const block = asObject(b)
+        const defaults = providerTagBlock(provName, block)
+        const made =
+          asObject(block.dynamic)[defaultsBlock(provName)] !== undefined
+        if (defaults === undefined && !made) continue
+        const name = blockName(provName, block)
+        written.set(name, (written.get(name) ?? 0) + 1)
+        if (made) parts.set(name, { provName })
+        const map = defaults?.[hasLabels(provName) ? 'labels' : 'tags']
         const resolved = typeof map === 'string' ? resolveRaw(map, scope) : map
         if (
           !resolved ||
           typeof resolved !== 'object' ||
           Array.isArray(resolved)
-        )
+        ) {
+          if (typeof map === 'string' && !made)
+            parts.set(name, { map, provName })
           continue
+        }
         for (const [k, v] of Object.entries(
           resolved as Record<string, unknown>,
         )) {
@@ -1075,47 +1176,168 @@ export function providerDefaults(
       }
     }
   }
-  if (keys.size === 0) return undefined
-  return { tagKeys: [...keys], tagValues: values }
+  const inParts = new Map<string, TagsRead>()
+  for (const [name, { map, provName }] of parts)
+    inParts.set(
+      name,
+      written.get(name) !== 1
+        ? twoBlocks(provName)
+        : map === undefined
+          ? madeByDynamic(provName)
+          : tagsInParts(map, scope),
+    )
+  return defaultsOf([...keys], values, inParts)
+}
+
+/** The name of the configuration that a provider block writes. */
+const blockName = (provider: string, block: Record<string, unknown>): string =>
+  configurationName(
+    provider,
+    typeof block.alias === 'string' ? block.alias : undefined,
+  )
+
+/**
+ * The names of the provider configurations that the blocks of a folder
+ * write, with tags or without: `aws`, `aws.west`. A module that has a block
+ * of a name has its own configuration of that name, not the caller's
+ * (`mergeProviderDefaults`).
+ */
+export function providerBlocks(roots: Hcl2JsonRoot[]): string[] {
+  const names = new Set<string>()
+  for (const root of roots)
+    for (const [provider, blocks] of Object.entries(root.provider ?? {}))
+      for (const b of Array.isArray(blocks) ? blocks : [])
+        names.add(blockName(provider, asObject(b)))
+  return [...names]
+}
+
+/** Provider defaults, or none where they have no key and no reading. */
+const defaultsOf = (
+  tagKeys: string[],
+  tagValues: Record<string, unknown>,
+  inParts: ReadonlyMap<string, TagsRead>,
+): ProviderDefaults | undefined =>
+  tagKeys.length === 0 && inParts.size === 0
+    ? undefined
+    : { tagKeys, tagValues, ...(inParts.size > 0 && { readInParts: inParts }) }
+
+/**
+ * What a map of provider tags that is not known as a whole says of the
+ * environment, with the reason for a part of it that is not read. The value
+ * of a tag is worked out here, with the names of the provider block
+ * (`WorkedOut`).
+ */
+function tagsInParts(map: string, scope: Scope): TagsRead {
+  const read = environmentIn(map, scope, MAX_DEPTH)
+  const worked = <T extends NamedTag>(tag: T | undefined): T | undefined =>
+    tag === undefined || tag.raw instanceof NotRead
+      ? tag
+      : { ...tag, raw: new WorkedOut(scopingValueOf(tag.raw, scope)) }
+  const whyUnread =
+    read.unread && read.whyUnread === undefined
+      ? whyTagsUnknown(map, scope)
+      : read.whyUnread
+  return {
+    ...read,
+    exact: worked(read.exact),
+    other: worked(read.other),
+    ...(whyUnread !== undefined && { whyUnread }),
+  }
+}
+
+/**
+ * What the tags of a resource's provider say of the environment: those of
+ * its own configuration (the one its `provider` names, or the default one of
+ * its type's provider) where that configuration has a reading of its own
+ * (`readInParts`), and else the tags that pluvian knows as a whole.
+ */
+function providerTagsRead(
+  pd: ProviderDefaults,
+  type: string,
+  block: Record<string, unknown> | undefined,
+): TagsRead {
+  const name = providerWritten(block) ?? providerNameForType(type)
+  const inParts = name === undefined ? undefined : pd.readInParts?.get(name)
+  return inParts ?? namedInMap(pd.tagValues)
 }
 
 /**
  * Merge an inherited ProviderDefaults chain (from enclosing module calls)
  * with a child dir's own provider defaults. Keys UNION (both levels guarantee
  * presence); on a key conflict the CHILD's value wins (a child provider
- * config overrides the inherited one). Returns the child if no parent, the
- * parent if no child, or undefined if neither declares defaults.
+ * config overrides the inherited one).
+ * `own` (`providerBlocks`): the configurations that the child has a block
+ * for. A reading in parts is kept by configuration, so the child has the
+ * parent's but for those names, and its own. Returns the child if no parent;
+ * the parent itself if there is no child and none of its readings is taken
+ * away; and undefined where nothing is left.
  */
 export function mergeProviderDefaults(
   parent: ProviderDefaults | undefined,
   child: ProviderDefaults | undefined,
+  own: readonly string[] = [],
 ): ProviderDefaults | undefined {
   if (!parent) return child
-  if (!child) return parent
-  const keys = new Set([...parent.tagKeys, ...child.tagKeys])
+  if (!child && !own.some((name) => parent.readInParts?.has(name)))
+    return parent
+  const inParts = new Map(parent.readInParts)
+  for (const name of own) inParts.delete(name)
+  for (const [name, read] of child?.readInParts ?? []) inParts.set(name, read)
+  const keys = new Set([...parent.tagKeys, ...(child?.tagKeys ?? [])])
   const values: Record<string, unknown> = { ...parent.tagValues }
-  for (const k of child.tagKeys) values[k] = child.tagValues[k]
-  return { tagKeys: [...keys], tagValues: values }
+  for (const k of child?.tagKeys ?? []) values[k] = child?.tagValues[k]
+  return defaultsOf([...keys], values, inParts)
 }
 
 /**
- * Build a provider alias → region map from all `provider {}` blocks in the
- * parsed files. The default (no-alias) provider is keyed `""`. hcl2json emits
- * `provider: { aws: [{ region, alias? }, ...] }` — multiple blocks per
- * provider type (one per alias). Returns an empty map if no regions found.
+ * The provider defaults of a module with what the call gives it
+ * (`providers = { aws.replica = aws.west }`): a configuration that the call
+ * gives has the reading in parts of that configuration of the caller
+ * (`callers`), or none where the caller has none for it. As
+ * `givenProviderRegions` does for the regions.
  */
-export function providerRegions(roots: Hcl2JsonRoot[]): ProviderRegionMap {
+export function givenProviderDefaults(
+  pd: ProviderDefaults | undefined,
+  callers: ProviderDefaults | undefined,
+  providers: unknown,
+): ProviderDefaults | undefined {
+  if (!providers || typeof providers !== 'object' || Array.isArray(providers))
+    return pd
+  const inParts = new Map(pd?.readInParts)
+  for (const [name, given] of Object.entries(providers)) {
+    if (typeof given !== 'string') continue
+    const read = callers?.readInParts?.get(providerNamed(given))
+    if (read === undefined) inParts.delete(name)
+    else inParts.set(name, read)
+  }
+  return defaultsOf(pd?.tagKeys ?? [], pd?.tagValues ?? {}, inParts)
+}
+
+/**
+ * The region of each provider configuration in the parsed files
+ * (`ProviderRegionMap`). hcl2json emits
+ * `provider: { aws: [{ region, alias? }, ...] }` — multiple blocks per
+ * provider type (one per alias). A block that gives no region, or `null`, has
+ * no entry. `scope` gives a reference its value. Returns an empty map if no
+ * regions found.
+ */
+export function providerRegions(
+  roots: Hcl2JsonRoot[],
+  scope: Scope = new Map(),
+): ProviderRegionMap {
   const map: ProviderRegionMap = new Map()
   for (const root of roots) {
-    for (const [, blocks] of Object.entries(root.provider ?? {})) {
+    for (const [provider, blocks] of Object.entries(root.provider ?? {})) {
       for (const b of Array.isArray(blocks) ? blocks : []) {
         const obj = asObject(b)
-        const region = typeof obj.region === 'string' ? obj.region : undefined
-        if (region === undefined) continue
-        const alias = typeof obj.alias === 'string' ? obj.alias : ''
+        if (obj.region === undefined || obj.region === null) continue
+        const name = configurationName(
+          provider,
+          typeof obj.alias === 'string' ? obj.alias : undefined,
+        )
         // First-write wins (Terraform errors on duplicate provider configs);
-        // don't overwrite an existing alias→region from an earlier file.
-        if (!map.has(alias)) map.set(alias, region)
+        // don't overwrite an existing region from an earlier file.
+        if (!map.has(name)) map.set(name, scopingValueOf(obj.region, scope))
       }
     }
   }
@@ -1123,10 +1345,10 @@ export function providerRegions(roots: Hcl2JsonRoot[]): ProviderRegionMap {
 }
 
 /**
- * Merge an inherited region map (parent) with a child's own (child). Child's
- * aliases override parent's on conflict; parent's default (`""`) is kept
- * unless the child also declares a default. Used by `followModules` to thread
- * the root's region map into child modules.
+ * Merge an inherited region map (parent) with a child's own (child). The
+ * child's configurations override the parent's of the same name; the parent's
+ * default one is kept unless the child also declares a default. Used by
+ * `followModules` to thread the root's region map into child modules.
  */
 export function mergeProviderRegions(
   parent: ProviderRegionMap | undefined,
@@ -1134,7 +1356,32 @@ export function mergeProviderRegions(
 ): ProviderRegionMap {
   const out: ProviderRegionMap = new Map(parent ?? [])
   if (child) {
-    for (const [alias, region] of child) out.set(alias, region)
+    for (const [name, region] of child) out.set(name, region)
+  }
+  return out
+}
+
+/**
+ * The regions of a module's provider configurations, by the names that the
+ * module has for them: `regions` (those it inherits and those of its own
+ * blocks), and for each one that the call gives it
+ * (`providers = { aws.replica = aws.west }`) the region of that configuration
+ * of the caller (`callers`). One that the call gives and that has no region
+ * there has none.
+ */
+export function givenProviderRegions(
+  regions: ProviderRegionMap,
+  callers: ProviderRegionMap | undefined,
+  providers: unknown,
+): ProviderRegionMap {
+  if (!providers || typeof providers !== 'object' || Array.isArray(providers))
+    return regions
+  const out: ProviderRegionMap = new Map(regions)
+  for (const [name, given] of Object.entries(providers)) {
+    if (typeof given !== 'string') continue
+    const region = callers?.get(providerNamed(given))
+    if (region === undefined) out.delete(name)
+    else out.set(name, region)
   }
   return out
 }
@@ -1350,7 +1597,8 @@ export interface ForEachElement {
   readonly unkeyed?: true
 }
 
-const UNKNOWN_ELEMENT: ForEachElement = {
+/** An element that is none: no `for_each`, or one that is not worked out. */
+export const UNKNOWN_ELEMENT: ForEachElement = {
   key: '?',
   value: undefined,
   unkeyed: true,
@@ -1421,6 +1669,37 @@ export function elementIn(
   const elements = new Map(
     ((scope && expandForEach(forEach, scope)) ?? []).map((e) => [e.key, e]),
   )
+  return (el) => (!el.unkeyed && elements.get(el.key)) || UNKNOWN_ELEMENT
+}
+
+/**
+ * For an element of a `for_each` in `scope`, the one in `without`: the scope
+ * without what the call gave (`without-given.ts`), which has other values. A
+ * key alone does not say which element it is there: one that the module in
+ * between worked out with a name of its own can have the key of an element
+ * that is written beside it. So it is the element in the same place, where
+ * that has the same key and `scope` has the key once. A key of a map that was
+ * given is there as the key that is never worked out (`unworkedKey`), and a
+ * map with two keys that are one key then is not there at all. If there is
+ * none, it is not known.
+ */
+export function elementWithout(
+  forEach: unknown,
+  scope: Scope,
+  without: Scope,
+): (el: ForEachElement) => ForEachElement {
+  const here = expandForEach(forEach, scope) ?? []
+  const there = expandForEach(forEach, without) ?? []
+  const times = new Map<string, number>()
+  for (const { key } of here) times.set(key, (times.get(key) ?? 0) + 1)
+  const elements = new Map<string, ForEachElement>()
+  here.forEach(({ key }, at) => {
+    const other = there[at]
+    if (other === undefined || times.get(key) !== 1) return
+    if (other.key === key || other.key === unworkedKey(key))
+      elements.set(key, other)
+  })
+  // One that has no key is no element, in either scope.
   return (el) => (!el.unkeyed && elements.get(el.key)) || UNKNOWN_ELEMENT
 }
 
@@ -2294,15 +2573,6 @@ function tagKeys(
 }
 
 /**
- * The tag/map field a resource uses to carry its taxonomy: GCP resources
- * expose `labels`; AWS and Azure use `tags`. Used by tagsOf/environmentOf so
- * a GCP resource's labels feed `mustHaveTags` and environment scoping the same
- * way an AWS `tags` map does.
- */
-const tagField = (type: string): string =>
-  type.startsWith('google_') ? 'labels' : 'tags'
-
-/**
  * Tags: a literal map (or a `var`/`local` reference resolved to one) gives
  * a complete key set; `merge(<literal>, var.tags)` gives a PARTIAL set
  * (known-present keys, may be more); anything else is unresolved. Provider
@@ -2397,6 +2667,9 @@ function keysKnown(arg: string, scope: Scope, depth = MAX_ROW): boolean {
   return answer
 }
 
+/** Why tags are not all known where a map has a key that is an expression. */
+const KEY_NOT_KNOWN = 'a key that pluvian does not work out'
+
 /**
  * Why a map of tags may have other keys than those that are known: of a `merge`,
  * what its arguments say of which not every key is known.
@@ -2415,8 +2688,7 @@ function whyTagsUnknown(map: unknown, scope: Scope): string | undefined {
       if (seen.has(arg)) continue
       seen.add(arg)
       if (keysKnown(arg, scope)) continue
-      if (arg.startsWith('{'))
-        reasons.add('a key that pluvian does not work out')
+      if (arg.startsWith('{')) reasons.add(KEY_NOT_KNOWN)
       else read(`\${${arg}}`, through, depth - 1)
     }
   }
@@ -2425,13 +2697,385 @@ function whyTagsUnknown(map: unknown, scope: Scope): string | undefined {
   return joinReasons(reasons) ?? whyUnknown(map, scope)
 }
 
+/** A key that names the environment: `environment`, in any letter case. */
+const ENVIRONMENT_KEY = /^environment$/i
+
 /**
- * Resolved value of the `environment` tag (for rule scoping), if present.
- * Precedence: the resource's own `environment` tag wins; otherwise fall back
- * to the provider `default_tags`/`default_labels` value for `environment`
- * (a resource with no tags but a provider-level `environment = "prod"` is
- * still scoping-correct). `environmentOverride` (a root's declared
- * environment) is applied by the caller and wins over both.
+ * The value of a key that is there, where pluvian does not read the value:
+ * with the reason, where it has one to give.
+ */
+class NotRead {
+  constructor(readonly why?: string) {}
+}
+const NOT_READ = new NotRead()
+const WRITTEN_TWICE = new NotRead('a map writes the tag twice')
+const CALLERS_VALUE = new NotRead(GIVEN_BY_CALL)
+
+/** The value of a tag that is worked out already, where its map is written. */
+class WorkedOut {
+  constructor(readonly value: NormalizedValue) {}
+}
+
+/** One tag that names the environment, as the maps read so far leave it. */
+interface NamedTag {
+  /** Its value as hcl2json gives one, a `WorkedOut`, or a `NotRead`. */
+  readonly raw: unknown
+  /** A part that pluvian cannot read comes after it, and can replace it. */
+  readonly open: boolean
+}
+
+/**
+ * What maps of tags say of the environment, in the order written: one map, or
+ * the parts of a `merge`. A `merge` keeps keys that differ in their letter
+ * case, and takes no key away. So a reading has the key `environment` itself,
+ * and the key in another letter case if there is one such key. With two of
+ * those, no tag counts unless `environment` itself is there
+ * (`environmentSaid`): a later map can add that one, and can take neither of
+ * the two away. A reading is this small, however many keys a map has.
+ */
+export interface TagsRead {
+  /** The key `environment` itself. */
+  readonly exact: NamedTag | undefined
+  /** The key in another letter case, as written, where there is one such key. */
+  readonly other: (NamedTag & { readonly key: string }) | undefined
+  /** Two keys in another letter case, or more. */
+  readonly more: boolean
+  /** A part was not read: it can hold any tag. */
+  readonly unread: boolean
+  /** Why, where the part itself says so. */
+  readonly whyUnread?: string
+}
+
+const NO_TAGS: TagsRead = {
+  exact: undefined,
+  other: undefined,
+  more: false,
+  unread: false,
+}
+const UNREAD: TagsRead = { ...NO_TAGS, unread: true }
+/** The tags of a provider configuration that two blocks write: not read. */
+const twoBlocks = (provName: string): TagsRead => ({
+  ...UNREAD,
+  whyUnread: `two blocks of this provider configuration write default ${
+    hasLabels(provName) ? 'labels' : 'tags'
+  }`,
+})
+
+/** The tags of a provider configuration that a `dynamic` block makes: not read. */
+const madeByDynamic = (provName: string): TagsRead => ({
+  ...UNREAD,
+  whyUnread: `a dynamic block makes the default ${
+    hasLabels(provName) ? 'labels' : 'tags'
+  } of this provider configuration`,
+})
+
+/** Whether a reading has no tag, and no part that can hold one. */
+const saysNothing = (read: TagsRead): boolean =>
+  read.exact === undefined &&
+  read.other === undefined &&
+  !read.more &&
+  !read.unread
+
+/**
+ * The tags of one map that name the environment. A key that the map writes
+ * twice is not read: which one counts is HCL's to say.
+ */
+function namedIn(entries: readonly (readonly [string, unknown])[]): TagsRead {
+  let exact: TagsRead['exact']
+  let other: TagsRead['other']
+  let more = false
+  for (const [key, raw] of entries) {
+    if (!ENVIRONMENT_KEY.test(key)) continue
+    if (key === 'environment')
+      exact = { raw: exact === undefined ? raw : WRITTEN_TWICE, open: false }
+    else if (other === undefined) other = { key, raw, open: false }
+    else if (other.key === key) other = { key, raw: WRITTEN_TWICE, open: false }
+    else more = true
+  }
+  return { exact, other: more ? undefined : other, more, unread: false }
+}
+
+/**
+ * Whether a key can name the environment, of which pluvian knows only the
+ * text that it starts with (`"env${var.k}"`, and `(var.k)` with none).
+ */
+const canNameEnvironment = (prefix: string): boolean =>
+  'environment'.startsWith(prefix.toLowerCase())
+
+/**
+ * The value of a tag in a map that the call of this module gives: not read
+ * where it holds an expression, nor where it is too long a text to look.
+ */
+const givenValue = (raw: unknown): unknown =>
+  (typeof raw === 'string' && raw.length > MAX_TEXT) || holdsExpression(raw)
+    ? CALLERS_VALUE
+    : raw
+
+/**
+ * The tags of a map that hcl2json gives whole. A key that is a template can
+ * be the tag, unless it starts with other text; where in the map it is
+ * written is not known, so it can replace a tag of the same map. `callers`:
+ * the call of this module gives the map, so an expression in it has the
+ * caller's names, and is not read (`environmentIn`).
+ */
+function namedInMap(map: object, callers = false): TagsRead {
+  const read = mapsRead[callers ? 1 : 0]
+  const had = read.get(map)
+  if (had !== undefined) return had
+  const answer = namedInWhole(map, callers)
+  read.set(map, answer)
+  return answer
+}
+
+/**
+ * What `namedInMap` read in a map, as the map's own and as one that a call
+ * gives. A map says the same wherever it is read, and many can read one: a
+ * resource that names a variable at several depths of a `merge`, and each
+ * instance of a module that the call gives the same map.
+ */
+const mapsRead: readonly [
+  WeakMap<object, TagsRead>,
+  WeakMap<object, TagsRead>,
+] = [new WeakMap(), new WeakMap()]
+
+function namedInWhole(map: object, callers: boolean): TagsRead {
+  const entries = Object.entries(map)
+  const named = namedIn(
+    callers
+      ? entries.map(([key, raw]) => [
+          key,
+          ENVIRONMENT_KEY.test(key) ? givenValue(raw) : raw,
+        ])
+      : entries,
+  )
+  const open = entries.some(([key]) => {
+    const prefix = templateKeyPrefix(key)
+    return prefix !== null && canNameEnvironment(prefix)
+  })
+  return open ? then(named, UNREAD) : named
+}
+
+/**
+ * Two readings in the order written, as `merge` joins their maps: a later key
+ * replaces the same key, and a later part that is not read can replace any.
+ */
+function then(earlier: TagsRead, later: TagsRead): TagsRead {
+  if (saysNothing(later)) return earlier
+  if (saysNothing(earlier)) return later
+  const kept = <T extends NamedTag>(tag: T | undefined): T | undefined =>
+    tag === undefined || tag.open || !later.unread
+      ? tag
+      : { ...tag, open: true }
+  const more =
+    earlier.more ||
+    later.more ||
+    (earlier.other !== undefined &&
+      later.other !== undefined &&
+      earlier.other.key !== later.other.key)
+  // The reason of the later part where that one is not read: it can replace
+  // a tag, where the tag replaces an earlier part. A later part read in full
+  // replaces no more than it writes, so the earlier reason stays.
+  const whyUnread = later.unread ? later.whyUnread : earlier.whyUnread
+  return {
+    exact: later.exact ?? kept(earlier.exact),
+    other: more ? undefined : (later.other ?? kept(earlier.other)),
+    more,
+    unread: earlier.unread || later.unread,
+    ...(whyUnread !== undefined && { whyUnread }),
+  }
+}
+
+/** What a reading says of the environment. */
+type TagEnvironment =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'value'; readonly raw: unknown }
+  | { readonly kind: 'notKnown'; readonly why?: string }
+
+const NO_TAG: TagEnvironment = { kind: 'none' }
+const NOT_KNOWN_TAG: TagEnvironment = { kind: 'notKnown' }
+
+/**
+ * The tag that names the environment among those read: `environment` itself
+ * if it is there, else the one key that is it in another letter case
+ * (`Environment`). Not known where two keys in another letter case name it,
+ * where a part that is not read comes after the one that counts, and where
+ * no tag is read and a part is not.
+ *
+ * A key in another letter case counts only where every part is read: a part
+ * that is not read can hold `environment` itself, before the key or after
+ * it, and that one would count. So `merge(var.tags, { Environment = "prod" })`
+ * is not known where `var.tags` is not, and
+ * `merge(var.tags, { environment = "prod" })` is production.
+ */
+function environmentSaid(read: TagsRead): TagEnvironment {
+  if (read.exact === undefined && read.more)
+    return { kind: 'notKnown', why: 'more than one tag names the environment' }
+  const one = read.exact ?? read.other
+  const notRead: TagEnvironment =
+    read.whyUnread === undefined
+      ? NOT_KNOWN_TAG
+      : { kind: 'notKnown', why: read.whyUnread }
+  if (one === undefined) return read.unread ? notRead : NO_TAG
+  if (one.open || (read.exact === undefined && read.unread)) return notRead
+  if (!(one.raw instanceof NotRead)) return { kind: 'value', raw: one.raw }
+  const { why } = one.raw
+  return why === undefined ? NOT_KNOWN_TAG : { kind: 'notKnown', why }
+}
+
+/**
+ * How many references and calls deep a map of tags is followed. This and
+ * `MAX_TEXT` bound the work for one text, as each variable and local is read
+ * once for a folder (`environmentNamedBy`).
+ */
+const MAX_DEPTH = 8
+
+/**
+ * What one map of tags says: an object, a reference to one, or a `merge` of
+ * such. `callers`: the text is the one that the call of this module gives a
+ * variable. Its names are the caller's, and `scope` has the module's, so none
+ * of them is followed: only what the text writes itself is read.
+ */
+function environmentIn(
+  value: unknown,
+  scope: Scope,
+  depth: number,
+  callers = false,
+): TagsRead {
+  if (value === undefined || value === null) return NO_TAGS
+  if (typeof value === 'object' && !Array.isArray(value))
+    return namedInMap(value, callers)
+  if (typeof value !== 'string' || depth <= 0 || value.length > MAX_TEXT)
+    return UNREAD
+  const ref = SOLE_REF.exec(value)
+  if (ref && ref[1] !== undefined && ref[2] !== undefined)
+    return environmentNamedBy(`${ref[1]}.${ref[2]}`, scope, depth - 1, callers)
+  const text = value.replace(/^\$\{/, '').replace(/\}$/, '').trim()
+  const args = /^merge\s*\(/.test(text) ? callArgs(text, 'merge') : null
+  if (args === null) return UNREAD
+  return args.reduce<TagsRead>(
+    (read, arg) =>
+      then(read, environmentInArgument(arg, scope, depth - 1, callers)),
+    NO_TAGS,
+  )
+}
+
+/**
+ * The value of a tag that a map in a call writes, as hcl2json gives the value
+ * of one in a map by itself: a literal, the text of a template, or `${…}`
+ * around an expression, for `valueOf` to work out. Not read where it has
+ * names of a caller (`callers`), which `valueOf` would look up in the module.
+ */
+function writtenValue(text: string, callers: boolean): unknown {
+  if (text.length === 0) return NOT_READ
+  const literal = parseHclValue(text)
+  if (literal !== UNRESOLVED) return literal
+  if (callers) return CALLERS_VALUE
+  return quotedText(text) ?? `\${${text}}`
+}
+
+/** One argument of a `merge`, as `resolveMergeArg` takes them. */
+function environmentInArgument(
+  arg: string,
+  scope: Scope,
+  depth: number,
+  callers: boolean,
+): TagsRead {
+  const s = arg.trim()
+  if (s.length === 0) return NO_TAGS
+  if (s[0] === '{') {
+    const read = objectKeys(s)
+    if (read === null) return UNREAD
+    const named = namedIn(
+      read.keys.map(({ key, value }) => [key, writtenValue(value, callers)]),
+    )
+    // A key that pluvian cannot read: as in `namedInMap`.
+    return read.unknown.some(canNameEnvironment) ? then(named, UNREAD) : named
+  }
+  const ref = ARG_REF.exec(s)
+  if (ref && ref[1] !== undefined && ref[2] !== undefined)
+    return environmentNamedBy(`${ref[1]}.${ref[2]}`, scope, depth, callers)
+  if (CALL_START.test(s)) return environmentIn(s, scope, depth, callers)
+  return UNREAD
+}
+
+/**
+ * What the map says that a variable or a local holds. Read once for a folder
+ * (`saidIn`): a thousand resources can share a map and add a tag of their
+ * own, and the map can be a long row of `merge` calls. By the depth left and
+ * the name, as a deeper reading can say more. `inCallers`: the name is in a
+ * text of the caller, so it is the caller's and not read here.
+ */
+function environmentNamedBy(
+  name: string,
+  scope: Scope,
+  depth: number,
+  inCallers: boolean,
+): TagsRead {
+  if (inCallers || !scope.has(name)) return UNREAD
+  const said = saidIn(scope).tagsOfName
+  const key = `${depth} ${name}`
+  const had = said.get(key)
+  if (had !== undefined) return had
+  const answer = name.startsWith('var.')
+    ? environmentInVariable(name.slice('var.'.length), scope, depth)
+    : environmentIn(scope.get(name), scope, depth)
+  said.set(key, answer)
+  return answer
+}
+
+/**
+ * What the map says that a variable holds. A variable has an expression only
+ * where the call of the module gives it one, as its value or in a map: a
+ * default and a `.tfvars` file take none. The names in it are the caller's,
+ * so it is read as the caller's text. A text is no map of tags unless it is
+ * such an expression, so none is looked through here.
+ *
+ * Where the call gave the variable what the caller itself was given, what it
+ * holds was worked out with the caller's names. Then what the variable is
+ * marked with is read in its place (`argumentGiven`, `outside.ts`): the
+ * argument as it is bound without what the caller was given, as the caller's
+ * text. A part of it that is not read says that the call gives it.
+ */
+function environmentInVariable(
+  name: string,
+  scope: Scope,
+  depth: number,
+): TagsRead {
+  const mark = argumentGiven(name)
+  if (scope.has(mark)) {
+    // Read as the caller's text, so no name in it leads to another mark.
+    const read = environmentIn(now(scope.get(mark)), scope, depth, true)
+    return read.unread ? { ...read, whyUnread: GIVEN_BY_CALL } : read
+  }
+  const value = scope.get(`var.${name}`)
+  const callers = typeof value === 'string' || holdsExpression(value)
+  return environmentIn(value, scope, depth, callers)
+}
+
+/** What the tags of a resource say of the environment: read once for each text of a folder. */
+function tagsRead(raw: unknown, scope: Scope): TagsRead {
+  if (typeof raw !== 'string') return environmentIn(raw, scope, MAX_DEPTH)
+  const said = saidIn(scope).tagsOfText
+  const had = said.get(raw)
+  if (had !== undefined) return had
+  const answer = environmentIn(raw, scope, MAX_DEPTH)
+  said.set(raw, answer)
+  return answer
+}
+
+/**
+ * What says which environment a resource is in (for rule scoping), if
+ * anything does: the `environment` tag of the resource. Its tags are those of
+ * the provider (`default_tags`/`default_labels`) and then its own, which can
+ * be a map, a reference to one, or a `merge` of such: a tag of the resource
+ * replaces the same key of the provider, as a later map of a `merge` does.
+ * The key can be in another letter case (`Environment`), and the key
+ * `environment` itself counts where both are there (`environmentSaid`).
+ * `environmentOverride` (a root's declared environment) is applied by the
+ * caller and wins over all of this.
+ * Not known (`unresolved`) where the tag is there with a value that pluvian
+ * does not know, and where the tags of the resource are not known: they
+ * replace the provider's, so they can name another environment.
  */
 function environmentOf(
   type: string,
@@ -2439,14 +3083,30 @@ function environmentOf(
   scope: Scope,
   pd?: ProviderDefaults,
 ): NormalizedValue | undefined {
-  const t = block?.[tagField(type)]
-  if (t && typeof t === 'object' && !Array.isArray(t)) {
-    const env = (t as Record<string, unknown>).environment
-    if (env !== undefined) return resolveValue(env, scope)
+  const raw = block?.[tagField(type)]
+  const own = tagsRead(raw, scope)
+  const said = environmentSaid(
+    // The provider's tags are a map that its resources share: read once.
+    pd === undefined ? own : then(providerTagsRead(pd, type, block), own),
+  )
+  if (said.kind === 'value')
+    return said.raw instanceof WorkedOut
+      ? said.raw.value
+      : scopingValueOf(said.raw, scope)
+  if (said.kind === 'none') return undefined
+  // The reason of the tag itself; else the part of the resource's tags that is
+  // not read; else a key of a map that hcl2json gives whole (`namedInMap`),
+  // the resource's or the provider's.
+  const why =
+    said.why ??
+    (own.unread && typeof raw === 'string'
+      ? whyTagsUnknown(raw, scope)
+      : KEY_NOT_KNOWN)
+  return {
+    kind: 'unresolved',
+    expr: typeof raw === 'string' ? raw : '',
+    ...(why !== undefined && { because: why }),
   }
-  // Fall back to the provider default for `environment`, if any.
-  const pdEnv = pd?.tagValues.environment
-  return pdEnv === undefined ? undefined : resolveValue(pdEnv, scope)
 }
 
 // Blocks handled elsewhere (ingress/egress) or as tags — not attributes.
@@ -3319,8 +3979,7 @@ function mergeStatements(
 const withoutCallersText = (scope: Scope): Scope =>
   new Map(
     [...scope].filter(
-      ([name, value]) =>
-        !name.startsWith('var.') || !isInterpolated(JSON.stringify(value)),
+      ([name, value]) => !name.startsWith('var.') || !holdsExpression(value),
     ),
   ).set(SAID, nothingSaid())
 
@@ -4179,11 +4838,25 @@ const escapeRegExp = (s: string): string =>
 function providerAliasOf(
   block: Record<string, unknown> | undefined,
 ): string | undefined {
-  const p = block?.provider
-  if (typeof p !== 'string') return undefined
-  const s = p.replace(/^\$\{|\}$/g, '').trim()
+  const s = providerWritten(block)
+  if (s === undefined) return undefined
   const dot = s.indexOf('.')
   return dot === -1 ? undefined : s.slice(dot + 1)
+}
+
+/**
+ * The provider configuration that a reference names (`aws.dr`,
+ * `google-beta`), without the `${…}` that hcl2json puts around it.
+ */
+export const providerNamed = (ref: string): string =>
+  ref.replace(/^\$\{|\}$/g, '').trim()
+
+/** What a resource's `provider` says: `aws.dr`, `google-beta`. None if it has none. */
+function providerWritten(
+  block: Record<string, unknown> | undefined,
+): string | undefined {
+  const p = block?.provider
+  return typeof p === 'string' ? providerNamed(p) : undefined
 }
 
 /**
@@ -4273,8 +4946,8 @@ function normalizeOne(
     containers: containersOf(block),
     envVars: envVarsOf(type, block, scope),
     provisioners: provisionersOf(block),
-    // Precedence: a root's declared environment wins over the resource's
-    // own tag, which wins over the provider default (environmentOf).
+    // Precedence: a root's declared environment wins over the tags of the
+    // resource and of the provider (`environmentOf`).
     environment:
       environmentOverride !== undefined
         ? { kind: 'literal', value: environmentOverride }
@@ -4311,7 +4984,7 @@ export function normalize(
    *  name is looked up here when `providerAliasOf(block)` is undefined.
    *  Undefined at the root (root resources aren't remapped). */
   providerAliasRemap?: Map<string, string>,
-  /** A map of provider alias → region string (from `provider {}` blocks).
+  /** The region of each provider configuration (from `provider {}` blocks).
    *  Used to resolve a resource's `providerRegion` for GDPR/LGPD residency
    *  rules. Threaded through `followModules` so child modules inherit the
    *  root's region map. */
@@ -4350,16 +5023,17 @@ export function normalize(
     return provName ? providerAliasRemap.get(provName) : undefined
   }
 
-  // Resolve a resource's provider region from its alias (or the default
-  // provider if no explicit alias) using the region map. Returns a
-  // NormalizedValue: a literal region string, or undefined if no region
-  // is declared (the provider block has no `region` — degrades honestly).
+  // The region of a resource's provider configuration (`ProviderRegionMap`):
+  // the one its `provider` names, or the default one of its type's provider.
+  // The map has the names of this folder, with what the call of the module
+  // gives it (`givenProviderRegions`). Undefined if that configuration gives
+  // no region — degrades honestly.
   const regionFor = (
-    alias: string | undefined,
+    type: string,
+    block: Record<string, unknown> | undefined,
   ): NormalizedValue | undefined => {
-    if (!regionMap || regionMap.size === 0) return undefined
-    const region = regionMap.get(alias ?? '')
-    return region !== undefined ? { kind: 'literal', value: region } : undefined
+    const name = providerWritten(block) ?? providerNameForType(type)
+    return name === undefined ? undefined : regionMap?.get(name)
   }
 
   for (const [type, byName] of Object.entries(byType)) {
@@ -4409,7 +5083,7 @@ export function normalize(
                   pd,
                   String(i),
                   aliasFor(type, block),
-                  regionFor(aliasFor(type, block)),
+                  regionFor(type, block),
                   dataPolicies,
                   moduleOutputPolicies,
                   gcpPolicies,
@@ -4433,7 +5107,7 @@ export function normalize(
             pd,
             undefined,
             aliasFor(type, block),
-            regionFor(aliasFor(type, block)),
+            regionFor(type, block),
             dataPolicies,
             moduleOutputPolicies,
             gcpPolicies,
@@ -4450,7 +5124,24 @@ export function normalize(
       // (`outside.ts`), judged once in the enclosing scope — where `each.*`
       // is still the module call's element, if any.
       const fromOutside = readsOutside(block.for_each, scope)
+      // And a text that the call of this module gave, the same way. Then an
+      // element is marked with the one in its place without what was given
+      // (`elementWithout`; the scope is the one of `without-given.ts`), for
+      // later: a part of it that the caller worked out is read, beside one
+      // that it did not.
+      const given = readsGiven(block.for_each, scope)
       const written = elementIn(block.for_each, withoutFiles(scope))
+      const elementsWithout = new Map<Scope, Later<typeof written>>()
+      const withoutIn = (from: Scope): Later<typeof written> => {
+        let later = elementsWithout.get(from)
+        if (later === undefined) {
+          later = new Later(() =>
+            elementWithout(block.for_each, from, withoutGiven(from)),
+          )
+          elementsWithout.set(from, later)
+        }
+        return later
+      }
       for (const el of elements) {
         // Per-instance scope: copy the caller's scope so each.* bindings are
         // isolated to this instance (do NOT mutate the shared scope).
@@ -4461,11 +5152,18 @@ export function normalize(
         // (unknown) element, never the call's (E1). Decided by the marker,
         // never the key text — a real key `""` or `"?"` is still an element.
         const instScope = derived(scope, (from) => {
-          const { key, value, unkeyed } = from === scope ? el : written(el)
+          const element = from === scope ? el : written(el)
+          const { key, value, unkeyed } = element
           const own = withoutIteration(from)
           if (!unkeyed) own.set('each.value', value).set('each.key', key)
+          const without = given && withoutIn(from)
           // An unknown element is no written one either.
-          return own.set(ELEMENT_FROM_OUTSIDE, unkeyed || fromOutside)
+          return own
+            .set(ELEMENT_FROM_OUTSIDE, unkeyed || fromOutside)
+            .set(
+              ELEMENT_GIVEN,
+              without && new Later(() => without.value(element)),
+            )
         })
         const instanceKey = el.unkeyed ? undefined : el.key
         out.push(
@@ -4480,7 +5178,7 @@ export function normalize(
             pd,
             instanceKey,
             aliasFor(type, block),
-            regionFor(aliasFor(type, block)),
+            regionFor(type, block),
             dataPolicies,
             moduleOutputPolicies,
             gcpPolicies,
@@ -4519,7 +5217,7 @@ export function normalize(
           pd,
           undefined,
           aliasFor(dataType, block),
-          regionFor(aliasFor(dataType, block)),
+          regionFor(dataType, block),
           dataPolicies,
           moduleOutputPolicies,
           gcpPolicies,

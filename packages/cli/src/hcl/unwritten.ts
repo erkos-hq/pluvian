@@ -92,7 +92,10 @@ interface Walk {
   readonly active: Set<string>
 }
 
-/** For a scope `buildScope` did not make (tests, call scopes): one memo each. */
+/**
+ * For a scope `buildScope` did not make (tests, call scopes, a scope without
+ * what the call gave): one memo each.
+ */
 const memos = new WeakMap<Scope, Map<string, boolean>>()
 
 function memoOf(scope: Scope): Map<string, boolean> {

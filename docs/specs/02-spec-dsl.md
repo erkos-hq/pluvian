@@ -440,15 +440,20 @@ builds the engine:
   variable is worse than no rule — surface "could not evaluate" as a
   distinct, visible outcome, never as a silent pass.
 
-> **v0 slice — environment scoping is a filter.** `.environment(X)` makes
-> a rule apply only to resources whose `environment` **tag** resolves to
-> `X` (the standard convention; `var`/`local` in the tag value are
-> resolved first). It is a scope filter, not a check: a resource whose
-> environment is a different value, absent, or unresolved is simply
-> skipped by that rule — *not* a pass and *not* a violation. This is
-> fail-open by design, so pair env-scoped rules with a
-> `mustHaveTags(Tag.Environment)` rule to force every resource to declare
-> its environment (defense in depth, see `/docs/specs/04-governance-model.md`).
+> **Environment scoping is a filter, and an environment that is not known
+> is reported (since 2.9.0).** `.environment(X)` makes a rule apply only to
+> resources whose environment is `X`: the one `pluvian.json` gives the
+> root, else what the `environment` **tag** says (the key in any letter
+> case; the value read by name, so `Prod` is production; `var`/`local`
+> and `merge(...)` are resolved first). It is a scope filter, not a check:
+> a resource whose environment is a different value is simply skipped by
+> that rule — *not* a pass and *not* a violation. A resource whose
+> environment is absent or unresolved *may* be in `X`, so the rule is
+> evaluated on it: where it holds, that is a pass, and where it would be a
+> violation, the finding is could-not-evaluate (`environment is not
+> known`) and says what the rule would report. `.region(...)` treats a
+> provider region that is not known in the same way. Up to 2.8.2 both
+> were skipped in silence (fail-open), against the principle just above.
 
 > **v0 slice — the boolean-attribute conditions are implemented as
 > prescribed.** `.mustBeTrue(AwsAttribute)`, `.mustBeFalse(AwsAttribute)`, and

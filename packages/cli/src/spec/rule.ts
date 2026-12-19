@@ -257,7 +257,8 @@ export type UnknownEffect = Effect.Block | Effect.RequireApproval
 export interface Rule {
   readonly id: string
   readonly target: ResourceTarget
-  /** If set, the rule applies only to resources in this environment. */
+  /** If set, the rule applies only to resources in this environment. A resource
+   *  whose environment is not known may be in it: see `.environment()`. */
   readonly environment?: Environment
   /**
    * If set, the rule applies only to resources pinned to this provider alias
@@ -268,7 +269,7 @@ export interface Rule {
   readonly providerAlias?: string
   /** If set, the rule applies only to resources whose provider region is in
    *  this allowlist (e.g. `['eu-west-1', 'europe-west1']` for GDPR residency).
-   *  A resource whose region is unknown (no provider block) is skipped. */
+   *  A resource whose region is not known may be in it: see `.region()`. */
   readonly regions?: string[]
   readonly conditions: Condition[]
   readonly effect: Effect
@@ -343,6 +344,19 @@ export class RuleBuilder {
     return this
   }
 
+  /**
+   * Scope the rule to resources in this environment. The environment of a
+   * resource is the one that `pluvian.json` gives its root, else what its
+   * `environment` tag or label says (the key in any letter case; `Production`,
+   * `prod` and `prd` are production).
+   *
+   * A resource in another environment is left out. One whose environment is
+   * not known (no tag, a tag without a value that pluvian knows, a name such as
+   * `qa`) may be in this one, so the rule is evaluated on it: where it holds,
+   * that is a pass, and where it would be a violation, the finding is
+   * could-not-evaluate (`environment is not known`) and says what the rule
+   * would report. `.onCouldNotEvaluate()` decides what that does.
+   */
   environment(env: Environment): this {
     this._environment = env
     return this
@@ -353,8 +367,9 @@ export class RuleBuilder {
    * aws.dr` → "dr"). Lets orgs target rules at a specific account/region
    * provider (e.g. stricter controls in the dr account) without modeling the
    * region itself. A resource on the default provider (no `provider` arg) is
-   * skipped by an alias-scoped rule. Like `.environment(X)`, this is a
-   * fail-open filter, not a check — pair it with a condition.
+   * skipped by an alias-scoped rule. This is a filter, not a check — pair it
+   * with a condition. The alias is written on the resource, so it is always
+   * known.
    */
   providerAlias(alias: string): this {
     this._providerAlias = alias
@@ -363,10 +378,15 @@ export class RuleBuilder {
 
   /**
    * Scope the rule to resources in the listed provider regions (e.g.
-   * `.region('eu-west-1', 'europe-west1')` for GDPR residency). Like
-   * `.environment(X)`, this is a fail-open filter, not a check: a resource
-   * whose region is unknown (no provider block declaring a region) is skipped.
-   * `.denyNonApprovedRegion()` reports such a one.
+   * `.region('eu-west-1', 'europe-west1')` for GDPR residency). The region of
+   * a resource is the one of its provider block, also where a local or a
+   * variable gives it.
+   *
+   * A resource in another region is left out. One whose region is not known
+   * (no provider block with a region, or a reference without a value) may be
+   * in one of these, so the rule is evaluated on it as `.environment()` says:
+   * a pass where it holds, and a could-not-evaluate finding (`region is not
+   * known`) where it would be a violation.
    */
   region(...regions: (string & {})[]): this {
     this._regions = regions
@@ -820,7 +840,8 @@ export class RuleBuilder {
    *
    * It does not count a module that pluvian cannot read, nor a resource that a
    * filter (`.environment()`, `.region()`, `.providerAlias()`) leaves out: no
-   * rule is evaluated there.
+   * rule is evaluated there. It does count a resource whose environment or
+   * region is not known, where the rule would not hold on it.
    */
   onCouldNotEvaluate(effect: UnknownEffect): this {
     this._onCouldNotEvaluate = effect

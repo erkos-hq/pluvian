@@ -762,6 +762,44 @@ describe('check (end-to-end)', () => {
     expect(r.value.couldNotEvaluate).toEqual([])
   })
 
+  it('reports a resource whose environment or region is not known, where the rule would not hold', async () => {
+    // 2.8.2 reported nothing here, and counted no check: it left out each
+    // resource whose environment or region it could not tell, and it could
+    // tell neither through a reference, a `merge`, `Environment` or `prod`.
+    const r = await check(fixture('scope-not-known'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(
+      r.value.violations
+        .map((v) => `${v.file}:${v.line} ${v.ruleId} ${v.resource}`)
+        .sort(),
+    ).toEqual([
+      'billing/main.tf:3 prod-db-encrypted aws_db_instance.ledger',
+      'live/main.tf:38 eu-db-kept aws_db_instance.orders',
+      'live/main.tf:38 prod-db-encrypted aws_db_instance.orders',
+    ])
+    const ifProduction = 'If it is production: must be true: storage_encrypted'
+    const ifInTheEu =
+      'If it is in eu-west-1 or eu-central-1: must be true: deletion_protection'
+    expect(
+      r.value.couldNotEvaluate
+        .map(
+          (u) =>
+            `${u.file}:${u.line} ${u.ruleId} ${u.resource} [${u.effect ?? 'none'}] ${u.reason}: ${u.detail}`,
+        )
+        .sort(),
+    ).toEqual([
+      `billing/main.tf:3 eu-db-kept aws_db_instance.ledger [block] region is not known: no provider block gives this resource a region. ${ifInTheEu}`,
+      `live/main.tf:53 prod-db-encrypted aws_db_instance.untagged [none] environment is not known: no environment tag, and pluvian.json gives this root no environment. ${ifProduction}`,
+      `live/main.tf:76 eu-db-kept aws_db_instance.elsewhere [block] region is not known: the region of the provider is not known: var.other_region has no value in the project. ${ifInTheEu}`,
+      `live/main.tf:76 prod-db-encrypted aws_db_instance.elsewhere [none] environment is not known: the environment tag is not known: var.extra_tags has no value in the project. ${ifProduction}`,
+      `live/main.tf:84 prod-db-encrypted aws_db_instance.qa [none] environment is not known: the environment tag says "qa", which names none of development, staging, production. ${ifProduction}`,
+    ])
+    // `reports` and `untagged_encrypted` pass both rules, `untagged` and `qa`
+    // the one on regions. `staging` is left out of both.
+    expect(r.value.passed).toBe(6)
+  })
+
   it('reads .tf.json files as it reads the same in .tf', async () => {
     // `clean/` is JSON too, and passes.
     const r = await check(fixture('terraform-json'), '0.0.1')

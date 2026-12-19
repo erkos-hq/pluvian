@@ -8,10 +8,14 @@ import {
 import type { ForEachElement, Scope } from './normalize'
 import {
   argumentFromOutside,
+  argumentGiven,
   ELEMENT_FROM_OUTSIDE,
+  ELEMENT_GIVEN,
   SharedTexts,
   TEXTS,
 } from './outside'
+import { ROOT_SCOPE } from './unwritten'
+import { CALLER, Later, now } from './without-given'
 
 const el = (key: string, value: unknown): ForEachElement => ({ key, value })
 /** `${<expr>}` — built without a template escape (CodeQL reads `\$` as a regexp escape). */
@@ -698,5 +702,291 @@ describe('bindCallArguments — what may be set from outside', () => {
       element: true,
     })
     expect(unkeyed.has(ELEMENT_FROM_OUTSIDE)).toBe(false)
+  })
+})
+
+describe('bindCallArguments — an argument that reads a text that the caller was given', () => {
+  // What the call of the caller gave it: an expression in it has the names of
+  // that call, and the caller has a variable `env` of its own.
+  const GIVEN = { environment: interp('var.env'), Name: 'x' }
+  const caller = (more: [string, unknown][] = []): Scope =>
+    new Map<string, unknown>([
+      ['var.tags', GIVEN],
+      ['var.env', 'development'],
+      ['var.own', { environment: 'staging' }],
+      ['var.envs', [interp('var.env')]],
+      ['local.t', interp('var.tags')],
+      ...more,
+    ])
+  const bound = (
+    args: [string, unknown][],
+    from: Scope,
+    forEach?: unknown,
+    element: ForEachElement = UNKEYED,
+  ): Scope => {
+    const m: Scope = new Map()
+    bindCallArguments(
+      m,
+      args,
+      element,
+      from,
+      callFromOutside(args, forEach, from),
+    )
+    return m
+  }
+
+  /** What an argument is marked with, read now. */
+  const mark = (m: Scope, name: string): unknown =>
+    now(m.get(argumentGiven(name)))
+  /** `GIVEN` without the text that the caller of the caller did not work out. */
+  const WITHOUT = { environment: UNKNOWN_ARGUMENT, Name: 'x' }
+
+  it('marks it with the argument as it is bound without what the caller was given', () => {
+    for (const text of ['var.tags', 'local.t']) {
+      const m = bound([['tags', interp(text)]], caller())
+      expect(mark(m, 'tags')).toEqual(WITHOUT)
+      // What the variable holds was worked out with a name of the caller.
+      expect(m.get('var.tags')).toEqual({
+        environment: 'development',
+        Name: 'x',
+      })
+    }
+  })
+
+  it('marks it for later: nothing is worked out before the mark is read', () => {
+    const m = bound([['tags', interp('var.tags')]], caller())
+    expect(m.get(argumentGiven('tags'))).toBeInstanceOf(Later)
+  })
+
+  it('leaves what does not settle there as written, as the binder does', () => {
+    for (const value of [
+      interp('merge(var.tags, { Name = "y" })'),
+      interp('var.tags.environment'),
+    ]) {
+      const m = bound([['tags', value]], caller())
+      expect(mark(m, 'tags')).toBe(value)
+    }
+    const m = bound([['tags', [interp('local.t')]]], caller())
+    expect(mark(m, 'tags')).toEqual([WITHOUT])
+  })
+
+  it('binds a map that the call writes key by key: a value of the caller itself is worked out', () => {
+    const tags = {
+      environment: interp('var.env'),
+      Name: interp('var.tags.Name'),
+      inner: interp('var.tags'),
+      team: 'x',
+    }
+    const m = bound([['tags', tags]], caller())
+    expect(mark(m, 'tags')).toEqual({
+      environment: 'development',
+      Name: interp('var.tags.Name'),
+      inner: WITHOUT,
+      team: 'x',
+    })
+    // The value of the argument is as it was.
+    expect(m.get('var.tags')).toEqual(callArgument(tags, UNKEYED, caller()))
+  })
+
+  it('marks a map that is too large to bind with the unknown', () => {
+    const large = {
+      ...Object.fromEntries(
+        Array.from({ length: 10_001 }, (_, i) => [`k${i}`, 'v']),
+      ),
+      Name: interp('var.tags.Name'),
+    }
+    const m = bound([['tags', large]], caller())
+    expect(m.get('var.tags')).toBe(UNKNOWN_ARGUMENT)
+    expect(mark(m, 'tags')).toBe(UNKNOWN_ARGUMENT)
+  })
+
+  it('marks none that the caller writes itself', () => {
+    const m = bound(
+      [
+        ['tags', interp('var.own')],
+        ['env', interp('var.env')],
+        ['name', 'x'],
+      ],
+      caller(),
+    )
+    for (const name of ['tags', 'env', 'name'])
+      expect(m.has(argumentGiven(name))).toBe(false)
+    expect(m.has(ELEMENT_GIVEN)).toBe(false)
+  })
+
+  it('marks none in a root', () => {
+    const m = bound(
+      [['tags', interp('var.tags')]],
+      caller([[ROOT_SCOPE, true]]),
+    )
+    expect(m.has(argumentGiven('tags'))).toBe(false)
+  })
+
+  it('passes on what a marked variable is marked with, not what it holds', () => {
+    for (const given of [GIVEN, new Later(() => GIVEN)]) {
+      const marked = caller([[argumentGiven('own'), given]])
+      const m = bound([['tags', interp('var.own')]], marked)
+      expect(mark(m, 'tags')).toEqual(WITHOUT)
+      expect(m.get('var.tags')).toEqual({ environment: 'staging' })
+    }
+  })
+
+  it('marks what names each.* where the for_each reads such a text, in any form', () => {
+    for (const forEach of [
+      'var.envs',
+      'toset(var.envs)',
+      '{ for e in var.envs : e => e }',
+    ]) {
+      const m = bound(
+        [
+          ['tags', { environment: interp('each.key') }],
+          ['name', 'x'],
+        ],
+        caller(),
+        interp(forEach),
+        el('development', 'development'),
+      )
+      // Without what the caller was given, no element has this key.
+      expect(mark(m, 'tags')).toEqual({ environment: UNKNOWN_ARGUMENT })
+      expect(m.has(argumentGiven('name'))).toBe(false)
+      expect(m.get(ELEMENT_GIVEN)).toBe(true)
+    }
+  })
+
+  it('binds a part of the element that the caller of the caller worked out, beside one that it did not', () => {
+    const sets = {
+      production: { env: 'staging', key: interp('aws_kms_key.k.arn') },
+    }
+    const args: [string, unknown][] = [
+      ['env', interp('each.value.env')],
+      ['key', interp('each.value.key')],
+      ['name', interp('each.key')],
+      ['all', interp('each.value')],
+      ['text', `db-${interp('each.key')}`],
+    ]
+    const m = bound(
+      args,
+      caller([['var.sets', sets]]),
+      interp('var.sets'),
+      el('production', sets.production),
+    )
+    expect(mark(m, 'env')).toBe('staging')
+    expect(mark(m, 'key')).toBe(UNKNOWN_ARGUMENT)
+    expect(mark(m, 'name')).toBe('production')
+    expect(mark(m, 'all')).toEqual({ env: 'staging', key: UNKNOWN_ARGUMENT })
+    expect(mark(m, 'text')).toBe('db-production')
+  })
+
+  it('the elements of a call share what an argument that names no each.* is marked with', () => {
+    const from = caller()
+    const args: [string, unknown][] = [
+      ['tags', { environment: interp('var.tags.environment'), Name: 'x' }],
+      ['one', { environment: interp('each.key'), Name: interp('var.tags') }],
+    ]
+    const fromOutside = callFromOutside(args, interp('var.envs'), from)
+    const [a, b] = ['a', 'b'].map((key) => {
+      const m: Scope = new Map()
+      bindCallArguments(m, args, el(key, key), from, fromOutside)
+      return m
+    }) as [Scope, Scope]
+    expect(mark(a, 'tags')).toBe(mark(b, 'tags'))
+    // One that names the element is each element's own.
+    expect(mark(a, 'one')).not.toBe(mark(b, 'one'))
+    expect(mark(a, 'one')).toEqual(mark(b, 'one'))
+  })
+
+  it('marks each argument with its own value, where two of them name no each.*', () => {
+    const m = bound(
+      [
+        ['tags', interp('var.tags')],
+        ['more', { Name: interp('var.tags') }],
+      ],
+      caller(),
+    )
+    expect(mark(m, 'tags')).toEqual(WITHOUT)
+    expect(mark(m, 'more')).toEqual({ Name: WITHOUT })
+  })
+
+  it('binds in the scope of the caller that the call is bound in, with the marks of the one it was judged in', () => {
+    // As for a root with `.tfvars` files: the same call, bound a second time
+    // in the caller's scope without them.
+    const args: [string, unknown][] = [
+      ['tags', { environment: interp('var.env'), Name: interp('var.tags') }],
+    ]
+    const withFiles = caller()
+    const withoutFiles = caller([['var.env', 'staging']])
+    const fromOutside = callFromOutside(args, undefined, withFiles)
+    const marks = [withFiles, withoutFiles].map((from) => {
+      const m: Scope = new Map()
+      bindCallArguments(m, args, UNKEYED, from, fromOutside)
+      return mark(m, 'tags')
+    })
+    expect(marks).toEqual([
+      { environment: 'development', Name: WITHOUT },
+      { environment: 'staging', Name: WITHOUT },
+    ])
+  })
+
+  it('not where the for_each is of what the caller writes itself', () => {
+    const m = bound(
+      [['tags', { environment: interp('each.key') }]],
+      caller(),
+      interp('var.own'),
+      el('environment', 'staging'),
+    )
+    expect(m.has(argumentGiven('tags'))).toBe(false)
+    expect(m.has(ELEMENT_GIVEN)).toBe(false)
+  })
+
+  it('marks the element where no argument names it, and no element where there is none', () => {
+    const args: [string, unknown][] = [['name', 'x']]
+    const m = bound(
+      args,
+      caller(),
+      interp('var.envs'),
+      el('development', 'development'),
+    )
+    expect(m.has(argumentGiven('name'))).toBe(false)
+    expect(m.get(ELEMENT_GIVEN)).toBe(true)
+    // A `for_each` that pluvian does not work out gives no element.
+    expect(
+      bound(args, caller(), interp('var.envs'), UNKEYED).has(ELEMENT_GIVEN),
+    ).toBe(false)
+  })
+
+  it('says which scope of the caller the marks are bound in, and nothing where there is none', () => {
+    const from = caller()
+    expect(bound([['tags', interp('var.tags')]], from).get(CALLER)).toBe(from)
+    // Only an element is marked.
+    expect(
+      bound(
+        [['name', 'x']],
+        from,
+        interp('var.envs'),
+        el('development', 'development'),
+      ).get(CALLER),
+    ).toBe(from)
+    expect(bound([['tags', interp('var.own')]], from).has(CALLER)).toBe(false)
+  })
+
+  it('does not mark the name that stands for the unknown', () => {
+    const name = UNKNOWN_ARGUMENT.slice('${var.'.length, -1)
+    const m = bound(
+      [
+        [name, interp('var.tags')],
+        ['tags', interp('var.tags')],
+      ],
+      caller(),
+    )
+    expect(m.has(argumentGiven('tags'))).toBe(true)
+    expect(m.has(argumentGiven(name))).toBe(false)
+    expect(m.has(`var.${name}`)).toBe(false)
+  })
+
+  it('leaves the value of the argument as it was', () => {
+    const m = bound([['tags', interp('var.tags')]], caller())
+    expect(m.get('var.tags')).toEqual(
+      callArgument(interp('var.tags'), UNKEYED, caller()),
+    )
   })
 })

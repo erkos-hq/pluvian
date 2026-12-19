@@ -176,6 +176,15 @@ or with one as `init` writes it, gives the same verdicts.
    expanded) has no `each.*`. Carried: a compound argument that does not
    settle to a plain value (`merge(var.tags, { … })`) is still read in the
    child's scope (ROADMAP, "Compound module-call arguments").
+   *As shipped (2.9.0):* an argument that reads a text which the caller
+   itself was given is marked (`argumentGiven`, `outside.ts`), and so is the
+   element of a `for_each` that reads one. The mark is the argument bound a
+   second time, in the caller's scope without such texts (`withoutGiven`,
+   `without-given.ts`). What says which environment or region a resource is
+   in is worked out in that scope too, so it does not go by what the module
+   in between worked out with its own names. The bound value, and so every
+   other rule but `denyNonApprovedRegion` (which reads that region), is as
+   before.
    *As shipped (2.5.1):* the rules on `terraform` settings do not judge each
    call on its own. A root and the modules it calls are one configuration:
    only the root's backend counts, and a version the root pins counts for its

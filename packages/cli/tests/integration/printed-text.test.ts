@@ -166,6 +166,34 @@ describe('text from the repository is no command for the CI runner (end-to-end)'
     expect(commands(r.stdout + r.stderr)).toEqual([])
   })
 
+  // The finding of a rule for one environment shows what the tag says.
+  it.each(['terminal', 'json', 'sarif'])(
+    'in an environment tag that a finding shows, in %s',
+    (format) => {
+      const dir = project({
+        'spec.ts': `import { rule, AwsResource, AwsAttribute, Environment } from '@erkos/pluvian'
+export const spec = [
+  rule().id('prod-encrypted').resource(AwsResource.DbInstance)
+    .environment(Environment.Production)
+    .mustBeTrue(AwsAttribute.StorageEncrypted).message('encrypt it'),
+]
+`,
+        'terraform/main.tf': TEXTS.map(
+          (x, i) =>
+            `resource "aws_db_instance" "d${i}" {\n  tags = { environment = "${x}" }\n}\n`,
+        ).join(''),
+      })
+      const r = run(
+        dir,
+        format === 'terminal' ? ['check'] : ['check', '--format', format],
+      )
+      expect(r.code).toBe(0)
+      expect(commands(r.stdout + r.stderr)).toEqual([])
+      expect(r.stdout).toContain('task.setvariable variable=x]y')
+      expect(r.stdout).toContain('environment is not known')
+    },
+  )
+
   it('in what init says', () => {
     const dir = project({ [`${BRACKET}/main.tf`]: group('a') })
     fs.rmSync(path.join(dir, 'pluvian.json'))

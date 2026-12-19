@@ -40,6 +40,8 @@
  */
 import { conditionsIn, expressionIn, withTexts } from './expression'
 import {
+  elementWithout,
+  UNKNOWN_ELEMENT,
   RESERVED_UNKNOWN_VARIABLE,
   resolveLiteral,
   resolveRaw,
@@ -54,10 +56,14 @@ import {
 } from './unwritten'
 import {
   argumentFromOutside,
+  argumentGiven,
   ELEMENT_FROM_OUTSIDE,
+  ELEMENT_GIVEN,
+  readsGiven,
   readsOutside,
   TEXTS,
 } from './outside'
+import { CALLER, Later, withoutGiven } from './without-given'
 
 /**
  * An argument whose value cannot be known statically. A reference to a
@@ -480,6 +486,25 @@ export function callArgument(
 export interface FromOutside {
   readonly args: ReadonlySet<string>
   readonly element: boolean
+  /**
+   * The same for what reads a text that the caller itself was given
+   * (`readsGiven`, `outside.ts`). None where nothing does: a call of a root
+   * has none.
+   */
+  readonly given?: Marks
+}
+
+/** The arguments of a call that are marked, and whether its elements are. */
+interface Marks {
+  readonly args: ReadonlySet<string>
+  readonly element: boolean
+  /**
+   * The call as it is without what the caller was given, for each scope of
+   * the caller that it is bound in (with the `.tfvars` files, and without).
+   */
+  readonly without: Map<Scope, Without>
+  /** The `for_each` of the call, as written. */
+  readonly forEach: unknown
 }
 
 /** Nothing from outside: a call `bindCallArguments` is given no marks for. */
@@ -500,7 +525,86 @@ export function callFromOutside(
   const out = new Set<string>()
   for (const [name, value] of args)
     if (readsOutside(value, callerScope, element)) out.add(name)
-  return { args: out, element }
+  const given = callGiven(args, forEach, callerScope)
+  return given === undefined
+    ? { args: out, element }
+    : { args: out, element, given }
+}
+
+/** What of a call reads a text that the caller was given: as `callFromOutside`. */
+function callGiven(
+  args: Iterable<readonly [string, unknown]>,
+  forEach: unknown,
+  callerScope: Scope,
+): Marks | undefined {
+  const element = readsGiven(forEach, callerScope)
+  const out = new Set<string>()
+  for (const [name, value] of args)
+    if (readsGiven(value, callerScope, element)) out.add(name)
+  return element || out.size > 0
+    ? { args: out, element, without: new Map(), forEach }
+    : undefined
+}
+
+/**
+ * One call in a scope of the caller without what the caller was given
+ * (`withoutGiven`): what its marked arguments are there. The elements of a
+ * call share it, so an argument that names no `each.*` is bound once for all
+ * of them, and they get the same value: what reads it reads it once
+ * (`mapsRead`, `normalize.ts`). Nothing is worked out before a mark is read.
+ */
+class Without {
+  private readonly shared = new Map<string, Later<unknown>>()
+  private readonly scope: Later<Scope>
+  private readonly element: Later<(el: ForEachElement) => ForEachElement>
+
+  constructor(forEach: unknown, callerScope: Scope) {
+    this.scope = new Later(() => withoutGiven(callerScope))
+    // The element in the same place there; not known where there is none.
+    this.element = new Later(() =>
+      elementWithout(forEach, callerScope, this.scope.value),
+    )
+  }
+
+  /** The call of one element there. */
+  call(el: ForEachElement): Call {
+    return call(this.element.value(el), this.scope.value)
+  }
+
+  /** An argument that is the same for each element. */
+  same(name: string, value: unknown): Later<unknown> {
+    let later = this.shared.get(name)
+    if (later === undefined) {
+      later = new Later(() =>
+        argumentOf(call(UNKNOWN_ELEMENT, this.scope.value), value),
+      )
+      this.shared.set(name, later)
+    }
+    return later
+  }
+}
+
+/**
+ * What the marked arguments of one element of a call are marked with: each
+ * as it is bound without what the caller was given, for later.
+ */
+function marksOf(
+  given: Marks,
+  el: ForEachElement,
+  callerScope: Scope,
+): (name: string, value: unknown) => Later<unknown> {
+  let without = given.without.get(callerScope)
+  if (without === undefined) {
+    without = new Without(given.forEach, callerScope)
+    given.without.set(callerScope, without)
+  }
+  const shared = without
+  // This element's call there, made for the first mark that is read.
+  const there = new Later(() => shared.call(el))
+  return (name, value) =>
+    mentionsEach(value)
+      ? new Later(() => argumentOf(there.value, value))
+      : shared.same(name, value)
 }
 
 /**
@@ -515,7 +619,11 @@ export function callFromOutside(
  * value: that is the unknown for a caller variable with no value, and the
  * caller's text for a compound it does not settle — both are judged wrongly
  * in the module's scope. And, from `fromOutside`, the marks of what may be
- * set from outside the `.tf` files (`outside.ts`), for the same reason.
+ * set from outside the `.tf` files (`outside.ts`), for the same reason, and
+ * of what reads a text that the caller was given. Such an argument is marked
+ * with what it is bound to in the caller's scope without what the caller was
+ * given (`without-given.ts`), for later: the same binding, in a scope that
+ * differs. The bound value is as it was: the marks are for what reads them.
  */
 export function bindCallArguments(
   moduleScope: Scope,
@@ -525,6 +633,11 @@ export function bindCallArguments(
   fromOutside: FromOutside = WRITTEN,
 ): void {
   const c = call(el, callerScope)
+  const given = fromOutside.given
+  const markOf = given && marksOf(given, el, callerScope)
+  // The caller's scope: the marks are bound in that scope without what was
+  // given, which `withoutGiven` makes first.
+  if (given) moduleScope.set(CALLER, callerScope)
   for (const [name, value] of args) {
     moduleScope.set(`var.${name}`, argumentOf(c, value))
     // Only each.* differs between the two scopes, so an argument that never
@@ -533,6 +646,8 @@ export function bindCallArguments(
     moduleScope.set(argumentVerdict(name), isUnwritten(value, scope))
     if (fromOutside.args.has(name))
       moduleScope.set(argumentFromOutside(name), true)
+    if (markOf && given.args.has(name))
+      moduleScope.set(argumentGiven(name), markOf(name, value))
   }
   // An `unkeyed` element has no each.*: binding a synthetic key would hand the
   // child a literal no rule objects to — a silent pass instead of
@@ -541,10 +656,13 @@ export function bindCallArguments(
     moduleScope.set('each.value', c.element.value)
     moduleScope.set('each.key', c.element.key)
     if (fromOutside.element) moduleScope.set(ELEMENT_FROM_OUTSIDE, true)
+    if (given?.element) moduleScope.set(ELEMENT_GIVEN, true)
   }
   // A root and every module under it share what each text names
   // (`SharedTexts`, `outside.ts`).
   const texts = callerScope.get(TEXTS)
   if (texts !== undefined) moduleScope.set(TEXTS, texts)
   moduleScope.delete(UNKNOWN_KEY)
+  // Nor a mark: what reads the marks would give the unknown a value.
+  moduleScope.delete(argumentGiven(RESERVED_UNKNOWN_VARIABLE))
 }
