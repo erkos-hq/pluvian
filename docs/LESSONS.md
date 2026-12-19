@@ -1680,3 +1680,22 @@ REST update verbs — the rulesets API is PUT-based.
 - **AVOID:** taking a failed `check-docs` during release prep for stale docs. It compares the work tree with the index
   (`git diff` without `--cached`), so the version lines of the READMEs, edited by hand, count as different until they
   are staged. `npm run gen-docs` is the wrong fix. **KEEP:** stage the release edits by name, then run it again.
+
+## 2026-12-19 — engine — do not handle each form of a value by hand
+
+- **AVOID:** marking what came from the caller with code of its own for each form of an argument. In rounds 3 to 5 of
+  #201 each version missed a form or took one too widely. **KEEP:** let the engine's own resolver do it: work the value
+  out a second time, in a scope without what the caller gave, and take it only where both give the same
+  (`packages/cli/src/hcl/without-given.ts`).
+
+## 2026-12-19 — tests — a case that cannot fail proves nothing
+
+- **AVOID:** taking a row of equal results for "all forms work". In one probe table a whole block was right only because
+  the answer came by another way. **KEEP:** give each case a default that is wrong (another region, another environment),
+  so that a lookup which fails shows.
+
+## 2026-12-19 — docs — run each sentence of "Before you upgrade"
+
+- **AVOID:** describing a change by the one form that started it. Three sentences of the 2.9.0 notes named only
+  `merge(...)`, and the change held for every tag map that is not known as a whole. **KEEP:** for each sentence, make one
+  project that it covers and one that it leaves out, and run both on the old version and on the new one.
