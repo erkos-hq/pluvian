@@ -245,6 +245,76 @@ describe('a rule with .onCouldNotEvaluate() (end-to-end)', () => {
   })
 })
 
+describe('a rule for one environment (end-to-end)', () => {
+  const tf = (comment = '') =>
+    `${comment}resource "aws_db_instance" "d" {\n  storage_encrypted = false\n}\n`
+  const dir = (terraform: unknown, main = tf(), effect = '') => {
+    const at = project({ spec: 'spec.ts', terraform })
+    fs.writeFileSync(path.join(at, 'main.tf'), main)
+    fs.writeFileSync(
+      path.join(at, 'spec.ts'),
+      "import { rule, AwsResource, AwsAttribute, Environment, Effect } from '@erkos/pluvian'\n" +
+        'export const spec = [\n' +
+        '  rule().id("prod-encrypted").resource(AwsResource.DbInstance)\n' +
+        '    .environment(Environment.Production)\n' +
+        `    .mustBeTrue(AwsAttribute.StorageEncrypted).message("encrypt it")${effect},\n` +
+        ']\n',
+    )
+    return at
+  }
+  const BLOCK = '.onCouldNotEvaluate(Effect.Block)'
+
+  it('says that the environment is not known, and ends with 0', () => {
+    const r = run(dir('.'), ['check'])
+    expect(r.code).toBe(0)
+    expect(r.stdout).toBe(
+      '── COULD NOT EVALUATE ──\n' +
+        '? aws_db_instance.d  (main.tf:1): environment is not known (prod-encrypted)\n' +
+        '    no environment tag, and pluvian.json gives this root no environment. If it is production: must be true: storage_encrypted\n\n' +
+        '⚠ no violations, but 1 could not be evaluated — review the section above (0 passed)\n',
+    )
+  })
+
+  it('ends with 1 if the rule blocks on what it cannot evaluate', () => {
+    const r = run(dir('.', tf(), BLOCK), ['check'])
+    expect(r.code).toBe(1)
+    expect(r.stdout).toContain('── COULD NOT EVALUATE, BLOCKING ──')
+  })
+
+  it('an ignore comment waives that finding', () => {
+    const r = run(
+      dir(
+        '.',
+        tf('# pluvian:ignore prod-encrypted: a test database, OPS-7\n'),
+        BLOCK,
+      ),
+      ['check'],
+    )
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain('(prod-encrypted, could not evaluate, blocking)')
+    expect(r.stdout).not.toContain('COULD NOT EVALUATE')
+  })
+
+  it('goes by the environment that pluvian.json gives the root, by its name', () => {
+    const r = run(dir([{ path: '.', environment: 'PROD' }]), ['check'])
+    expect(r.code).toBe(1)
+    expect(r.stdout).toContain('✗ aws_db_instance.d  (main.tf:1)')
+    expect(
+      run(dir([{ path: '.', environment: 'Dev' }]), ['check']).stdout,
+    ).toBe('\n✓ passed (0 checks)\n')
+  })
+
+  it('refuses an environment in pluvian.json that is no name of one, with 2', () => {
+    const r = run(dir([{ path: '.', environment: 'qa-1' }]), ['check'])
+    expect(r.code).toBe(2)
+    expect(r.stderr).toContain(
+      'the "environment" of a root in "terraform" must be development, staging or production (or dev, sandbox, stg, stage, prd, prod), in any letter case',
+    )
+    expect(r.stderr).not.toContain('qa-1')
+    expect(r.stdout).toBe('')
+  })
+})
+
 describe('waived findings (end-to-end)', () => {
   // All findings of the project are waived, one that blocks and one that needs
   // an approval among them.

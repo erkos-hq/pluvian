@@ -8,7 +8,7 @@ import {
   readTextFile,
   TerraformRoot,
 } from '../version/config'
-import { Environment } from '../vocabulary'
+import { environmentNamed } from '../vocabulary/environment-names'
 import {
   composedPresets,
   composeSpec,
@@ -68,22 +68,10 @@ export function tfRootDirs(dir: string): string[] {
 
 // Guess a pluvian Environment from a root folder's leaf name (best-effort;
 // the author edits/removes what doesn't fit). Folder names are arbitrary —
-// only the mapped value must be a valid Environment.
-const ENV_GUESS: Record<string, Environment> = {
-  dev: Environment.Development,
-  development: Environment.Development,
-  sandbox: Environment.Development,
-  stg: Environment.Staging,
-  stage: Environment.Staging,
-  staging: Environment.Staging,
-  prd: Environment.Production,
-  prod: Environment.Production,
-  production: Environment.Production,
-}
-
+// only the mapped value must be a name of an environment
+// (`environmentNamed`, which a check reads the mapping with too).
 const withEnvGuess = (rootPath: string): TerraformRoot => {
-  const leaf = (rootPath.split('/').pop() ?? '').toLowerCase()
-  const environment = ENV_GUESS[leaf]
+  const environment = environmentNamed(rootPath.split('/').pop() ?? '')
   return environment ? { path: rootPath, environment } : rootPath
 }
 

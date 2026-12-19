@@ -3,7 +3,11 @@ import type { Scope } from './normalize'
 import { ROOT_SCOPE } from './unwritten'
 import {
   argumentFromOutside,
+  argumentGiven,
   ELEMENT_FROM_OUTSIDE,
+  ELEMENT_GIVEN,
+  holdsExpression,
+  readsGiven,
   readsOutside,
   SharedTexts,
   TEXTS,
@@ -681,5 +685,187 @@ describe('readsOutside', () => {
   it('still walks a list of ordinary size', () => {
     const list = Array.from({ length: 2_000 }, () => 'x')
     expect(readsOutside(list, scope({}))).toBe(false)
+  })
+})
+
+describe('holdsExpression', () => {
+  it('finds one in a text, in a list and in a map, at any depth', () => {
+    expect(holdsExpression('${var.a}')).toBe(true)
+    expect(holdsExpression(['x', { k: ['${var.a}'] }])).toBe(true)
+    expect(holdsExpression('plain')).toBe(false)
+    expect(holdsExpression(['x', { k: [1, true, null] }])).toBe(false)
+    expect(holdsExpression(undefined)).toBe(false)
+  })
+
+  it('finds one in a key', () => {
+    expect(holdsExpression({ '${var.a}': 'x' })).toBe(true)
+  })
+
+  it('looks through a list or a map once', () => {
+    let reads = 0
+    const map = new Proxy(
+      { a: 'x' },
+      {
+        ownKeys(target) {
+          reads++
+          return Reflect.ownKeys(target)
+        },
+      },
+    )
+    expect(holdsExpression(map)).toBe(false)
+    expect(holdsExpression(map)).toBe(false)
+    expect(reads).toBe(1)
+  })
+})
+
+describe('readsGiven', () => {
+  const GIVEN = { environment: '${var.env}' }
+
+  it('never in a root: its variables hold no text of a call', () => {
+    const s = scope({ 'var.tags': GIVEN, [argumentGiven('tags')]: true }, true)
+    expect(readsGiven('${var.tags}', s)).toBe(false)
+    expect(readsGiven('${each.key}', s, true)).toBe(false)
+  })
+
+  it('reads a variable that holds an expression: the call of the module gave it', () => {
+    const s = scope({
+      'var.tags': GIVEN,
+      'var.one': '${var.env}',
+      'var.own': { environment: 'production' },
+    })
+    expect(readsGiven('${var.tags}', s)).toBe(true)
+    expect(readsGiven('${var.one}', s)).toBe(true)
+    expect(readsGiven('${lower(var.one)}', s)).toBe(true)
+    expect(readsGiven({ a: ['${var.tags.environment}'] }, s)).toBe(true)
+    expect(readsGiven('${var.own}', s)).toBe(false)
+    expect(readsGiven('${var.none}', s)).toBe(false)
+    expect(readsGiven('plain', s)).toBe(false)
+  })
+
+  it('an expression in a key of what the variable holds counts', () => {
+    const s = scope({ 'var.sets': { '${var.pre}uction': 'x' } })
+    expect(readsGiven('${var.sets}', s)).toBe(true)
+  })
+
+  it('reads a key of a map that the module writes, where the key is such a text', () => {
+    const s = scope({
+      'var.e': '${var.live ? "production" : "development"}',
+      'var.own': 'staging',
+      'local.sets': { '${var.e}': 'x' },
+      'local.owns': { '${var.own}': 'x', 'a${"b"}': { n: 1 } },
+    })
+    expect(readsGiven({ '${var.e}': { n: 1 } }, s)).toBe(true)
+    expect(readsGiven({ 'pre-${var.e}': 'x', plain: 'y' }, s)).toBe(true)
+    expect(readsGiven([{ a: { '${var.e}': 'x' } }], s)).toBe(true)
+    expect(readsGiven('${local.sets}', s)).toBe(true)
+    // A key with a name of the module itself, or with no name.
+    expect(readsGiven({ '${var.own}': 'x' }, s)).toBe(false)
+    expect(readsGiven('${local.owns}', s)).toBe(false)
+  })
+
+  it('leaves the keys to readsOutside as they were: only values are read there', () => {
+    const s = scope({ 'var.first': true }, true)
+    expect(readsOutside({ '${var.first}': 'x' }, s)).toBe(false)
+    expect(readsOutside({ a: '${var.first}' }, s)).toBe(true)
+  })
+
+  it('counts the keys that it reads as steps of the walk', () => {
+    // Each of 2,400 values costs two steps, and each key three: queued, read,
+    // and the name in it. That is more than one walk may take, so it is cut
+    // short, which is a yes. Without the step for a key queued it is not.
+    const keyed = Object.fromEntries(
+      Array.from({ length: 2_400 }, (_, i) => [`\${var.own}${i}`, 'x']),
+    )
+    expect(readsGiven(keyed, scope({ 'var.own': 'staging' }))).toBe(true)
+    const fewer = Object.fromEntries(
+      Array.from({ length: 1_900 }, (_, i) => [`\${var.own}${i}`, 'x']),
+    )
+    expect(readsGiven(fewer, scope({ 'var.own': 'staging' }))).toBe(false)
+    // A plain key is not read, so it costs nothing: 4,000 of them, beside one
+    // value with an expression, are no more than a walk may take.
+    const plain = {
+      ...Object.fromEntries(
+        Array.from({ length: 4_000 }, (_, i) => [`k${i}`, 'x']),
+      ),
+      last: '${var.own}',
+    }
+    expect(readsGiven(plain, scope({ 'var.own': 'staging' }))).toBe(false)
+  })
+
+  it('reads one through a chain of locals, inside lists and maps', () => {
+    const s = scope({
+      'var.tags': GIVEN,
+      'local.a': '${local.b}',
+      'local.b': ['x', { k: '${merge(var.tags, {})}' }],
+      'local.c': ['x', { k: '${local.d}' }],
+      'local.d': 'plain',
+    })
+    expect(readsGiven('${local.a}', s)).toBe(true)
+    expect(readsGiven('${local.c}', s)).toBe(false)
+  })
+
+  it('reads a variable that is marked, whatever it holds', () => {
+    const s = scope({
+      'var.tags': { environment: 'production' },
+      [argumentGiven('tags')]: true,
+      'local.t': '${var.tags}',
+    })
+    expect(readsGiven('${local.t}', s)).toBe(true)
+  })
+
+  it('reads each.* where the element is marked, unless told otherwise', () => {
+    const marked = scope({ [ELEMENT_GIVEN]: true, 'local.e': '${each.key}' })
+    expect(readsGiven('${each.value.a}', marked)).toBe(true)
+    expect(readsGiven('${local.e}', marked)).toBe(true)
+    expect(readsGiven('${local.e}', marked, false)).toBe(false)
+    const plain = scope({ 'local.e': '${each.key}' })
+    expect(readsGiven('${local.e}', plain)).toBe(false)
+    expect(readsGiven('${local.e}', plain, true)).toBe(true)
+  })
+
+  it('takes the element as marked whatever the mark holds, and not where it is false', () => {
+    // A resource marks its own element with the element as it is without
+    // what the module was given (`normalize.ts`).
+    const withElement = scope({
+      [ELEMENT_GIVEN]: { key: 'a', value: 'x' },
+    })
+    expect(readsGiven('${each.key}', withElement)).toBe(true)
+    expect(readsGiven('${each.key}', scope({ [ELEMENT_GIVEN]: false }))).toBe(
+      false,
+    )
+  })
+
+  it('does not walk what a variable holds: a long list of plain texts is a no', () => {
+    const s = scope({ 'var.list': Array.from({ length: 6_000 }, () => 'x') })
+    expect(readsGiven('${var.list}', s)).toBe(false)
+  })
+
+  it('keeps its answers apart from those of readsOutside', () => {
+    const s = scope({
+      'var.tags': GIVEN,
+      'local.t': '${var.tags}',
+      'var.own': 'x',
+      [argumentFromOutside('own')]: true,
+      'local.o': '${var.own}',
+    })
+    expect(readsOutside('${local.t}', s)).toBe(false)
+    expect(readsGiven('${local.t}', s)).toBe(true)
+    expect(readsOutside('${local.o}', s)).toBe(true)
+    expect(readsGiven('${local.o}', s)).toBe(false)
+    // And asked again, in the other order.
+    expect(readsGiven('${local.t}', s)).toBe(true)
+    expect(readsOutside('${local.t}', s)).toBe(false)
+  })
+
+  it('answers for locals in a circle', () => {
+    const none = scope({ 'local.a': '${local.b}', 'local.b': '${local.a}' })
+    expect(readsGiven('${local.a}', none)).toBe(false)
+    const one = scope({
+      'var.tags': GIVEN,
+      'local.a': '${local.b}',
+      'local.b': ['${local.a}', '${var.tags}'],
+    })
+    expect(readsGiven('${local.a}', one)).toBe(true)
+    expect(readsGiven('${local.b}', one)).toBe(true)
   })
 })

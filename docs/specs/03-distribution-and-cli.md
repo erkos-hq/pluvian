@@ -123,7 +123,11 @@ A root entry may also be an object that **declares its environment**, so
 
 A declared `environment` **overrides** any `environment` tag on resources
 in that root. Folder names are arbitrary; only the mapped value must be a
-valid `Environment`.
+valid `Environment`. Since 2.9.0 that is `development`, `staging` or
+`production`, or one of the short names that `init` knows (`dev`,
+`sandbox`, `stg`, `stage`, `prd`, `prod`), in any letter case. Any other
+text is refused (`ConfigInvalid`, exit 2): up to 2.8.2 it was taken, and
+no rule with `.environment()` applied to that root.
 
 **`pluvian init`'s mapping is only a best-effort guess — review and edit it
 by hand.** It infers the environment from recognizable folder names

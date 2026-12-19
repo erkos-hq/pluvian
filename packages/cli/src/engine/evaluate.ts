@@ -23,6 +23,7 @@ import {
   address,
   displayAddress,
   providerSource,
+  tagField,
 } from '../hcl/model'
 import {
   buildGraph,
@@ -48,6 +49,11 @@ import {
 } from './ranges'
 import { CHILD_SCOPES, PROJECT_KINDS } from './scope'
 import { Effect, AwsResource, Port, Cidr } from '../vocabulary'
+import {
+  ENVIRONMENT_NAMES,
+  environmentNamed,
+  oneOf,
+} from '../vocabulary/environment-names'
 
 export interface Violation {
   readonly ruleId: string
@@ -442,25 +448,68 @@ function inScope(
 }
 
 /**
- * Environment scoping is a filter, not a check: an env-scoped rule applies
- * only to resources whose `environment` tag resolves to that environment.
- * A resource with an absent/unresolved environment is skipped (fail-open) —
- * pair env-scoped rules with a `mustHaveTags(Environment)` rule so every
- * resource is forced to declare its environment (defense in depth, doc 04).
+ * Whether a rule applies to a resource, by one of its scope methods: it does,
+ * it does not, or pluvian does not know, and then why.
  */
-function environmentMatches(rule: Rule, r: NormalizedResource): boolean {
-  if (!rule.environment) return true
-  return (
-    r.environment?.kind === 'literal' &&
-    r.environment.value === rule.environment
+type Applies =
+  | { readonly kind: 'yes' }
+  | { readonly kind: 'no' }
+  | { readonly kind: 'notKnown'; readonly why: string }
+
+const YES: Applies = { kind: 'yes' }
+const NO: Applies = { kind: 'no' }
+
+/** `: var.x has no value in the project`, where pluvian knows why. */
+const andWhy = (v: NormalizedValue): string => {
+  const because = becauseOf(v)
+  return because === undefined ? '' : `: ${because}`
+}
+
+/** A text from the repository in a finding: its start, quoted. */
+const MAX_SHOWN = 40
+const shown = (text: string): string =>
+  JSON.stringify(
+    text.length > MAX_SHOWN ? `${text.slice(0, MAX_SHOWN)}…` : text,
   )
+
+/**
+ * Environment scoping: an env-scoped rule applies to resources whose
+ * environment is that one. The environment is what the root has in
+ * `pluvian.json`, else what the `environment` tag says, read by name
+ * (`environmentNamed`: `Production` and `prod` are production). A resource
+ * with no such tag, with one whose value is not known, or with one that names
+ * none of pluvian's environments (`qa`) may be in the rule's environment: not
+ * known, which `evaluate` reports where the rule would not hold.
+ */
+function environmentApplies(rule: Rule, r: NormalizedResource): Applies {
+  if (!rule.environment) return YES
+  const tag = tagField(r.type) === 'labels' ? 'label' : 'tag'
+  const e = r.environment
+  if (!e)
+    return {
+      kind: 'notKnown',
+      why: `no environment ${tag}, and pluvian.json gives this root no environment`,
+    }
+  if (e.kind !== 'literal')
+    return {
+      kind: 'notKnown',
+      why: `the environment ${tag} is not known${andWhy(e)}`,
+    }
+  const named = environmentNamed(String(e.value))
+  if (named === undefined)
+    return {
+      kind: 'notKnown',
+      why: `the environment ${tag} says ${shown(String(e.value))}, which names none of ${ENVIRONMENT_NAMES.join(', ')}`,
+    }
+  return named === rule.environment ? YES : NO
 }
 
 /**
- * Provider-alias scoping is a fail-open filter (like environment scoping): a
- * `.providerAlias(X)` rule applies only to resources pinned to alias X. A
- * resource on the default provider (no `provider` arg → undefined alias) is
- * skipped by an alias-scoped rule; an un-scoped rule applies to all.
+ * Provider-alias scoping is a filter: a `.providerAlias(X)` rule applies only
+ * to resources pinned to alias X. A resource on the default provider (no
+ * `provider` arg → undefined alias) is skipped by an alias-scoped rule; an
+ * un-scoped rule applies to all. The alias is written on the resource, so it
+ * is always known.
  */
 function providerAliasMatches(rule: Rule, r: NormalizedResource): boolean {
   if (!rule.providerAlias) return true
@@ -468,18 +517,98 @@ function providerAliasMatches(rule: Rule, r: NormalizedResource): boolean {
 }
 
 /**
- * Region scoping is a fail-open filter: a `.region(X, Y)` rule applies only
- * to resources in those regions. A resource whose region is unknown is
- * skipped (NOT flagged) — pairing with `denyNonApprovedRegion` handles the
- * "unknown region" case via could-not-evaluate. This filter alone doesn't
- * flag; it just narrows the scope.
+ * Region scoping: a `.region(X, Y)` rule applies to resources in those
+ * regions. The region is the one of the resource's provider block. Where that
+ * block gives none, or one that pluvian cannot work out, the resource may be
+ * in the rule's regions: not known, which `evaluate` reports where the rule
+ * would not hold.
  */
-function regionMatches(rule: Rule, r: NormalizedResource): boolean {
-  if (!rule.regions || rule.regions.length === 0) return true
-  return (
-    r.providerRegion?.kind === 'literal' &&
-    rule.regions.includes(r.providerRegion.value as string)
-  )
+function regionApplies(rule: Rule, r: NormalizedResource): Applies {
+  if (!rule.regions || rule.regions.length === 0) return YES
+  const region = r.providerRegion
+  if (!region)
+    return {
+      kind: 'notKnown',
+      why: 'no provider block gives this resource a region',
+    }
+  if (region.kind !== 'literal')
+    return {
+      kind: 'notKnown',
+      why: `the region of the provider is not known${andWhy(region)}`,
+    }
+  return rule.regions.includes(String(region.value)) ? YES : NO
+}
+
+/**
+ * What a rule's scope methods say of a resource: the rule applies, it does
+ * not, or that is not known. Not known only where nothing says that it does
+ * not apply: a resource in another region is left out, whatever its
+ * environment.
+ */
+type RuleScope = 'applies' | 'leftOut' | ScopeNotKnown
+
+/** Whether the rule applies is not known. */
+interface ScopeNotKnown {
+  /** `environment is not known`: a tool can match on it. */
+  readonly reason: string
+  /** Why it is not known, and when the rule applies. */
+  readonly why: string
+  readonly when: string
+}
+
+function scopeOf(rule: Rule, r: NormalizedResource): RuleScope {
+  if (!providerAliasMatches(rule, r)) return 'leftOut'
+  // Most rules have no scope: nothing to ask, for each resource.
+  if (!rule.environment && !rule.regions?.length) return 'applies'
+  const environment = environmentApplies(rule, r)
+  const region = regionApplies(rule, r)
+  if (environment.kind === 'no' || region.kind === 'no') return 'leftOut'
+  const open = [
+    ...(environment.kind === 'notKnown'
+      ? [
+          {
+            name: 'environment',
+            why: environment.why,
+            when: String(rule.environment),
+          },
+        ]
+      : []),
+    ...(region.kind === 'notKnown'
+      ? [
+          {
+            name: 'region',
+            why: region.why,
+            when: `in ${oneOf(rule.regions ?? [])}`,
+          },
+        ]
+      : []),
+  ]
+  if (open.length === 0) return 'applies'
+  const names = open.map((a) => a.name)
+  return {
+    reason: `${names.join(' and ')} ${names.length > 1 ? 'are' : 'is'} not known`,
+    why: open.map((a) => a.why).join('; '),
+    when: `If it is ${open.map((a) => a.when).join(' and ')}`,
+  }
+}
+
+/**
+ * The outcome of a condition on a resource that the rule may apply to
+ * (`scopeOf`). Where the condition holds, it holds whether the rule applies or
+ * not: a pass. Where it would be a violation, pluvian cannot say that it is
+ * one: could not be evaluated, with what the rule would report. A condition
+ * that cannot be evaluated anyway keeps its own finding.
+ */
+function ifItApplies(
+  scope: ScopeNotKnown,
+  outcome: ConditionOutcome,
+): ConditionOutcome {
+  if (outcome.kind !== 'violation') return outcome
+  return {
+    kind: 'cannotEvaluate',
+    reason: scope.reason,
+    detail: `${scope.why}. ${scope.when}: ${outcome.detail}`,
+  }
 }
 
 /** A number that is known, also one written as a text. */
@@ -2622,8 +2751,9 @@ function evalDenyNonApprovedRegion(
       kind: 'cannotEvaluate',
       reason:
         'provider region is an unresolvable reference — cannot determine residency',
+      detail: becauseOf(r.providerRegion),
     }
-  const region = r.providerRegion.value as string
+  const region = String(r.providerRegion.value)
   if (c.regions.includes(region)) return { kind: 'pass' }
   return {
     kind: 'violation',
@@ -2921,9 +3051,8 @@ export function evaluate(
 
   for (const rule of rules) {
     for (const resource of resources) {
-      if (!environmentMatches(rule, resource)) continue
-      if (!providerAliasMatches(rule, resource)) continue
-      if (!regionMatches(rule, resource)) continue
+      const scope = scopeOf(rule, resource)
+      if (scope === 'leftOut') continue
       for (const condition of rule.conditions) {
         // Conditions on outputs, variables and locals, settings, module calls
         // and the project are evaluated in passes of their own — skip them
@@ -2938,7 +3067,12 @@ export function evaluate(
         if (!inScope(condition, rule.target, resource)) continue
 
         const outcome = evalCondition(condition, resource, ctx)
-        record(rule, displayAddress(resource), resource, outcome)
+        record(
+          rule,
+          displayAddress(resource),
+          resource,
+          scope === 'applies' ? outcome : ifItApplies(scope, outcome),
+        )
       }
     }
   }

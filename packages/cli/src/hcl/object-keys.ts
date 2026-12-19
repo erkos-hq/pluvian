@@ -18,10 +18,12 @@
 import { codeMask } from './code-mask'
 
 /** A key the object sets: `key` as HCL reads it, `raw` as written (between
- *  its quotes, for a quoted key). */
+ *  its quotes, for a quoted key), and `value`, the text of its value as
+ *  written, with its comments blanked. */
 export interface ObjectKey {
   readonly key: string
   readonly raw: string
+  readonly value: string
 }
 
 export interface ObjectKeys {
@@ -33,10 +35,13 @@ export interface ObjectKeys {
   readonly unknown: readonly string[]
 }
 
+/** A key as `readKey` reads it: its value ends where its entry does. */
+type KeyRead = Omit<ObjectKey, 'value'>
+
 /** What an entry's key is: read, or not known (with the text it starts
  *  with). */
 type Entry =
-  | { readonly kind: 'key'; readonly key: ObjectKey; readonly end: number }
+  | { readonly kind: 'key'; readonly key: KeyRead; readonly end: number }
   | { readonly kind: 'unknown'; readonly prefix: string }
 
 const UNKNOWN: Entry = { kind: 'unknown', prefix: '' }
@@ -82,14 +87,23 @@ export function objectKeys(text: string): ObjectKeys | null {
   let depth = 0 // brackets opened inside the object
   let atEntry = true // where an entry, and so its key, starts
   let first = true
+  // The key whose value is being read, and where that value starts.
+  let reading: { readonly key: KeyRead; readonly from: number } | null = null
+  const endEntry = (at: number): void => {
+    if (reading === null) return
+    keys.push({ ...reading.key, value: code.slice(reading.from, at).trim() })
+    reading = null
+  }
   let i = open + 1
   while (i < mask.length) {
     const c = mask[i]!
     if (depth === 0) {
       if (c === '}') {
+        endEntry(i)
         return mask.slice(i + 1).trim() === '' ? { keys, unknown } : null
       }
       if (c === ',' || c === '\n') {
+        endEntry(i)
         atEntry = true // HCL ends an entry at a comma or a line's end
         i++
         continue
@@ -102,7 +116,7 @@ export function objectKeys(text: string): ObjectKeys | null {
         if (entry.kind === 'unknown') {
           unknown.push(entry.prefix) // the rest of the entry is read as a value
         } else {
-          keys.push(entry.key)
+          reading = { key: entry.key, from: entry.end }
           i = entry.end
         }
         atEntry = false
@@ -137,7 +151,7 @@ export function objectKeys(text: string): ObjectKeys | null {
  *  read when it is an identifier or a quoted string with no template;
  *  unknown otherwise, with the text a template key starts with. */
 function readKey(code: string, mask: string, at: number): Entry {
-  let key: ObjectKey | null
+  let key: KeyRead | null
   let prefix = ''
   let i: number
   if (mask[at] === '"') {
@@ -182,6 +196,20 @@ function readKey(code: string, mask: string, at: number): Entry {
  */
 function knownPrefix(lead: string): string {
   return (ASCII_LEAD.exec(lead)?.[0] ?? '').slice(0, -1)
+}
+
+/**
+ * What is known of a key that hcl2json gives for an object that is a value by
+ * itself (`tags = { … }`): null when the key is all there, else the text that
+ * it starts with, as `ObjectKeys.unknown` has it (`(var.k)` and `"${var.k}"`:
+ * none, `"k8s/${var.k}"`: `k8s`). hcl2json gives such a key with its escapes
+ * decoded and its templates as written, `$${` and `%%{` too.
+ */
+export function templateKeyPrefix(key: string): string | null {
+  if (!key.includes('{')) return null
+  // A backslash in the key is one of the key, not the start of an escape.
+  const read = decodeHclString(key.replace(/\\/g, '\\\\'))
+  return read?.whole === false ? knownPrefix(read.text) : null
 }
 
 /**

@@ -2,10 +2,17 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { Result, ok, err } from '../result/result'
 import { EngineError } from '../result/errors'
+import {
+  ENVIRONMENT_NAMES,
+  ENVIRONMENT_SHORT_NAMES,
+  environmentNamed,
+  oneOf,
+} from '../vocabulary/environment-names'
 
 /**
  * A Terraform root: a bare path, or a path with a declared `environment`
  * so `.environment(X)` rule scoping is folder-driven (not tag-dependent).
+ * The environment is a name that `environmentNamed` knows.
  */
 export type TerraformRoot =
   string | { readonly path: string; readonly environment?: string }
@@ -69,8 +76,21 @@ function configProblems(parsed: unknown): string[] {
     problems.push(
       `"terraform" must be a path, a { "path", "environment" } object, or a non-empty list of those, got ${typeName(terraform)}`,
     )
+  // A text that names no environment would leave every rule with
+  // `.environment()` not knowing whether it applies to the root.
+  else if (![terraform].flat().every(namesEnvironment))
+    problems.push(
+      `the "environment" of a root in "terraform" must be ${oneOf(ENVIRONMENT_NAMES)} (or ${ENVIRONMENT_SHORT_NAMES.join(', ')}), in any letter case`,
+    )
   return problems
 }
+
+/** Whether a root has no environment, or one that pluvian has a name for. */
+const namesEnvironment = (root: unknown): boolean =>
+  !isObject(root) ||
+  root.environment === undefined ||
+  (typeof root.environment === 'string' &&
+    environmentNamed(root.environment) !== undefined)
 
 /**
  * The text of a regular file. Throws for anything else: a device may have no end,

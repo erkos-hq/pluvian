@@ -1070,7 +1070,13 @@ own-the-WASM future mitigation.
     list or through two modules, is also read with the module's own `base`, and
     can close a port. Fix: mark the argument, as `argumentFromOutside` does, and
     read it strictly. Making it unknown for every rule was tried: it loses
-    violations of the corpus, which are right only by luck.
+    violations of the corpus, which are right only by luck. Since 2.9.0 the
+    argument is marked (`argumentGiven` and `readsGiven`, `outside.ts`) with
+    what it is without such a text, and a module has a second scope made of
+    the marks (`withoutGiven`, `without-given.ts`). What says which
+    environment or region a resource is in is worked out in that scope too,
+    so it does not go by a name that the module in the middle made. The rules
+    do not read it yet: the value that a call binds is as it was.
 - **Literal-name association by cloud identifier** — OPEN. The literal link
   (`bucket = "data"` → `aws_s3_bucket.data`) compares the literal with the
   parent's Terraform LABEL. Comparing it with the parent's identifier
@@ -2217,6 +2223,42 @@ How to read them on `main`:
     same rule written as one resource for each source.
   - **The limit is fixed** — OPEN, INFO. A rule cannot say that a /16 is too
     wide for it, or that a /4 is fine.
+- ✅ **A rule for one environment or region left out what it could not place**
+  — DONE (2.9.0; `scopeOf` in `engine/evaluate.ts`, `environmentOf` in
+  `hcl/normalize.ts`). A **silent false pass** (pre-existing): a rule with
+  `.environment()` or `.region()` left out a resource whose environment or
+  region pluvian could not tell, and the report did not mention it. The rule
+  is evaluated on such a resource now: a pass where it holds, and
+  could-not-evaluate where it would be a violation, with what the rule would
+  report. More is read, too: tags given as a reference or a `merge`, the key
+  `environment` in any letter case, the names `prod`, `stg`, `dev` and the
+  like, and a provider region given by a local or a variable. A provider
+  region is kept for each provider, and `pluvian.json` refuses an
+  `environment` that is no name of one. Left:
+  - **Tags that the call of a module gives as an expression** — OPEN, INFO
+    (precision). `tags = merge(local.c, { Name = "db" })` in a `module` block
+    is not known in the module, unless the expression writes `environment`
+    itself after the names in it: its names are the caller's, and the
+    module's scope has other ones (see "Compound module-call arguments in the
+    caller's scope" above). A value that is an expression in a map that the
+    call writes is not known where pluvian does not work it out, also in a
+    module that the module passes the map on to. A tag that such a
+    `merge(...)` writes is read one module deep only. And one value that the
+    call gives as an expression, used in the module as the value of the tag
+    (`environment = var.env`) or as the region of a provider block, is not
+    known, where pluvian could know it if it read the expression in the
+    caller's scope.
+  - **A key that is an expression counts by the text that it starts with** —
+    OPEN, INFO (precision). `"${var.k}-owner"` can never be `environment`, and
+    is still taken as a key that can be, so the environment is not known
+    beside it. A key that starts with other text is not taken so:
+    `"kubernetes.io/${var.k}"`.
+  - **Only the key `environment` is read** — OPEN, INFO. A project that says
+    the environment under `env` or `stage` gets could-not-evaluate, and the
+    mapping in `pluvian.json` is the way out. A rule cannot name another key.
+  - **The other passes do not look at the scope methods** — OPEN, INFO. A rule
+    on outputs, variables, locals, `terraform` blocks or module calls applies
+    whatever `.environment()` or `.region()` says, as `requireResource` does.
 - ✅ **`aws_security_group_rule` with a list variable for `cidr_blocks` has no
   sources** — DONE (2.5.1, with "All traffic" above). A silent false pass:
   `cidr_blocks = var.cidrs` passed, whatever the variable had. The rule is now

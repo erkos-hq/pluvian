@@ -48,8 +48,12 @@ import {
   elementIn,
   expandForEach,
   providerDefaults,
+  providerBlocks,
   mergeProviderDefaults,
+  givenProviderDefaults,
   providerRegions,
+  givenProviderRegions,
+  providerNamed,
   mergeProviderRegions,
   buildDataPolicies,
   buildGcpPolicies,
@@ -529,7 +533,7 @@ async function followModules(
    * `followModules` so deep modules see the full inherited chain.
    */
   inheritedPd?: ProviderDefaults,
-  /** Inherited provider alias→region map (from enclosing dirs). A child
+  /** Inherited regions of the provider configurations (from enclosing dirs). A child
    *  module with no provider block of its own inherits the root's regions
    *  (Terraform provider inheritance); a child's own provider blocks merge
    *  in (child's aliases override). Threaded to `normalize` and the recursive
@@ -662,12 +666,19 @@ async function followModules(
           // Provider defaults for this module dir, merged with the inherited
           // chain: the child's own provider blocks (resolved against the
           // child's scope) override the inherited defaults on key conflicts.
-          const childPd = mergeProviderDefaults(
-            inheritedPd,
-            providerDefaults(
-              parsedModule.value.map((f) => f.parsed),
-              moduleScope,
+          // Tags that are read part by part are kept by configuration, as the
+          // regions below: a block of the child replaces the caller's of that
+          // name, and a configuration that the call gives (`providers`) has
+          // the caller's reading.
+          const childRoots = parsedModule.value.map((f) => f.parsed)
+          const childPd = givenProviderDefaults(
+            mergeProviderDefaults(
+              inheritedPd,
+              providerDefaults(childRoots, moduleScope),
+              providerBlocks(childRoots),
             ),
+            inheritedPd,
+            block.providers,
           )
           // Provider-alias remap from the module call's `providers = { aws =
           // aws.dr }` map: child provider name → parent alias. Applied to the
@@ -683,19 +694,26 @@ async function followModules(
               pm as Record<string, unknown>,
             )) {
               if (typeof ref === 'string') {
-                const s = ref.replace(/^\$\{|\}$/g, '').trim()
+                const s = providerNamed(ref)
                 const dot = s.indexOf('.')
                 if (dot !== -1)
                   providerAliasRemap.set(childName, s.slice(dot + 1))
               }
             }
           }
-          // Provider regions: merge the child dir's own provider blocks with
-          // the inherited chain (child's aliases override parent's). Threaded
-          // to `normalize` so a resource's `providerRegion` resolves.
-          const childRegions = mergeProviderRegions(
+          // Provider regions: the child dir's own provider blocks over the
+          // inherited chain (child's aliases override parent's), and for each
+          // configuration that the call gives the module (`providers`, read
+          // whole here, at every depth) the region of the caller's. Threaded
+          // to `normalize` so a resource's `providerRegion` resolves. The
+          // remap above is for `.providerAlias()` alone, and is as it was.
+          const childRegions = givenProviderRegions(
+            mergeProviderRegions(
+              inheritedRegions,
+              providerRegions(childRoots, moduleScope),
+            ),
             inheritedRegions,
-            providerRegions(parsedModule.value.map((f) => f.parsed)),
+            block.providers,
           )
           // Per-instance trace. for_each expansions append `[key]`. An
           // `unkeyed` element (no for_each, or an unresolvable one: one
@@ -896,10 +914,10 @@ export async function parseTf(
   // direct resource inherits them, and they're threaded into followed modules
   // (a child with no provider block inherits the root's defaults).
   const pd = providerDefaults(roots, scope)
-  // Provider alias→region map for this root dir — threaded to `normalize`
+  // The regions of the provider configurations of this root dir — threaded to `normalize`
   // (for providerRegion on resources) and into `followModules` (children
   // inherit the root's regions for GDPR/LGPD residency rules).
-  const regions = providerRegions(roots)
+  const regions = providerRegions(roots, scope)
   const rootRel = toPosix(path.relative(projectRoot, dir))
 
   // Follow local module calls FIRST. A root resource may consume a child

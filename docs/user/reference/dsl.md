@@ -277,7 +277,7 @@ Write the names as Terraform has them: `azurerm`, not `azure`; `google`, not `gc
 | ----------------------------------- | ----------------------------------------------------------- |
 | `.denyNonApprovedRegion(r1, r2, …)` | The resource's provider region is not in the approved list. |
 
-Unknown region → could-not-evaluate.
+Unknown region → could-not-evaluate. The region is the one of the resource's provider block; a reference there is worked out from a local, the default of a variable or a `.tfvars` file, and one with no value in the project is not known ([where the region comes from](../how-to/scope-to-environment.md#where-the-region-comes-from)).
 
 ### Project-level presence
 
@@ -291,11 +291,25 @@ Pair with `.allResources()`. The finding carries a synthetic `<project>:0` locat
 
 A rule with no scope applies to every matching resource. The three filters (independent, AND-combined):
 
-- `.environment(Environment.Production)` — the resource's environment (tag/label OR root-folder mapping).
+- `.environment(Environment.Production)` — the resource's environment (tag/label OR root-folder mapping). The key of the tag is `environment` in any letter case, and the value is read by [name](../how-to/scope-to-environment.md#the-names-of-an-environment): `Production`, `prod` and `prd` are production.
 - `.providerAlias('dr')` — the resource's `provider = aws.dr` alias (module `providers =` maps followed).
-- `.region('eu-west-1', …)` — the provider block's region.
+- `.region('eu-west-1', …)` — the region of the resource's provider block, also where a local or a variable gives it.
 
-A resource that a filter leaves out is not evaluated for that rule, and that includes one whose environment or region is not known. See [how to scope](../how-to/scope-to-environment.md).
+A resource that a filter leaves out is not evaluated for that rule: one on another provider alias, and one whose environment or region is known to be another.
+
+A resource whose environment or region is **not known** may be one that the rule is for. Since 2.9.0 the rule is evaluated on it:
+
+| The rule on that resource  | In the report                                                                                                                    |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| holds                      | A pass: it holds whatever the environment or region is.                                                                          |
+| would be a violation       | Could-not-evaluate, with the reason `environment is not known`, `region is not known` or `environment and region are not known`. |
+| cannot be evaluated anyway | Could-not-evaluate, with the reason of the condition.                                                                            |
+
+The line below the finding says why it is not known, and what the rule would report: `no environment tag, and pluvian.json gives this root no environment. If it is production: must be true: storage_encrypted`. `.onCouldNotEvaluate()` and an ignore comment work on it as on any could-not-evaluate finding. Up to 2.8.2 such a resource was left out, and the report did not mention it.
+
+The scope methods count for the conditions on resources. A rule on outputs, variables, locals, `terraform` blocks or module calls, and one with `.requireResource()`, does not look at them.
+
+See [how to scope](../how-to/scope-to-environment.md).
 
 ## Effects
 

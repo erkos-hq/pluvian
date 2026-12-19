@@ -216,12 +216,13 @@ export interface NormalizedResource {
    */
   readonly providerAlias?: string
   /**
-   * The provider's region for this resource (resolved from the `provider {}`
-   * block matching the resource's alias, or the default provider). Used for
-   * GDPR/LGPD data-residency rules (`.region(...)` scoping +
-   * `denyNonApprovedRegion`). Absent when the provider block declares no
-   * region (the resource's region is then unknown — degrades to
-   * could-not-evaluate for residency rules).
+   * The provider's region for this resource: that of the `provider {}` block
+   * of the resource's own provider (`aws`, `google`) with the resource's
+   * alias, or of the default one. Used for GDPR/LGPD data-residency rules
+   * (`.region(...)` scoping + `denyNonApprovedRegion`). A reference is worked
+   * out as any value is, and is `unresolved` where it has no value in the
+   * project. Absent when no such block declares a region. In both cases the
+   * region is not known, which those rules report as could-not-evaluate.
    */
   readonly providerRegion?: NormalizedValue
   /**
@@ -265,7 +266,16 @@ export interface NormalizedResource {
    *  verdict. Distinct from `blocks` (definite presence) and absence (no
    *  entry in either list). */
   readonly conditionalBlocks?: string[]
-  /** Resolved value of the `environment` tag, if present — used for rule scoping. */
+  /**
+   * What says which environment the resource is in, used for rule scoping
+   * (`.environment(X)`): the environment that `pluvian.json` gives the root,
+   * else the value of the `environment` tag (the key in any letter case, also
+   * through a reference or a `merge`) among the provider's `default_tags` and
+   * the tags of the resource, which replace those. The text is as written
+   * (`Prod`): the evaluator reads the name. `unresolved` where the tag is
+   * there with a value that is not known, and where the tags of the resource
+   * are not known, so that it may be there; absent where there is no such tag.
+   */
   readonly environment?: NormalizedValue
   /** Parsed IAM `policy` document, if the resource has one. */
   readonly policy?: PolicyInfo
@@ -452,3 +462,13 @@ export const address = (r: NormalizedResource): string => `${r.type}.${r.name}`
  */
 export const displayAddress = (r: NormalizedResource): string =>
   r.instanceKey !== undefined ? `${address(r)}[${r.instanceKey}]` : address(r)
+
+/**
+ * The tag/map field a resource uses to carry its taxonomy: GCP resources
+ * expose `labels`; AWS and Azure use `tags`. Used by tagsOf/environmentOf so
+ * a GCP resource's labels feed `mustHaveTags` and environment scoping the same
+ * way an AWS `tags` map does, and by the evaluator for the word in a finding
+ * (`label` or `tag`).
+ */
+export const tagField = (type: string): string =>
+  type.startsWith('google_') ? 'labels' : 'tags'

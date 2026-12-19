@@ -17,6 +17,26 @@
  * module reads those marks, as it reads `argumentVerdict` (`unwritten.ts`).
  * A resource with a `for_each` sets `ELEMENT_FROM_OUTSIDE` again for its own
  * elements (`normalize.ts`).
+ *
+ * The same walk answers a second question (`readsGiven`): whether a value
+ * reads a text that the call of this module gave. A call can give a variable
+ * a text that the caller does not work out. The names in it are the caller's,
+ * and the module can have a variable or a local of the same name: what the
+ * module works out with such a text is not what Terraform gives (ROADMAP,
+ * "Compound module-call arguments in the caller's scope"). A variable holds
+ * such a text where its value has an expression (`holdsExpression`): a
+ * default and a `.tfvars` file have none. The module can pass it on to a
+ * module that it calls, and the value that this one gets can look written.
+ * So `bindCallArguments` marks each argument whose text reads one
+ * (`argumentGiven`, and `ELEMENT_GIVEN` for `each.*`), with the argument as
+ * it is without such a text (`without-given.ts`). What says which environment
+ * or region a resource is in reads the marks (`normalize.ts`): a rule that
+ * goes by one must not go by a name that pluvian made up.
+ *
+ * This walk says yes for a whole variable, where one part of it is such a
+ * text. So a yes is no more than a reason to look: the value is then worked
+ * out without what was given (`withoutGiven`), which says whether the part
+ * that is read is one.
  */
 import type { Scope } from './normalize'
 import { ROOT_SCOPE } from './unwritten'
@@ -34,6 +54,57 @@ export const argumentFromOutside = (name: string): string =>
  */
 export const ELEMENT_FROM_OUTSIDE = 'pluvian:outside:each'
 
+/**
+ * Scope key: the caller's argument bound to `var.<name>` reads a text that
+ * the caller itself was given, so what the variable holds was worked out with
+ * the caller's names. Set where it does, to the argument as it is bound
+ * without what the caller was given (`bindCallArguments`), worked out when it
+ * is first read (`Later`, `without-given.ts`): a text in it with an
+ * expression is not known, and no name in it is one of the module that reads
+ * it.
+ */
+export const argumentGiven = (name: string): string =>
+  `pluvian:given:var.${name}`
+
+/**
+ * Scope key: the `for_each` that sets `each.*` reads such a text. Of a module
+ * call it is `true`: the module has no use for the element itself. A resource
+ * sets it for its own elements (`normalize.ts`): `false`, or the element as
+ * it is without what the module was given, for later.
+ */
+export const ELEMENT_GIVEN = 'pluvian:given:each'
+
+/** Whether a scope's `each.*` is marked, whatever the mark holds. */
+const elementGiven = (scope: Scope): boolean => {
+  const mark = scope.get(ELEMENT_GIVEN)
+  return mark !== undefined && mark !== false
+}
+
+/**
+ * What `holdsExpression` found in a list or a map. The instances of a module
+ * get the same one where the call gives it by a reference.
+ */
+const expressionsHeld = new WeakMap<object, boolean>()
+
+/**
+ * Whether a value holds an expression, at any depth, in a text or in a key. A
+ * variable holds one only where the call of the module gives it one: the
+ * names in it are the caller's. A list or a map is looked through once.
+ */
+export function holdsExpression(value: unknown): boolean {
+  if (typeof value === 'string') return value.includes('${')
+  if (value === null || typeof value !== 'object') return false
+  const had = expressionsHeld.get(value)
+  if (had !== undefined) return had
+  const held = Array.isArray(value)
+    ? value.some(holdsExpression)
+    : Object.entries(value).some(
+        ([key, v]) => key.includes('${') || holdsExpression(v),
+      )
+  expressionsHeld.set(value, held)
+  return held
+}
+
 /** A `var` / `local` / `each` reference inside an expression. */
 const REF = /(?<![\w.])(var|local|each)\.([A-Za-z_][A-Za-z0-9_-]*)/g
 
@@ -44,6 +115,8 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
  * How many steps one question may take — a value costs one when queued and
  * one when visited, so a list of 5,000 elements or more is past it, and each
  * distinct reference in a text costs one — past it, the answer is yes (safe).
+ * A key of a map costs the same where it is read (`readsKeys`): only one
+ * that holds an expression is.
  * A text with `${` or `%{` in it longer than `MAX_TEXT` is not scanned: a
  * yes (plain text names nothing, however long). What one question
  * reads needs no cap of its own: a text is scanned at most once per scope
@@ -67,7 +140,7 @@ const tooLarge = (n: number): boolean => 2 * n >= MAX_STEPS
 
 /**
  * One reference found in a text. A class, so a reference waiting in a walk's
- * queue (`readsOutside`) is told apart from a value: none is one.
+ * queue (`reads`) is told apart from a value: none is one.
  */
 class Ref {
   constructor(
@@ -75,6 +148,8 @@ class Ref {
     readonly key: string,
     /** For a `var`: its `argumentFromOutside` key, built once per text. */
     readonly mark?: string,
+    /** For a `var`: its `argumentGiven` key, the same. */
+    readonly given?: string,
   ) {}
 }
 
@@ -142,21 +217,28 @@ export const TEXTS = 'pluvian:outside:texts'
  */
 interface Memo {
   readonly refs: Texts
-  /** Indexed by what `each.*` means: `[element false, element true]`. */
-  readonly answers: readonly [Map<string, boolean>, Map<string, boolean>]
+  readonly answers: Answers
+  /** The same for `readsGiven`: each question has its own answers. */
+  readonly given: Answers
 }
+/** Indexed by what `each.*` means: `[element false, element true]`. */
+type Answers = readonly [Map<string, boolean>, Map<string, boolean>]
 const memos = new WeakMap<Scope, Memo>()
 
 function memoOf(scope: Scope): Memo {
   let m = memos.get(scope)
   if (m === undefined) {
-    m = { refs: new Map(), answers: [new Map(), new Map()] }
+    m = {
+      refs: new Map(),
+      answers: [new Map(), new Map()],
+      given: [new Map(), new Map()],
+    }
     memos.set(scope, m)
   }
   return m
 }
 
-/** A reference being walked in one question (`readsOutside`). */
+/** A reference being walked in one question (`reads`). */
 interface Frame {
   readonly key: string
   /** The length of the queue before its value was queued. */
@@ -179,6 +261,44 @@ interface Waiting {
 
 /** Followed in a walk, walked to the end, its answer waiting on another's. */
 const WAITING = -1
+
+/** What a walk asks of the variables that a text names (`reads`). */
+interface Asked {
+  /** Its answers among those kept for a scope. */
+  readonly answers: (memo: Memo) => Answers
+  /** Whether a variable is a yes at once. */
+  readonly variable: (r: Ref, scope: Scope, inRoot: boolean) => boolean
+  /** Whether what a variable holds is walked, where it is no yes at once. */
+  readonly walksVariables: boolean
+  /** Whether a key of a map is read, where it has an expression. */
+  readonly readsKeys: boolean
+}
+
+/** A root variable, and a variable of a module that the call marked. */
+const OUTSIDE: Asked = {
+  answers: (memo) => memo.answers,
+  variable: (r, scope, inRoot) =>
+    inRoot || (r.mark !== undefined && scope.get(r.mark) === true),
+  walksVariables: true,
+  // Which branch of a conditional is a resource link is not said by a key.
+  readsKeys: false,
+}
+
+/**
+ * A variable that the call marked, and one that holds an expression. What
+ * another one holds is its default or what the caller worked out: it names
+ * nothing, so it is not walked, however long it is. A key of a map that the
+ * module writes can be such a text too (`{ "${var.e}" = … }`), and it is the
+ * key of an element where the map is a `for_each`.
+ */
+const GIVEN: Asked = {
+  answers: (memo) => memo.given,
+  variable: (r, scope) =>
+    (r.given !== undefined && scope.has(r.given)) ||
+    holdsExpression(scope.get(r.key)),
+  walksVariables: false,
+  readsKeys: true,
+}
 
 /**
  * Whether `v` (text as written, or a list or map of it) reads, through any
@@ -221,8 +341,35 @@ export function readsOutside(
   scope: Scope,
   element: boolean = scope.get(ELEMENT_FROM_OUTSIDE) === true,
 ): boolean {
+  return reads(v, scope, element, OUTSIDE)
+}
+
+/**
+ * Whether `v` reads, through any chain of `local`s, a text that the call of
+ * this module gave (see the module comment): a variable that holds an
+ * expression, one that the call marked (`argumentGiven`), or `each.*` where
+ * the scope is marked so (`ELEMENT_GIVEN`), unless `element` says otherwise.
+ * Never in a root: no call gives its variables a value. The walk is that of
+ * `readsOutside`, and one cut short answers yes here too: then the
+ * environment or the region is not known, where a name could be wrong.
+ */
+export function readsGiven(
+  v: unknown,
+  scope: Scope,
+  element: boolean = elementGiven(scope),
+): boolean {
+  return !scope.has(ROOT_SCOPE) && reads(v, scope, element, GIVEN)
+}
+
+/** The walk of `readsOutside` and of `readsGiven`: `asked` says which. */
+function reads(
+  v: unknown,
+  scope: Scope,
+  element: boolean,
+  asked: Asked,
+): boolean {
   const memo = memoOf(scope)
-  const answers = memo.answers[element ? 1 : 0]
+  const answers = asked.answers(memo)[element ? 1 : 0]
   const inRoot = scope.has(ROOT_SCOPE)
   /**
    * Each reference followed in this walk: its frame's index while being
@@ -288,7 +435,7 @@ export function readsOutside(
         found.set(
           key,
           root === 'var'
-            ? new Ref(root, key, argumentFromOutside(name))
+            ? new Ref(root, key, argumentFromOutside(name), argumentGiven(name))
             : new Ref(root, key),
         )
       }
@@ -370,6 +517,14 @@ export function readsOutside(
         return yes(owner)
       }
       if (!queue(values, owner)) return yes(owner)
+      // Only a map that holds an expression can have one in a key, and that
+      // is looked up once for a map (`holdsExpression`).
+      if (
+        asked.readsKeys &&
+        holdsExpression(x) &&
+        !queue(Object.keys(x).filter(holdsExpression), owner)
+      )
+        return yes(owner)
     } else if (typeof x === 'string') {
       const refs = refsIn(x)
       if (refs === null) return yes(owner)
@@ -386,9 +541,8 @@ export function readsOutside(
           continue
         }
         if (r.root === 'var') {
-          if (inRoot) return yes(owner)
-          if (r.mark !== undefined && scope.get(r.mark) === true)
-            return yes(owner)
+          if (asked.variable(r, scope, inRoot)) return yes(owner)
+          if (!asked.walksVariables) continue
         }
         if (!scope.has(r.key)) continue
         const answer = answers.get(r.key)

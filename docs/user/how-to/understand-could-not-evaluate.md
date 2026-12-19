@@ -23,6 +23,7 @@ pluvian reads HCL statically — no `terraform plan`, no cloud, no state. A rule
 - **A compound expression pluvian doesn't model.** pluvian evaluates common Terraform built-ins (`toset`, `concat`, `flatten`, `merge`, conservative ternaries, single-interpolation string concat) — but not everything. `length(var.x)`, a function call pluvian doesn't recognize, or arithmetic stays unresolved.
 - **A resource-attribute reference.** `member = google_service_account.x.email` — pluvian can't see the apply-time email address.
 - **A registry/remote module.** A `module {}` whose source pluvian can't read locally (`terraform-aws-modules/...`) surfaces its internals as could-not-evaluate under the stable rule id `pluvian.module-following` — never a silent `0 checks`.
+- **A rule for one environment or for some regions, on a resource whose environment or region is not known.** Since 2.9.0 the finding says `environment is not known` or `region is not known`, and the line below it says what the rule would report if it applies ([details](./scope-to-environment.md#when-the-environment-is-not-known)).
 - **A local module whose `source` does not say which folder is used.** The same rule id reports a path with a variable in it (`source = "./${var.name}"`) and a path into a `.terraform` folder, where `terraform init` writes. Write the path of a folder of your project instead.
 
 ## Where the value of a variable comes from
@@ -141,7 +142,7 @@ If pluvian already sees that the resource breaks a condition of the rule, the fi
 It only counts where pluvian tried to evaluate the rule on a resource. So these still do not stop a check:
 
 - **A module that pluvian cannot read,** such as one from the registry. pluvian does not see the resources in it, so a security group in there can open SSH to the internet, and the rule says nothing. The module is in the report as `pluvian.module-following`. Check such a module in its own repository, put a copy of it in yours, or check the plan with another tool.
-- **A resource that the rule's `.environment()`, `.region()` or `.providerAlias()` leaves out.** That includes one whose environment or region pluvian does not know ([how to find them](./scope-to-environment.md#when-the-environment-is-not-known)).
+- **A resource that the rule's `.environment()`, `.region()` or `.providerAlias()` leaves out:** one whose environment or region is known to be another, and one on another provider alias. Since 2.9.0, a resource whose environment or region pluvian does not know is not left out: where the rule would not hold on it, it is could-not-evaluate, and counts here ([how to read it](./scope-to-environment.md#when-the-environment-is-not-known)).
 - **Forms that pluvian does not read yet,** such as the environment variables of a Lambda function given as one value (`variables = var.env`). The [roadmap](../../ROADMAP.md) has them. Since 2.8.1, a list of rules or routes given as one value counts, as in `ingress = var.rules` or `route = local.routes`.
 - **A resource type that the rule does not name,** and one that pluvian does not know (`NOT GOVERNED`).
 

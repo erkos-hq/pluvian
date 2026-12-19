@@ -158,7 +158,8 @@ rule()
   how many findings would stop it.
 - It does not count a module that pluvian cannot read, nor a resource that
   `.environment()`, `.region()` or `.providerAlias()` leaves out. Say so if the user
-  expects it to.
+  expects it to. It does count a resource whose environment or region is not
+  known, where the rule would not hold on it (since 2.9.0).
 - `Effect.Warn` is refused: the finding is in the report anyway.
 
 ## Exceptions — never edit a rule to work around one specific resource

@@ -190,10 +190,58 @@ describe('.onCouldNotEvaluate() — the effect on the finding', () => {
     ])
   })
 
-  // As without it: a filter leaves the resource out, and nothing is reported.
-  it('does not reach a resource whose environment is not known', async () => {
+  // Up to 2.8.2 a filter left such a resource out, and nothing was reported.
+  it('reaches a resource whose environment is not known', async () => {
     const report = await reportOf(
       group('[var.cidr]'),
+      noSsh()
+        .environment(Environment.Production)
+        .onCouldNotEvaluate(Effect.Block),
+    )
+    expect(report.violations).toEqual([])
+    expect(report.passed).toBe(0)
+    // The condition cannot be evaluated anyway: its own finding is kept.
+    expect(report.couldNotEvaluate).toMatchObject([
+      {
+        ruleId: 'rule-1',
+        resource: 'aws_security_group.g',
+        reason: 'ingress port or cidr is an unresolved reference',
+        effect: 'block',
+      },
+    ])
+  })
+
+  it('and one that the rule would report if it applies', async () => {
+    const report = await reportOf(
+      group('["0.0.0.0/0"]'),
+      noSsh()
+        .environment(Environment.Production)
+        .onCouldNotEvaluate(Effect.Block),
+    )
+    expect(report.violations).toEqual([])
+    expect(report.couldNotEvaluate).toMatchObject([
+      {
+        ruleId: 'rule-1',
+        resource: 'aws_security_group.g',
+        reason: 'environment is not known',
+        detail:
+          'no environment tag, and pluvian.json gives this root no environment. If it is production: port 22 open to 0.0.0.0/0',
+        effect: 'block',
+      },
+    ])
+  })
+
+  it('but not one that is known to be in another environment', async () => {
+    const report = await reportOf(
+      `
+      resource "aws_security_group" "g" {
+        tags = { environment = "staging" }
+        ingress {
+          from_port   = 22
+          to_port     = 22
+          cidr_blocks = ["0.0.0.0/0"]
+        }
+      }`,
       noSsh()
         .environment(Environment.Production)
         .onCouldNotEvaluate(Effect.Block),

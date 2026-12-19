@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { objectKeys } from './object-keys'
+import { objectKeys, templateKeyPrefix } from './object-keys'
 
 /** The keys `objectKeys` reads, as HCL names them. */
 const names = (text: string) => {
@@ -11,11 +11,38 @@ describe('objectKeys', () => {
   it('reads the keys of an object, each with its text as written', () => {
     expect(objectKeys('{ a = 1, "b\\tc" = 2 }')).toEqual({
       keys: [
-        { key: 'a', raw: 'a' },
-        { key: 'b\tc', raw: 'b\\tc' },
+        { key: 'a', raw: 'a', value: '1' },
+        { key: 'b\tc', raw: 'b\\tc', value: '2' },
       ],
       unknown: [],
     })
+  })
+
+  it('gives the text of each value, without its comments', () => {
+    const values = (text: string) =>
+      objectKeys(text)?.keys.map((k) => [k.key, k.value])
+    expect(
+      values(`{
+        a = var.x # not this
+        b = "c, d" /* nor this */
+        "e" : merge(local.f, { g = 1 }),
+        h = <<-EOT
+          i = 2
+        EOT
+        j = "\${var.k == "l" ? "m" : "n"}"
+        o = [1,
+          2]
+      }`),
+    ).toEqual([
+      ['a', 'var.x'],
+      ['b', '"c, d"'],
+      ['e', 'merge(local.f, { g = 1 })'],
+      ['h', '<<-EOT\n          i = 2\n        EOT'],
+      ['j', '"\${var.k == "l" ? "m" : "n"}"'],
+      ['o', '[1,\n          2]'],
+    ])
+    expect(values('{ a = 1 }')).toEqual([['a', '1']])
+    expect(values('{ a = }')).toEqual([['a', '']])
   })
 
   it('decodes an eight-digit escape', () => {
@@ -91,5 +118,33 @@ describe('objectKeys', () => {
     ['text after the object', '{ a = 1 }[0]'],
   ])('returns null for %s', (_, text) => {
     expect(objectKeys(text)).toBeNull()
+  })
+})
+
+// The keys here are as hcl2json gives them for an object that is a value by
+// itself: escapes decoded, templates as written.
+describe('templateKeyPrefix', () => {
+  it.each(['team', 'Cost Center', 'a{b}', 'a$${b}', '%%{if x}', ''])(
+    'is null for a key that is all there: %s',
+    (key) => {
+      expect(templateKeyPrefix(key)).toBeNull()
+    },
+  )
+
+  it.each([
+    ['${(var.k)}', ''],
+    ['${var.k}', ''],
+    ['%{if var.k}e%{endif}', ''],
+    ['k8s/${var.k}', 'k8s'],
+    ['Env${var.k}', 'En'],
+    ['a$${b}-${var.k}', 'a${b}'],
+    ['cost_  ${~ var.k}', 'cost'],
+  ])('is the text that a template key starts with: %s', (key, prefix) => {
+    expect(templateKeyPrefix(key)).toBe(prefix)
+  })
+
+  it('takes a backslash for one of the key', () => {
+    expect(templateKeyPrefix('a\\n${var.k}')).toBe('a\\')
+    expect(templateKeyPrefix('a\\q${var.k}')).toBe('a\\')
   })
 })
