@@ -736,10 +736,41 @@ The reasons for each choice are in `docs/DECISIONS.md` (the entries of 2026-12-1
 - Windows was not tested.
 
 **Next resume step (STOP after each step for its gate and PR; each starts with a design that the user answers before any code):**
-1. [Opus] Ask the user the order of the items below. They said yes to items 3 and 4 on 2026-12-17.
-2. [Opus] Nearly the whole internet passes `denyIngress` and `denyEgress` (`docs/ROADMAP.md`, "Nearly the whole internet is not the internet").
-3. [Opus] A resource whose environment or region is not known is reported, not skipped, by a rule with `.environment()` or `.region()` (today by design: `environmentMatches` and `regionMatches` in `src/engine/evaluate.ts`).
+1. ~~[Opus] Ask the user the order of the items below. They said yes to items 3 and 4 on 2026-12-17.~~ (done — the order below, 2026-12-18)
+2. ~~[Opus] Nearly the whole internet passes `denyIngress` and `denyEgress` (`docs/ROADMAP.md`, "Nearly the whole internet is not the internet").~~ (done — #199, released in 2.8.2, 2026-12-18)
+3. ~~[Opus] A resource whose environment or region is not known is reported, not skipped, by a rule with `.environment()` or `.region()` (today by design: `environmentMatches` and `regionMatches` in `src/engine/evaluate.ts`).~~ (done — #201, released in 2.9.0, 2026-12-18)
 4. [Opus] The preset rules get ids of their own (`docs/ROADMAP.md`, "A preset's rule is named by its place in the spec"; the default `rule-N` is in `src/spec/rule.ts`).
 5. [Opus] The other follow-ups that the maintainer's private notes hold, and N+13's steps 2 to 6, unchanged.
+
+Start with `npm run context` from `packages/cli/`.
+
+## Session N+25 — 2026-12-19 — a wide source is the internet, a resource whose environment or region is not known is reported, and 2.8.2 and 2.9.0 released
+
+**Goal:** the first two items of N+24's list, each with a design that the user answered before any code, and one release each.
+
+**Shipped:**
+- **#198 (`1e89f24`):** two user docs said that the ungoverned list holds known types without a rule. It holds the types that pluvian does not know.
+- **#199 (`1479efe`), released as 2.8.2 (#200, `d5b36d4`, tag `v2.8.2`, run 50309001793):** `.denyIngress()` and `.denyEgress()` take a source that holds more public addresses than a /8 of IPv4, or than a /16 of IPv6, for the internet. In a network ACL, the `deny` entries that surely come first are taken off. Code: `packages/cli/src/engine/ranges.ts`, `evalPortCidr` in `src/engine/evaluate.ts`. Tests: `src/engine/ranges.test.ts`, `src/engine/evaluate.widesources.test.ts`, the fixture `tests/integration/fixtures/wide-sources/`.
+- **#201 (`c589754`), released as 2.9.0 (#202, `eae7a41`, tag `v2.9.0`, run 50431804637):** a rule with `.environment()` or `.region()` is evaluated on a resource whose environment or region is not known, and is could-not-evaluate where it would not hold. The environment is read through locals, variables, `merge(...)` and the provider's default tags, in any letter case and by short names; the region is kept per provider configuration. Code: `scopeOf` in `src/engine/evaluate.ts`; `environmentOf`, `providerDefaults` and `providerRegions` in `src/hcl/normalize.ts`; `src/hcl/without-given.ts`; `src/vocabulary/environment-names.ts`. Tests: `src/hcl/environment-of.test.ts`, `src/engine/evaluate.scope.test.ts`, the fixture `tests/integration/fixtures/scope-not-known/`.
+- Both releases: all seven jobs passed, and npm (as `latest`), the VS Code Marketplace and Open VSX serve 2.9.0. Checked on the published 2.9.0: the violating, clean and `scope-not-known` fixtures, a new project against 2.8.2, the re-run on a pin both ways, `update`, and the refusal with `PLUVIAN_NO_REEXEC=1`.
+- **Dogfood:** the same findings on both (455 violations, 2,305 could-not-evaluate); the baseline is recorded on `c589754`.
+
+The reasons for each choice, and what each gate round found, are in `docs/DECISIONS.md` (the entries of 2026-12-18).
+
+**Gotchas:**
+- The presets call neither `.environment()` nor `.region()`, so the dogfood says nothing about a change there. #201 was measured with four rules of its own.
+- 2.9.0 takes longer on very large module setups (22,500 instances: 2.0 s, before 1.0 s).
+- The coverage report marks some functions of `src/hcl/normalize.ts` (`providerDefaults`) as not run, although many tests call them. The numbers move by 0.1 to 0.2 when only a comment moves.
+
+**Deferred / open:**
+- The check in VS Code is still not done, for 2.9.0 now: N+20's steps, and the one of N+22 with an older pin, with `erkos.pluvian-vscode@2.9.0`.
+- #185 and #192 (Renovate) are open and were not looked at.
+- No Terraform binary was used: what Terraform does is taken from its documentation and its source.
+- The OPEN items under the 2.8.2 and 2.9.0 entries of `docs/ROADMAP.md`.
+
+**Next resume step (STOP after each step for its gate and PR; each starts with a design that the user answers before any code):**
+1. [Opus] The first follow-up in the maintainer's private notes (the note that says START HERE), then the second one that it names.
+2. [Opus] The preset rules get ids of their own (N+24's step 4).
+3. [Opus] The other follow-ups that the maintainer's private notes hold, and N+13's steps 2 to 6, unchanged.
 
 Start with `npm run context` from `packages/cli/`.
