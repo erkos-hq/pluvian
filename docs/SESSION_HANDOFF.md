@@ -763,13 +763,44 @@ The reasons for each choice, and what each gate round found, are in `docs/DECISI
 - The coverage report marks some functions of `src/hcl/normalize.ts` (`providerDefaults`) as not run, although many tests call them. The numbers move by 0.1 to 0.2 when only a comment moves.
 
 **Deferred / open:**
-- The check in VS Code is still not done, for 2.9.0 now: N+20's steps, and the one of N+22 with an older pin, with `erkos.pluvian-vscode@2.9.0`.
-- #185 and #192 (Renovate) are open and were not looked at.
+- ~~The check in VS Code is still not done, for 2.9.0 now: N+20's steps, and the one of N+22 with an older pin, with `erkos.pluvian-vscode@2.9.0`.~~ (done by the maintainer, 2026-12-19)
+- ~~#185 and #192 (Renovate) are open and were not looked at.~~ (done — merged as `c91fec1` and `fee7cb4`, 2026-12-19)
 - No Terraform binary was used: what Terraform does is taken from its documentation and its source.
 - The OPEN items under the 2.8.2 and 2.9.0 entries of `docs/ROADMAP.md`.
 
 **Next resume step (STOP after each step for its gate and PR; each starts with a design that the user answers before any code):**
-1. [Opus] The first follow-up in the maintainer's private notes (the note that says START HERE), then the second one that it names.
+1. ~~[Opus] The first follow-up in the maintainer's private notes (the note that says START HERE), then the second one that it names.~~ (done — #204, released in 2.9.1, and #206, released in 2.9.2, 2026-12-20)
+2. [Opus] The preset rules get ids of their own (N+24's step 4).
+3. [Opus] The other follow-ups that the maintainer's private notes hold, and N+13's steps 2 to 6, unchanged.
+
+Start with `npm run context` from `packages/cli/`.
+
+## Session N+26 — 2026-12-20 — names and references are read as Terraform reads them, and 2.9.1 and 2.9.2 released
+
+**Goal:** the first step of N+25's list: two follow-ups, each with a design that the user answered before any code, and one release each.
+
+**Shipped:**
+- **#185 (`c91fec1`), #192 (`fee7cb4`):** Renovate's updates of development packages and of `github/codeql-action`.
+- **#204 (`1d6638e`), released as 2.9.1 (#205, `3405d52`, tag `v2.9.1`, run 50582022292):** the name of a provider configuration is read as Terraform reads it, so `provider = aws . west` is `aws.west`. Code: `withProviderNames` in `packages/cli/src/hcl/provider-names.ts`. Fixture `provider-names`.
+- **#206 (`bfb3e7c`), released as 2.9.2 (#207, `81a1423`, tag `v2.9.2`, run 50633501508):** a reference is read as Terraform reads it, so `aws_subnet . a . id`, `resource.aws_subnet.a.id` and `(aws_subnet.a.id)` are `aws_subnet.a.id`. Code: `withPlainReferences` in `packages/cli/src/hcl/references.ts`, called from `parseFile`, with `codeInTemplate` in `code-mask.ts`. Fixture `reference-forms`.
+- **A test for every fixture:** `packages/cli/tests/integration/reference-forms.test.ts` rewrites the references of all 74 fixtures in four forms and expects the same report.
+- Both releases: all seven jobs passed at the first attempt, and npm (as `latest`), the VS Code Marketplace and Open VSX serve 2.9.2. Checked on the published 2.9.2: the violating, clean and `reference-forms` fixtures (the last also on 2.9.1), the re-run on a pin both ways, `update`, and the refusal with `PLUVIAN_NO_REEXEC=1`.
+- **Dogfood:** the same findings on both (455 violations, 2,305 could-not-evaluate); the baseline is recorded on `bfb3e7c`.
+
+The reasons for each choice, and what each gate round found, are in `docs/DECISIONS.md` (the entries of 2026-12-19 and 2026-12-20).
+
+**Gotchas:**
+- The two passes of `parseFile` have an order: the names of provider configurations first. The parentheses of `provider = (aws.west)`, which Terraform refuses, have to make it no name.
+- Parentheses go only around one reference that is the whole value. Around any other expression they stay.
+- CodeQL is not a required check, so a pull request can be merged while it fails. Look at it by hand (`gh pr checks`).
+
+**Deferred / open:**
+- The check in VS Code of 2.9.1 and 2.9.2: N+20's steps, with `erkos.pluvian-vscode@2.9.2`.
+- No Terraform binary was used: OpenTofu 1.13.11 was run, and for Terraform its documentation and its source were read.
+- Four moderate Dependabot alerts (`minimatch`, development packages only, since 2026-12-02) stay as decided then.
+
+**Next resume step (STOP after each step for its gate and PR; each starts with a design that the user answers before any code):**
+1. [Opus] The first follow-up in the maintainer's private notes (the note that says START HERE), then the one that it names after it.
 2. [Opus] The preset rules get ids of their own (N+24's step 4).
 3. [Opus] The other follow-ups that the maintainer's private notes hold, and N+13's steps 2 to 6, unchanged.
 

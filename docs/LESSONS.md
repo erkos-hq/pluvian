@@ -1699,3 +1699,26 @@ REST update verbs — the rulesets API is PUT-based.
 - **AVOID:** describing a change by the one form that started it. Three sentences of the 2.9.0 notes named only
   `merge(...)`, and the change held for every tag map that is not known as a whole. **KEEP:** for each sentence, make one
   project that it covers and one that it leaves out, and run both on the old version and on the new one.
+
+## 2026-12-20 — engine — write a value in one form once, and not in each reader
+
+- **KEEP:** where Terraform takes many forms for one thing, write it in one form right after parsing, once for each file
+  (`provider-names.ts`, `references.ts`). About 25 places compare the text of a reference, and one that is missed, or
+  written later, is a silent pass.
+- **AVOID:** a quick check that spares the slow reading and knows fewer forms than it. In #206 it looked for a space, so
+  `aws_subnet.#` with a line end after it was never read. **KEEP:** such a check may let too much through, never too
+  little; give each form that the reading knows a test that goes through the check.
+
+## 2026-12-20 — tests — the same project in another form has the same report
+
+- **KEEP:** when a change says "these forms mean the same", rewrite every fixture in each form and compare the reports
+  (`tests/integration/reference-forms.test.ts`). A reader that is written later is then covered too. Also count what was
+  rewritten, so that the test cannot pass with nothing to compare.
+- **KEEP:** do the same once with the dogfood repositories, on the old version and on the new one. On 2.9.1 the copies
+  gave 180 to 382 of the 455 violations, which said how large the mistake was.
+
+## 2026-12-20 — tests — take the type of a file from the folder's listing
+
+- **AVOID:** `lstat` on a path, and then a read or a write of it, in a test too. CodeQL reports a file system race with
+  high severity (#206), and Semgrep and ESLint do not, so the gate on this machine passed. **KEEP:**
+  `readdirSync(dir, { recursive: true, withFileTypes: true })`, then `entry.isFile()` and `entry.parentPath`.
