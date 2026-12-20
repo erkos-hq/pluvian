@@ -900,3 +900,10 @@ Found in the gate, rounds 2 and 3: the accent was read by writing each name in t
 Accepted: a project that spells a name in another way can get new violations, and exit code 1, and a violation can become could-not-evaluate where 2.9.0 went by other default tags; the CHANGELOG lists both under "Before you upgrade". The docs do not promise OpenTofu: the key is read because it costs nothing and Terraform refuses it, so no Terraform project reads differently.
 Rejected: to report a name with spaces as could-not-evaluate (pluvian knows what it means); to leave the key as it is (a rule for the alias would leave each such resource out without a word).
 Decided by the user ("Yes to all": a patch on its own, 2.9.1).
+
+## 2026-12-19 — release — 2.9.1 reads the name of a provider configuration as Terraform does
+Choice: tag 2.9.1 with what is on `main` at `1d6638e`: the fix of #204, on its own, as decided for it. Beside it are two updates by Renovate (#185, #192) that change no code that runs: development packages, and the version of `github/codeql-action` in this repository's workflow and in an example.
+Why a patch: no DSL vocabulary, no field of the report and no meaning of a rule method is new. A resource whose provider was not found is found now.
+Accepted: a project that spells such a name in another way than `aws.west` can get new violations, and exit code 1. The CHANGELOG says so under "Before you upgrade".
+Dogfood: 455 violations and 2,305 could-not-evaluate, the same findings as on `c589754` (2.9.0's engine). The baseline is recorded on `1d6638e`.
+Decided by the user with the fix ("Yes to all": a patch on its own, 2.9.1).

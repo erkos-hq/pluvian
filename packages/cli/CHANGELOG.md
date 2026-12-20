@@ -9,7 +9,7 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
-## 2.9.1 (unreleased)
+## 2.9.1
 
 ### Fixed — the name of a provider configuration was compared as text
 
@@ -36,6 +36,11 @@ Now each spelling that Terraform takes is the same name:
   its block takes from the key, as in `region = each.value`, is not known.
 
 A region rule found `aws .west`, with a space before the dot only, up to 2.8.2, and not on 2.9.0. It finds it again.
+
+### Docs
+
+- The GitHub Actions example that uploads the SARIF report names version 4.39.7 of `github/codeql-action`. The security
+  problem that 4.39.7 fixes is in the `init` step of that action, which the example does not use.
 
 ### Before you upgrade
 
