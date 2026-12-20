@@ -1,0 +1,10 @@
+{
+  "resource": {
+    "aws_efs_mount_target": {
+      "generated": {
+        "file_system_id": "fs-1",
+        "subnet_id": "${resource.aws_subnet.public . id}"
+      }
+    }
+  }
+}

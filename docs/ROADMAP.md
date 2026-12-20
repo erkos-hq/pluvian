@@ -2266,6 +2266,13 @@ How to read them on `main`:
   was not known, and its environment could be that of other default tags. The
   names are written in one form right after parsing: in `provider`, in
   `providers` and in `alias`.
+- ✅ **A reference was compared as text** — DONE (2.9.2; `hcl/references.ts`).
+  A **silent false pass** (pre-existing): `aws_subnet . a . id`, the same with a
+  comment or a line end in it, `resource.aws_subnet.a.id` and
+  `(aws_subnet.a.id)` are `aws_subnet.a.id` to Terraform, and the rules that
+  follow references did not find the resource. They are written in the plain
+  form right after parsing. `tests/integration/reference-forms.test.ts` rewrites
+  every fixture in each form and expects the same report.
 - ✅ **`aws_security_group_rule` with a list variable for `cidr_blocks` has no
   sources** — DONE (2.5.1, with "All traffic" above). A silent false pass:
   `cidr_blocks = var.cidrs` passed, whatever the variable had. The rule is now

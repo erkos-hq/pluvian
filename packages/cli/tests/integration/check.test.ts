@@ -620,6 +620,28 @@ describe('check (end-to-end)', () => {
     expect(r.value.passed).toBe(2)
   })
 
+  it('follows a reference in each form that Terraform takes', async () => {
+    // 2.9.1 compared the text: it passed the mount targets, the database's
+    // group, the user and the output, reported the bucket, and did not know
+    // whether the database is encrypted.
+    const r = await check(fixture('reference-forms'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(
+      r.value.violations.map((v) => `${v.ruleId} ${v.resource}`).sort(),
+    ).toEqual([
+      'encrypted aws_db_instance.orders',
+      'no-inline-policy aws_iam_user.ci',
+      'no-shared-group aws_db_instance.orders',
+      'not-public aws_efs_mount_target.generated',
+      'not-public aws_efs_mount_target.public',
+      'secret-output output.password',
+    ])
+    expect(r.value.couldNotEvaluate).toEqual([])
+    // The private mount target and the bucket.
+    expect(r.value.passed).toBe(2)
+  })
+
   it('flags a local/unencrypted state backend (#17)', async () => {
     // An explicit `backend "local"` fires both requireEncryptedBackend (no
     // encrypt) and denyLocalBackend (local is forbidden).
