@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { codeMask } from './code-mask'
+import { codeInTemplate, codeMask } from './code-mask'
 
 /** `n` blanks. */
 const sp = (n: number): string => ' '.repeat(n)
@@ -154,5 +154,62 @@ describe('codeMask', () => {
     ['a heredoc whose marker is not ASCII', 'f(<<\u00c9OT\nx\n\u00c9OT\n, b)'],
   ])('returns null for %s', (_, text) => {
     expect(codeMask(text)).toBeNull()
+  })
+})
+
+describe('codeInTemplate', () => {
+  it.each([
+    ['the text round it', 'a.b ${c.d} e', '    ${c.d}  '],
+    ['a directive', '%{if a}b.c%{endif}', '%{if a}   %{endif}'],
+    ['a comment', '${a /* b.c */ . d # e\n}', `\${a ${sp(9)} . d ${sp(3)}\n}`],
+    ['a string', '${f("a.b", c)}', '${f("   ", c)}'],
+    ['the code in a string', '${f("a.${b.c}")}', '${f("  ${b.c}")}'],
+    ['code at any depth', '"${"${a.b}.c"}.d"', ' ${"${a.b}  "}   '],
+    ['an object', '${{ a = { b = 1 } }}.c', '${{ a = { b = 1 } }}  '],
+    ['a heredoc', '${f(<<E\na.${b}\nE\n)}', '${f(<<E\n  ${b}\nE\n)}'],
+    // hcl2json writes the `}` of the expression on the line of the marker.
+    [
+      'one at the end',
+      '${a ? b : <<E\na.${b}\nE}',
+      '${a ? b : <<E\n  ${b}\nE}',
+    ],
+    [
+      'one with spaces',
+      '${a ? b : <<-E\n  a.b\n  E}',
+      '${a ? b : <<-E\n     \n  E}',
+    ],
+    // The text itself is no heredoc, also where it holds a script with one.
+    [
+      'a line like a marker',
+      'cat <<EOT\n${a}\nEOT\n${b}',
+      `${sp(9)}\n\${a}\n   \n\${b}`,
+    ],
+    // A space after the marker is there too.
+    [
+      'one with a space after it',
+      '${a ? b : <<E\n.\nE }',
+      '${a ? b : <<E\n \nE }',
+    ],
+    [
+      'one with a long marker',
+      '${a ? b : <<aB_1-c\n.\naB_1-c}',
+      '${a ? b : <<aB_1-c\n \naB_1-c}',
+    ],
+    ['a text that ends like one', '${a}\nE}', '${a}\n  '],
+    ['a line end before the end', '${f(a\n)\n}', '${f(a\n)\n}'],
+    ['what is no code', '$${a.b} %%{c.d} "\\', sp(18)],
+  ])('keeps the code, and blanks the rest: %s', (_, text, code) => {
+    expect(codeInTemplate(text)).toBe(code)
+    expect(codeInTemplate(text)).toHaveLength(text.length)
+  })
+
+  it.each([
+    ['an interpolation', 'a ${b'],
+    ['a string', '${f("a)}'],
+    ['a comment', '${a /* b}'],
+    ['a heredoc', '${<<E\na}'],
+    ['a heredoc before others', '${<<E\nE}\na}'],
+  ])('returns null where %s does not end', (_, text) => {
+    expect(codeInTemplate(text)).toBeNull()
   })
 })

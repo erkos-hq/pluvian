@@ -21,11 +21,12 @@ export interface CodeMask {
   readonly mask: string
 }
 
-/** A frame on the reader's stack: a quoted string, a heredoc's body (both
- *  templates), or an interpolation (`${…}`, `%{…}`) inside either — code,
- *  counting the braces it has opened. */
+/** A frame on the reader's stack: a quoted string, a heredoc's body, the whole
+ *  text of a template (these are templates), or an interpolation (`${…}`,
+ *  `%{…}`) inside one — code, counting the braces it has opened. */
 type Frame =
   | { kind: 'string' }
+  | { kind: 'text' }
   | { kind: 'heredoc'; marker: string }
   | { kind: 'interpolation'; braces: number }
 
@@ -53,6 +54,28 @@ const OTHER_SPACES =
  * honors no ignore directive in it).
  */
 export function codeMask(text: string): CodeMask | null {
+  return read(text, [], false)
+}
+
+/**
+ * A template as hcl2json gives it (`a-${var.x}`, or all of one expression as
+ * `${var.x}`) with only its code left, at any depth: the text around a `${…}` is
+ * blanked, also in a string in it, and so are the comments. Quotes stay. The same
+ * length as the text. Null as for `codeMask`.
+ */
+export function codeInTemplate(text: string): string | null {
+  // hcl2json writes `${a ? b : <<E … E}`, where HCL ends a heredoc only on a line
+  // of its own. So the last `}` is read on a line of its own too.
+  const own = text.endsWith('}')
+  const whole = own ? `${text.slice(0, -1)}\n}` : text
+  const mask = read(whole, [{ kind: 'text' }], true)?.mask ?? null
+  return own && mask !== null ? mask.slice(0, -2) + mask.slice(-1) : mask
+}
+
+/** `stack` is what the text starts in. `deep`: the mask keeps the code that is in
+ *  an interpolation. */
+function read(text: string, stack: Frame[], deep: boolean): CodeMask | null {
+  const outermost = stack.length
   const code = text.split('')
   const mask = text.split('')
   // Newlines stay, so line structure does too (`lines` false: they go).
@@ -68,7 +91,10 @@ export function codeMask(text: string): CodeMask | null {
       if (inCode) code[k] = ' '
     }
   }
-  const stack: Frame[] = [] // empty: the expression's own code
+  /** Blanks what is not the structure of the expression itself. */
+  const blankInner = (from: number, to: number): void => {
+    if (!deep) blank(from, to, false)
+  }
   let i = 0
   while (i < text.length) {
     const c = text[i]
@@ -81,7 +107,7 @@ export function codeMask(text: string): CodeMask | null {
         if (end === 'unsure') return null
         if (end !== 'no') {
           stack.pop()
-          if (stack.length > 0) blank(i, end, false)
+          if (stack.length > 0) blankInner(i, end)
           i = end // the closing marker: an identifier, read as code
           continue
         }
@@ -91,14 +117,14 @@ export function codeMask(text: string): CodeMask | null {
         i += 2
       } else if (top.kind === 'string' && c === '"') {
         stack.pop()
-        if (stack.length > 0) blank(i, i + 1, false)
+        if (stack.length > 0) blankInner(i, i + 1)
         i++
       } else if ((c === '$' || c === '%') && text.startsWith(`${c}${c}{`, i)) {
         blank(i, i + 3, false) // `$${` and `%%{` are literal text
         i += 3
       } else if ((c === '$' || c === '%') && text[i + 1] === '{') {
         stack.push({ kind: 'interpolation', braces: 0 })
-        blank(i, i + 2, false)
+        blankInner(i, i + 2)
         i += 2
       } else {
         blank(i, i + 1, false)
@@ -122,12 +148,12 @@ export function codeMask(text: string): CodeMask | null {
       const open = HEREDOC.exec(text)
       if (open === null) return null
       const body = i + open[0].length
-      if (top !== undefined) blank(i, body, false)
+      if (top !== undefined) blankInner(i, body)
       stack.push({ kind: 'heredoc', marker: open[1]! })
       i = body
     } else if (c === '"') {
       stack.push({ kind: 'string' })
-      if (top !== undefined) blank(i, i + 1, false)
+      if (top !== undefined) blankInner(i, i + 1)
       i++
     } else {
       if (top !== undefined) {
@@ -136,12 +162,12 @@ export function codeMask(text: string): CodeMask | null {
           if (top.braces === 0) stack.pop()
           else top.braces--
         }
-        blank(i, i + 1, false)
+        blankInner(i, i + 1)
       }
       i++
     }
   }
-  return stack.length === 0
+  return stack.length === outermost
     ? { code: code.join(''), mask: mask.join('') }
     : null
 }

@@ -9,6 +9,46 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.9.2 (unreleased)
+
+### Fixed — a reference was compared as text
+
+Terraform reads the names in a reference, not its text. So these are all the same reference, `aws_subnet.public.id`:
+
+```hcl
+subnet_id = aws_subnet . public . id
+subnet_id = aws_subnet /* the public one */ .public.id
+subnet_id = resource.aws_subnet.public.id
+subnet_id = (aws_subnet.public.id)
+```
+
+pluvian compared the text, and found `aws_subnet.public.id` only. So a rule that follows references from one resource to
+another did not find the next one:
+
+- **`.denyIfReachable()`, `.denyIfSharedWith()` and `.denyIfReachableAttr()` passed the resource.** So did
+  `.denyIfAssociated()`, which `coreSecurity` uses for inline IAM policies, and `.denyInsensitiveSecretOutput()` passed
+  the output.
+- **`.mustHaveAssociated()` reported a resource that has what the rule asks for:** a bucket whose versioning names it
+  in one of these forms.
+- **Other rules could not evaluate the value,** as in `storage_encrypted = (var.encrypted)`. Nor could the two rules on
+  associated resources where the reference is in parentheses. In one rare case `.denyLiteral()` passed a hardcoded secret
+  instead: one given as `each . value`, inside a module whose own `each.value` is null.
+
+Now each of these forms is read as the plain one, in `.tf` and in `.tf.json` files, wherever a reference can be:
+
+- Spaces, tabs, line ends and comments around a dot, and before or in an index: `aws_subnet.public [ 0 ].id`.
+- The prefix `resource.`, in front of a resource type and a name. Where `resource` is another name, it stays: that of a
+  `dynamic "resource"` block (`resource.value`), or the variable of a `for`.
+- Parentheses around a reference that is the whole value.
+
+### Before you upgrade
+
+- **Nothing changes in a project that writes its references in the plain form.** `terraform fmt` takes the spaces out,
+  and leaves the other forms. On the 26 public repositories that we test each release on, no finding changes.
+- **Where a reference is written in one of these forms,** a rule can report a resource that 2.9.1 passed or could not
+  evaluate, and give exit code 1 if the rule blocks. A false report of `.mustHaveAssociated()` goes.
+- **The version in `pluvian.json` decides which pluvian the CLI runs.** So raise it to `2.9.2`.
+
 ## 2.9.1
 
 ### Fixed — the name of a provider configuration was compared as text

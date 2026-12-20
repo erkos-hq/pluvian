@@ -1452,6 +1452,29 @@ module "m" {
     expect(expl?.providerAlias).toBe('staging')
   })
 
+  // Terraform refuses it, so it is no name. Parentheses round a reference go,
+  // and must not make one of it first.
+  it('a provider in parentheses is no name', async () => {
+    const dir = scratch({
+      [`${ENV}/main.tf`]: `
+resource "aws_instance" "a" {
+  ami      = (var.ami)
+  provider = (aws.west)
+}
+resource "aws_instance" "b" {
+  provider = aws.west
+}
+`,
+    })
+    const r = await scan(dir)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const alias = (name: string) =>
+      r.value.resources.find((x) => x.name === name)?.providerAlias
+    expect(alias('a')).not.toBe('west')
+    expect(alias('b')).toBe('west')
+  })
+
   it('a module call with no providers map leaves child defaults un-aliased', async () => {
     const dir = scratch({
       [`${ENV}/main.tf`]: caller(`module "m" {

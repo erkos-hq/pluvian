@@ -90,7 +90,10 @@ through a module-output edge (reserved for a future iteration).
 
 An edge represents a resource-reference relationship extracted from an
 attribute. Every attribute whose `resolvedRef` (or fallback `RESOURCE_REF`
-regex match) points at a concrete resource generates an edge:
+regex match) points at a concrete resource generates an edge. *(2.9.2:)* a
+pattern here has to match the plain form only (`aws_subnet.a.id`): the other
+forms that Terraform takes are written so right after parsing
+(`hcl/references.ts`):
 
 ```typescript
 interface GraphEdge {

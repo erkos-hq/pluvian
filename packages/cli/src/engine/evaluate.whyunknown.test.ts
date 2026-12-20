@@ -550,7 +550,7 @@ describe('why a value is not known — an expression', () => {
   })
 
   it.each([
-    ['a comment', '(var.admin /* local.region */)'],
+    ['a comment', 'trimspace(var.admin /* local.region */)'],
     ['a text', 'lookup({ "a" = "b" }, var.admin, "local.region")'],
     ['the text around a `${…}`', '"local.region-${var.admin}-x"'],
     ['an escaped `$${…}`', 'format("$${local.region}", var.admin)'],
@@ -564,6 +564,17 @@ describe('why a value is not known — an expression', () => {
         }
         ${group(`[${written}]`)}`),
     ).toBe('an expression that pluvian does not work out, with var.admin')
+  })
+
+  it.each([
+    '(var.admin)',
+    '(var.admin /* local.region */)',
+    'var . admin',
+    'var /* the list */ .admin',
+  ])('%s is the reference alone, and no expression', async (written) => {
+    expect(await sshDetail(`variable "admin" {}${group(`[${written}]`)}`)).toBe(
+      'var.admin has no value in the project',
+    )
   })
 
   it.each([

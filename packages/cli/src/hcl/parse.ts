@@ -65,6 +65,7 @@ import {
 } from './normalize'
 import { withProviderNames } from './provider-names'
 import { providersIn } from './providers'
+import { withPlainReferences } from './references'
 
 const toPosix = (p: string): string => p.split(path.sep).join('/')
 
@@ -319,6 +320,13 @@ function hidingArgument(file: string, blocks: Blocks): string | undefined {
   return `${place}: Unsupported argument; "${name}" is a block type. As an argument outside any block it would hide the file's ${name} blocks, and Terraform does not accept it.`
 }
 
+/** What is the same to Terraform in many forms, in one. The names first: the
+ *  parentheses of `provider = (aws.west)`, which it refuses, make it no name. */
+const inOneForm = (
+  parsed: Hcl2JsonRoot,
+  textOf?: (text: string) => string,
+): Hcl2JsonRoot => withPlainReferences(withProviderNames(parsed, textOf))
+
 /** What one file says. Throws for a file that cannot be read or parsed. */
 async function parseFile(file: string): Promise<ParsedFile> {
   const name = path.basename(file)
@@ -326,10 +334,15 @@ async function parseFile(file: string): Promise<ParsedFile> {
   const override = isOverrideFile(name)
   if (isTfJson(name)) {
     const { parsed, headers, directives } = await readTfJson(name, text)
-    withProviderNames(parsed, oneForm)
-    return { file, parsed, lineOf: linesOf(headers), override, directives }
+    return {
+      file,
+      parsed: inOneForm(parsed, oneForm),
+      lineOf: linesOf(headers),
+      override,
+      directives,
+    }
   }
-  const parsed = withProviderNames((await hcl2json(name, text)) as Hcl2JsonRoot)
+  const parsed = inOneForm((await hcl2json(name, text)) as Hcl2JsonRoot)
   const blocks = readBlocks(text)
   const hiding = hidingArgument(file, blocks)
   if (hiding) throw new Error(hiding)
