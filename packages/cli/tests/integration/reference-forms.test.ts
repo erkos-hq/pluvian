@@ -74,9 +74,9 @@ function copy(name: string, form: (line: string) => string) {
   const dir = fs.mkdtempSync(path.join(copies, `${name}-`))
   fs.cpSync(path.join(FIXTURES, name), dir, { recursive: true })
   let rewritten = 0
-  for (const entry of fs.readdirSync(dir, { recursive: true })) {
-    const file = path.join(dir, String(entry))
-    if (!fs.lstatSync(file).isFile()) continue
+  const entries = fs.readdirSync(dir, { recursive: true, withFileTypes: true })
+  for (const entry of entries.filter((e) => e.isFile())) {
+    const file = path.join(entry.parentPath, entry.name)
     if (file.endsWith('.ts')) {
       const spec = fs.readFileSync(file, 'utf8')
       fs.writeFileSync(
