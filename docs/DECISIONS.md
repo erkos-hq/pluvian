@@ -921,3 +921,10 @@ Found in the gate, round 2: 21 more such parts, in the two patterns that round 1
 Accepted: a project that uses one of these forms can get new violations, and exit code 1; the CHANGELOG says so under "Before you upgrade".
 Rejected: to change each reader (above); to report these forms as could-not-evaluate (pluvian knows what they mean).
 Decided by the user ("Yes to all": a patch on its own, 2.9.2).
+
+## 2026-12-20 — release — 2.9.2 reads a reference as Terraform does
+Choice: tag 2.9.2 with what is on `main` at `bfb3e7c`: the fix of #206, on its own, as decided for it. Nothing else has landed since 2.9.1.
+Why a patch: no DSL vocabulary, no field of the report and no meaning of a rule method is new. A resource that a reference names in another form was not found, and is found now.
+Accepted: a project that uses one of these forms can get new violations, and exit code 1. The CHANGELOG says so under "Before you upgrade".
+Dogfood: 455 violations and 2,305 could-not-evaluate, the same findings as on `1d6638e` (2.9.1's engine). The baseline is recorded on `bfb3e7c`.
+Decided by the user with the fix ("Yes to all": a patch on its own, 2.9.2).

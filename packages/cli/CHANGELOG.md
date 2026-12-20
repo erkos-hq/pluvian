@@ -9,7 +9,7 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
-## 2.9.2 (unreleased)
+## 2.9.2
 
 ### Fixed — a reference was compared as text
 
