@@ -331,7 +331,7 @@ describe('buildGraph — conditional edges (honest could-not-evaluate)', () => {
         'both',
         ['routing'],
       ),
-    ).toEqual({ reachable: false, conditional: true })
+    ).toMatchObject({ reachable: false, conditional: true })
   })
 
   it('a fully-resolved chain that misses the target is a definite pass', () => {
@@ -380,7 +380,7 @@ describe('buildGraph — conditional edges (honest could-not-evaluate)', () => {
         'aws_security_group',
         'aws_lb',
       ),
-    ).toEqual({ reachable: false, conditional: true })
+    ).toMatchObject({ reachable: false, conditional: true })
   })
 
   it('an unresolvable encryption ref makes a reachableAttr query conditional', () => {
@@ -397,7 +397,7 @@ describe('buildGraph — conditional edges (honest could-not-evaluate)', () => {
         ['AWS'],
         'both',
       ),
-    ).toEqual({ reachable: false, conditional: true })
+    ).toMatchObject({ reachable: false, conditional: true })
   })
 })
 
@@ -438,7 +438,7 @@ describe('buildGraph — list-valued reference edges', () => {
         'aws_security_group',
         'aws_lb',
       ),
-    ).toEqual({ reachable: false, conditional: true })
+    ).toMatchObject({ reachable: false, conditional: true })
   })
 })
 

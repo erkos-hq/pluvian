@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  callersOf,
   moduleInstance,
   traceLabel,
   tracePath,
@@ -11,6 +12,50 @@ import {
 // A followed-module instance key is `<dir>␀ (label)`: the NUL keeps it disjoint
 // from any root directory (whose raw name may look like `foo (bar)`).
 const NUL = '\0'
+
+describe('callersOf — the instances that a module was called from', () => {
+  it('has the nearest one first, and the root last', () => {
+    const inner = 'env/prd › m/a.tf (x) › n/b.tf (y[k])'
+    expect(callersOf(inner)).toEqual([
+      moduleInstance('env/prd › m/other.tf (x)'),
+      moduleInstance('env/prd/main.tf'),
+    ])
+  })
+
+  it('has the directory of the project where that calls the module', () => {
+    expect(callersOf('m/a.tf (x)')).toEqual([moduleInstance('main.tf')])
+    expect(callersOf('m/a.tf (x) › n/b.tf (y)')).toEqual([
+      moduleInstance('m/a.tf (x)'),
+      moduleInstance('main.tf'),
+    ])
+  })
+
+  it('has each one of three, with all that is before it', () => {
+    for (const root of ['', 'env/prd › ', `${traceRootPath('foo (bar)')} › `])
+      expect(
+        callersOf(`${root}a/m.tf (a) › b/m.tf (b) › c/m.tf (c)`).slice(0, 2),
+      ).toEqual([
+        moduleInstance(`${root}a/m.tf (a) › b/m.tf (b)`),
+        moduleInstance(`${root}a/m.tf (a)`),
+      ])
+  })
+
+  // A trace writes the name of a root with escapes; the files of the root do not.
+  it.each(['foo (bar)', 'a%b', 'a › b', 'é (1)', 'dir.tf'])(
+    'names the root %s as its files do',
+    (root) => {
+      expect(callersOf(`${traceRootPath(root)} › m/a.tf (x)`)).toEqual([
+        moduleInstance(`${root}/main.tf`),
+      ])
+    },
+  )
+
+  it('is empty for a root, and for what is no file', () => {
+    expect(callersOf('env/prd/main.tf')).toEqual([])
+    expect(callersOf('foo (bar)/main.tf')).toEqual([])
+    expect(callersOf('<project>')).toEqual([])
+  })
+})
 
 describe('traceRoot — the root a file or a module trace belongs to', () => {
   it('is the same for a root file and for the modules it calls', () => {

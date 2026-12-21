@@ -42,9 +42,12 @@ import {
 } from './unwritten'
 import {
   argumentGiven,
+  CONTENT_GIVEN,
   ELEMENT_FROM_OUTSIDE,
   ELEMENT_GIVEN,
+  GivenTexts,
   holdsExpression,
+  isGivenContent,
   readsGiven,
   readsOutside,
 } from './outside'
@@ -72,6 +75,7 @@ import {
 } from './expression'
 import { lineFinder, LineFinder } from './block-lines'
 import { objectKeys, templateKeyPrefix } from './object-keys'
+import { RESOURCE } from './resources-named'
 import {
   GIVEN_BY_CALL,
   joinReasons,
@@ -1710,6 +1714,12 @@ export function elementWithout(
   return (el) => (!el.unkeyed && elements.get(el.key)) || UNKNOWN_ELEMENT
 }
 
+/** A resource, or an instance of one, and nothing more. */
+const WHOLE_RESOURCE = new RegExp(
+  String.raw`^\$\{${RESOURCE}(?:\[[^[\]{}]*\])?\}$`,
+  'u',
+)
+
 /** Substitute `<iterator>.value[.field]` references with the element value. */
 function substituteValue(v: unknown, iterator: string, el: unknown): unknown {
   if (typeof v === 'string') {
@@ -1718,9 +1728,13 @@ function substituteValue(v: unknown, iterator: string, el: unknown): unknown {
       `^\\$\\{${it}\\.value\\.([A-Za-z0-9_-]+)\\}$`,
     ).exec(v)
     if (field) {
+      const name = field[1] as string
+      // `for_each = [aws_x.y]`: the element is a reference, or another text of
+      // which the field is not known.
+      if (typeof el === 'string' && isInterpolated(el))
+        return WHOLE_RESOURCE.test(el) ? `${el.slice(0, -1)}.${name}}` : v
       // Own fields only: `<iterator>.value.constructor` is not a field.
       const obj = asObject(el)
-      const name = field[1] as string
       return Object.hasOwn(obj, name) ? obj[name] : undefined
     }
     if (v === `\${${iterator}.value}`) return el
@@ -1728,6 +1742,17 @@ function substituteValue(v: unknown, iterator: string, el: unknown): unknown {
   }
   if (Array.isArray(v)) return v.map((x) => substituteValue(x, iterator, el))
   return v
+}
+
+/** The elements of the `for_each` of a `dynamic` block. */
+function elementsIn(
+  forEach: unknown,
+  scope: Scope,
+): readonly unknown[] | undefined {
+  const all = resolveRaw(forEach, scope)
+  return all !== null && typeof all === 'object'
+    ? Object.values(all)
+    : undefined
 }
 
 const substituteIterator = (
@@ -3182,12 +3207,7 @@ function expandDynamicInto(
       const contents = Array.isArray(dobj.content) ? dobj.content : []
       if (contents.length === 0) continue
       const iterator = typeof dobj.iterator === 'string' ? dobj.iterator : name
-      const collection = resolveRaw(dobj.for_each, scope)
-      const elements = Array.isArray(collection)
-        ? collection
-        : collection && typeof collection === 'object'
-          ? Object.values(collection)
-          : undefined
+      const elements = elementsIn(dobj.for_each, scope)
       // Block-presence semantics depend on whether the for_each resolves:
       //  - non-empty  → block IS created (record in `blocks` — definite).
       //  - empty `[]` → block is NOT created (do NOT record — definite absence;
@@ -3196,14 +3216,26 @@ function expandDynamicInto(
       //    so mustHaveBlock/denyBlockPresence degrade to could-not-evaluate).
       if (elements && elements.length > 0) {
         out.blocks.push(blockPrefix)
-        for (const el of elements)
-          for (const c of contents)
-            collect(
-              blockPrefix,
-              substituteIterator(asObject(c), iterator, el),
-              scope,
-              out,
-            )
+        const fromCall = readsGiven(dobj.for_each, scope)
+        const others = fromCall
+          ? elementsIn(dobj.for_each, withoutGiven(scope))
+          : undefined
+        const given = new GivenTexts()
+        const inside = fromCall
+          ? derived(scope, (from) => new Map(from).set(CONTENT_GIVEN, given))
+          : scope
+        // With another number of elements, which one is which would not be known.
+        const isSame = others?.length === elements.length
+        elements.forEach((el, at) => {
+          for (const c of contents) {
+            const put = (value: unknown) =>
+              substituteIterator(asObject(c), iterator, value)
+            const content = put(el)
+            if (fromCall)
+              given.add(content, isSame ? put(others[at]) : undefined)
+            collect(blockPrefix, content, inside, out)
+          }
+        })
       } else if (elements) {
         // elements is [] → empty resolved collection → block absent. Do nothing.
       } else {
@@ -3274,12 +3306,46 @@ function collectNestedBlocks(
   }
 }
 
-/** A resource attribute's value, marked when it is shown not written (`unwritten.ts`). */
+/** Whether the text of a value that is not known is one that the call of the
+ *  module gave: it is not the one that is written here, and it is another one
+ *  without what was given (`without-given.ts`). */
+function isGiven(raw: unknown, expr: string, scope: Scope): boolean {
+  if (isGivenContent(raw, scope)) return true
+  if (expr === raw || !readsGiven(raw, scope)) return false
+  const own = resolveValue(raw, withoutGiven(scope))
+  return own.kind !== 'unresolved' || own.expr !== expr
+}
+
+/** A resource attribute's value, marked when it is shown not written
+ *  (`unwritten.ts`), and when the call of the module gave it. */
 function attributeValue(raw: unknown, scope: Scope): NormalizedValue {
   const v = valueOf(raw, scope)
-  return v.kind === 'unresolved' && isUnwritten(raw, scope)
-    ? { ...v, notWritten: true }
-    : v
+  if (v.kind !== 'unresolved') return v
+  return {
+    ...v,
+    ...(isUnwritten(raw, scope) ? { notWritten: true } : {}),
+    ...(isGiven(raw, v.expr, scope) ? { given: true } : {}),
+  }
+}
+
+/**
+ * An item of the list that a function gives. A text with a `${…}` is one that the
+ * function did not work out: it is worked out as one of a written list, but for a
+ * text that the call of the module can have given, whose names are not those of
+ * this scope (`raw` is the value that has the function). Which of the items is one
+ * is not worked out.
+ */
+function itemValue(item: Scalar, raw: unknown, scope: Scope): NormalizedValue {
+  if (typeof item !== 'string' || !isInterpolated(item))
+    return { kind: 'literal', value: item }
+  if (isGivenContent(raw, scope) || readsGiven(raw, scope)) {
+    const given = { kind: 'unresolved', expr: item, given: true } as const
+    return explained(raw, scope, given)
+  }
+  const value = attributeValue(item, scope)
+  return listIn(value)
+    ? explained(item, scope, { kind: 'unresolved', expr: item })
+    : value
 }
 
 function collect(
@@ -3324,10 +3390,9 @@ function collect(
       if (resolved.kind === 'literal' && Array.isArray(resolved.value)) {
         out.lists[key] = {
           kind: 'resolved',
-          items: (resolved.value as readonly Scalar[]).map((x) => ({
-            kind: 'literal',
-            value: x,
-          })),
+          items: (resolved.value as readonly Scalar[]).map((x) =>
+            itemValue(x, v, scope),
+          ),
         }
       } else {
         out.attributes[key] = resolved
@@ -5096,24 +5161,23 @@ export function normalize(
           // count unresolvable (var.x ?: N, a compound expr) → fall through
           // to a single instance, honestly (count.index refs degrade to CNE).
         }
-        out.push(
-          normalizeOne(
-            type,
-            name,
-            block,
-            file,
-            lineOf('resource', [type, name]),
-            scope,
-            environmentOverride,
-            pd,
-            undefined,
-            aliasFor(type, block),
-            regionFor(type, block),
-            dataPolicies,
-            moduleOutputPolicies,
-            gcpPolicies,
-          ),
+        const one = normalizeOne(
+          type,
+          name,
+          block,
+          file,
+          lineOf('resource', [type, name]),
+          scope,
+          environmentOverride,
+          pd,
+          undefined,
+          aliasFor(type, block),
+          regionFor(type, block),
+          dataPolicies,
+          moduleOutputPolicies,
+          gcpPolicies,
         )
+        out.push(countRaw === undefined ? one : { ...one, maybeNone: true })
         continue
       }
 
@@ -5167,24 +5231,23 @@ export function normalize(
             )
         })
         const instanceKey = el.unkeyed ? undefined : el.key
-        out.push(
-          normalizeOne(
-            type,
-            name,
-            block,
-            file,
-            lineOf('resource', [type, name]),
-            instScope,
-            environmentOverride,
-            pd,
-            instanceKey,
-            aliasFor(type, block),
-            regionFor(type, block),
-            dataPolicies,
-            moduleOutputPolicies,
-            gcpPolicies,
-          ),
+        const one = normalizeOne(
+          type,
+          name,
+          block,
+          file,
+          lineOf('resource', [type, name]),
+          instScope,
+          environmentOverride,
+          pd,
+          instanceKey,
+          aliasFor(type, block),
+          regionFor(type, block),
+          dataPolicies,
+          moduleOutputPolicies,
+          gcpPolicies,
         )
+        out.push(el.unkeyed ? { ...one, maybeNone: true } : one)
       }
     }
   }

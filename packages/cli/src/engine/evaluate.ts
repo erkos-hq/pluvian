@@ -2768,8 +2768,8 @@ function evalDenyNonApprovedRegion(
  * `denyIfReachable('aws_internet_gateway')`.
  *
  * Degradation (doc 10 §degradation): a definite path → violation; no path but
- * an opaque routing edge on the traversed sub-graph → could-not-evaluate
- * (never a false pass); otherwise a definite pass.
+ * a value on the way that is not known, of this resource or of another one →
+ * could-not-evaluate (never a false pass); otherwise a definite pass.
  */
 
 function evalDenyIfReachable(
@@ -2798,6 +2798,7 @@ function evalDenyIfReachable(
     return {
       kind: 'cannotEvaluate',
       reason: `path to ${c.targetType} is partially unresolvable — an opaque routing reference hides the chain`,
+      detail: result.because,
     }
   return { kind: 'pass' }
 }
@@ -2807,8 +2808,8 @@ function evalDenyIfReachable(
  * (e.g. a security group) with a resource of `otherType` (e.g. a public
  * load balancer). Lateral-movement prevention — isolates trust boundaries.
  * Uses the graph's `sharedWith` query (forward to sharedType, then reverse
- * to check for otherType). Degrades to could-not-evaluate when the shared
- * reference is an opaque var/local chain.
+ * to check for otherType). Degrades to could-not-evaluate when this resource,
+ * or one of `otherType`, has a value that does not say which one it names.
  */
 function evalDenyIfSharedWith(
   c: DenyIfSharedWith,
@@ -2829,6 +2830,7 @@ function evalDenyIfSharedWith(
     return {
       kind: 'cannotEvaluate',
       reason: `${c.sharedType} reference is unresolvable — cannot rule out sharing with ${c.otherType}`,
+      detail: result.because,
     }
   return { kind: 'pass' }
 }
@@ -2869,6 +2871,7 @@ function evalDenyIfReachableAttr(
     return {
       kind: 'cannotEvaluate',
       reason: `path to ${c.targetType} is partially unresolvable — cannot confirm its ${c.attr}`,
+      detail: result.because,
     }
   return { kind: 'pass' }
 }

@@ -1722,3 +1722,38 @@ REST update verbs — the rulesets API is PUT-based.
 - **AVOID:** `lstat` on a path, and then a read or a write of it, in a test too. CodeQL reports a file system race with
   high severity (#206), and Semgrep and ESLint do not, so the gate on this machine passed. **KEEP:**
   `readdirSync(dir, { recursive: true, withFileTypes: true })`, then `entry.isFile()` and `entry.parentPath`.
+
+## 2026-12-21 — engine — list what is understood, and let the rest be unknown
+
+- **AVOID:** a pattern that looks for a reference anywhere in a text. It misses what it does not know, and says nothing.
+  **KEEP:** a reader with a list of the forms that it works out, where all else is "not known". A form that nobody
+  thought of is then a could-not-evaluate that a user sees.
+- **KEEP:** three answers, and not two: it is this one, it may be one of these, it can be anything. "It may be" is what
+  lets a rule pass when both sides of a conditional are fine.
+- **AVOID:** to keep one flag ("there is a map in here") after the step that used it up. The next step is read as the
+  same thing again: `lookup({ a = x }, "a").subnet_id` was `x`.
+
+## 2026-12-21 — engine — when a search depends on the way it came, search from the other end
+
+- **AVOID:** a memo of "found nothing from here" when a step can be ruled out by the one before it. The answer holds for
+  one way in, so the memo has to be left empty in just the cases that are slow.
+- **KEEP:** check whether each rule about steps reads the same backwards. If so, one walk from the target answers for
+  all, and is also the simplest code.
+
+## 2026-12-21 — tests — random input with a slow, simple model beside it
+
+- **KEEP:** for a reader or a graph, a small evaluator that tries each possible world, and random input for both. It
+  found what reading the code had not, and it is the first thing to run after a redesign.
+- **KEEP:** change the order of the resources and of the attributes in a graph test. Two of the 20 changes that no test
+  noticed showed only in the other order.
+- **AVOID:** a time limit of 700 ms for something that takes 80. On a slow machine it fails. Make the input larger
+  instead, so that the slow version takes ten times the limit.
+- **AVOID:** the same value in two fields of a test's input, when the test is about where a value came from. A set of
+  texts then holds it by the other field, and the test passes without the fix.
+
+## 2026-12-21 — engine — before a new mechanism, look for the one that answers the question already
+
+- **AVOID:** to follow a value through each step to know where it came from. The first build told a callback about each
+  text that was put in a block. It was more code, and still wrong for a list with a given field beside an own one.
+- **KEEP:** `withoutGiven`: work the value out again without what the call gave, and compare. It holds for a `for_each`, a
+  local and a `dynamic` block alike, as it asks the resolver itself. `scopingValueOf` had done so since 2.9.0.

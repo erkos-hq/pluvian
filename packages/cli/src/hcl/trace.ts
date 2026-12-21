@@ -142,3 +142,22 @@ export function moduleInstance(file: string): string {
   hops[hops.length - 1] = `${dir}\0${hop.label}`
   return hops.join(HOP)
 }
+
+/**
+ * The module instances (`moduleInstance`) from which the one of a file was
+ * called: its caller, then the caller of that, and the root last. Empty for a
+ * root. What a call gives a module can name a resource of any of them.
+ */
+export function callersOf(file: string): string[] {
+  if (!file.endsWith(')')) return []
+  const hops = file.split(HOP)
+  // A module that the directory of the project calls has no hop for the root.
+  // The name of any other root is written with escapes there, and without them
+  // in the paths of its files.
+  const root = hops[0]!.endsWith(')') ? '.' : decodeURIComponent(hops.shift()!)
+  const from = root === '.' ? '' : `${file.split(HOP, 1)[0]!}${HOP}`
+  const calls = hops
+    .slice(0, -1)
+    .map((_, i) => moduleInstance(from + hops.slice(0, i + 1).join(HOP)))
+  return [...calls.reverse(), root]
+}
