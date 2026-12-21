@@ -6,17 +6,6 @@ import { AnyResource } from '../vocabulary'
  * which is what feeds the `couldNotEvaluate` outcome.
  */
 
-/**
- * The first resource reference (`<type>.<name>`) in a value, right after a `${`
- * (`refAtBottom`, `normalize.ts`). Only the attributes without a type in the graph
- * go by it (`firstReference`, `graph.ts`). The other readers of references read the
- * whole value (`resourcesNamed`).
- */
-export interface ResolvedRef {
-  readonly type: string
-  readonly name: string
-}
-
 /** A scalar HCL literal — the value types that can appear as a sole
  *  attribute value or as a list element. Arrays of scalars are list-valued
  *  attributes (`NormalizedResource.lists`); maps appear in `tags`/`labels`
@@ -34,7 +23,6 @@ export type NormalizedValue =
   | {
       readonly kind: 'unresolved'
       readonly expr: string
-      readonly resolvedRef?: ResolvedRef
       /**
        * Shown not to be written in the `.tf` files (`unwritten.ts`): a
        * resource or data reference, a variable with no value, or built only

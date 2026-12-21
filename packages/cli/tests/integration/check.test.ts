@@ -1443,6 +1443,44 @@ describe('check — a graph rule and a value that is more than a reference', () 
   })
 })
 
+describe('check — a database and the subnets of its group', () => {
+  it('fails one with a public subnet, and names what it does not know', async () => {
+    const r = await check(fixture('database-subnets'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.violations.map((f) => [f.resource, f.detail])).toEqual([
+      [
+        'aws_db_instance.mixed',
+        'reachable to aws_internet_gateway via: aws_db_instance.mixed ' +
+          '(db_subnet_group_name) → aws_db_subnet_group.mixed (subnet_ids) → ' +
+          'aws_subnet.public[0] ←(subnet_id) aws_route_table_association.public ' +
+          '(route_table_id) → aws_route_table.public (route.gateway_id) → ' +
+          'aws_internet_gateway.main',
+      ],
+      ['aws_db_instance.named', expect.stringContaining('.named (subnet_ids)')],
+      [
+        'aws_db_instance.tier_public',
+        expect.stringContaining('→ aws_subnet.tier["public"] ←(subnet_id)'),
+      ],
+    ])
+    expect(
+      r.value.couldNotEvaluate.map((f) => `${f.resource} @ ${f.file}`).sort(),
+    ).toEqual([
+      'aws_db_instance.given @ terraform/databases.tf',
+      'aws_db_instance.routed @ terraform/databases.tf',
+      'aws_db_instance.this @ terraform › terraform/modules/database/main.tf (database)',
+    ])
+    expect(
+      r.value.couldNotEvaluate.find((f) => f.resource.endsWith('.routed')),
+    ).toMatchObject({
+      detail:
+        'a route leads to aws_instance.nat, and what comes in by that is not known',
+    })
+    // The private ones: also in a module, and beside a public one in one block.
+    expect(r.value.passed).toBe(3)
+  })
+})
+
 describe('check — an association in a value that is more than a reference', () => {
   it('goes by what is certain, and names what it does not know', async () => {
     const r = await check(fixture('association-values'), '0.0.1')

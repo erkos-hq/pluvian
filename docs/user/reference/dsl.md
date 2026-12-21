@@ -218,9 +218,9 @@ The v2 graph layer (doc 10) adds **multi-hop dependency-graph** conditions — t
 
 | Method | Fires when |
 |---|---|
-| `.denyIfReachable(targetType, direction?)` | This resource can reach a `targetType` through any chain of references (bidirectional BFS). The "no DB in a public subnet" rule = `.denyIfReachable(AwsResource.InternetGateway)` — traverses `db → subnet → route_table → route → IGW`. |
+| `.denyIfReachable(targetType, direction?)` | This resource can reach a `targetType` through any chain of references (bidirectional BFS). The "no DB in a public subnet" rule = `.denyIfReachable(AwsResource.InternetGateway)` — traverses `db → subnet group → subnet → route_table → route → IGW`. A chain that goes on through what a route leads to (a NAT machine, a firewall, a peering), or through another machine in the same subnet, is could-not-evaluate: the files do not say what comes in by it. `aws_subnet.all["a"]` and `aws_subnet.all["b"]` are two subnets. |
 | `.denyIfSharedWith(sharedType, otherType)` | This resource shares a `sharedType` (e.g. a security group) with a resource of `otherType` (e.g. a public load balancer). Lateral-movement prevention. |
-| `.denyIfReachableAttr(targetType, attr, ...values)` | This resource can reach a `targetType` whose `attr` is in `values`. Combines traversal + attribute check. E.g. `.denyIfReachableAttr(AwsResource.KmsKey, AwsAttribute.KeyManager, 'AWS')` = "KMS key must be customer-managed." |
+| `.denyIfReachableAttr(targetType, attr, ...values)` | This resource can reach a `targetType` whose `attr` is in `values`. Combines traversal + attribute check. E.g. `.denyIfReachableAttr(AwsResource.KmsKey, AwsAttribute.EnableKeyRotation, 'false')` = "must not use a KMS key with `enable_key_rotation = false`." A key that leaves the attribute out passes. |
 
 `direction` defaults to `'both'` (forward + reverse traversal). Forward follows edges from this resource outward; reverse finds resources that reference this one. The "no DB in public subnet" chain alternates both.
 

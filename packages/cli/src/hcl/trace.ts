@@ -148,16 +148,14 @@ export function moduleInstance(file: string): string {
  * called: its caller, then the caller of that, and the root last. Empty for a
  * root. What a call gives a module can name a resource of any of them.
  */
-export function callersOf(file: string): string[] {
-  if (!file.endsWith(')')) return []
+export function* callersOf(file: string): Generator<string> {
+  if (!file.endsWith(')')) return
   const hops = file.split(HOP)
   // A module that the directory of the project calls has no hop for the root.
-  // The name of any other root is written with escapes there, and without them
-  // in the paths of its files.
-  const root = hops[0]!.endsWith(')') ? '.' : decodeURIComponent(hops.shift()!)
-  const from = root === '.' ? '' : `${file.split(HOP, 1)[0]!}${HOP}`
-  const calls = hops
-    .slice(0, -1)
-    .map((_, i) => moduleInstance(from + hops.slice(0, i + 1).join(HOP)))
-  return [...calls.reverse(), root]
+  const hasRoot = !hops[0]!.endsWith(')')
+  for (let last = hops.length - 1; last > (hasRoot ? 1 : 0); last--)
+    yield moduleInstance(hops.slice(0, last).join(HOP))
+  // The name of any other root is written with escapes there, and without them in
+  // the paths of its files.
+  yield hasRoot ? decodeURIComponent(hops[0]!) : '.'
 }

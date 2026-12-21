@@ -1106,8 +1106,8 @@ own-the-WASM future mitigation.
   round and was planned for 2.5.1, which shipped without it (see "The `%{`
   stopgap and the narrow 7d").
 - **A ref to one `for_each` instance associates every instance** — OPEN,
-  **silent false pass** (pre-existing). `RESOURCE_REF` (`graph.ts`) and the
-  association index drop the instance index: with `aws_s3_bucket.data`
+  **silent false pass** (pre-existing). The association index drops
+  the instance index: with `aws_s3_bucket.data`
   over `toset(["a","b"])`, an SSE configuration with
   `bucket = aws_s3_bucket.data["a"].id` makes BOTH instances pass. Fix: keep
   a literal index as part of the association key; an index that does not
@@ -1452,8 +1452,9 @@ own-the-WASM future mitigation.
   the same marks.
 - **A conditional that starts with a resource reference is read as a
   link** — DONE in 2.10.0 for the association rules (`src/engine/associations.ts`)
-  and the typed attributes of the graph rules; OPEN for the attributes without a
-  type (`firstReference`, `src/engine/graph.ts`). Found by step 8e's review. What it
+  and the typed attributes of the graph rules. For the attributes without a type
+  (`depend`, `src/engine/graph.ts`) both sides are seen since 2.10.0, and the first
+  name is still a link beside them: OPEN, LOW. Found by step 8e's review. What it
   was: `refAtBottom`
   (`normalize.ts`) and `RESOURCE_REF` (`graph.ts`) take the first
   `${type.name` in an expression as the whole value's reference. So
@@ -1463,9 +1464,9 @@ own-the-WASM future mitigation.
   fails `b`. (`"${aws_s3_bucket.b.id}-logs"` is read as a link to `b` the
   same way.) Fix: a reference is a definite link only when it is the whole
   expression (with its attribute path and index); otherwise each resource
-  named may be the one (`resourcesNamed`). For what is still open: read the
-  attributes without a type in the same way, and measure on the corpus and the
-  dogfood first, as it moves verdicts from pass to could-not-evaluate.
+  named may be the one (`resourcesNamed`). For what is still open: no link to the
+  first name of an expression that has more in it, only to one in a text
+  (`"${aws_s3_bucket.b.arn}/*"`).
   The same shortcut took a condition that starts with `each.`, `count.`,
   `terraform.`, `module.` or `path.` for a resource reference
   (`refAtBottom` leaves out only `var`, `local` and `data`). So with `user =
@@ -1775,11 +1776,100 @@ How to read them on `main`:
   with `security_groups = var.sgs` (unknown) may share the database's group, but
   the database passed. Now it is could-not-evaluate, if both are in the same
   module instance.
-- **`denyIfReachable` does not follow DB subnet groups** — OPEN, a **silent
-  false pass** (pre-existing; found by the 7c security gate round 4). A path
-  `db_subnet_group_name` → `aws_db_subnet_group.subnet_ids` → a public
-  subnet passes, even with a literal list. Fix: classify both as routing
-  edges.
+- ✅ **`denyIfReachable` does not follow DB subnet groups** — DONE in 2.10.0
+  (`LINKS_BY_TYPE`, `src/engine/graph.ts`). A **silent false pass** (pre-existing;
+  found by the 7c security gate round 4): a path `db_subnet_group_name` →
+  `aws_db_subnet_group.subnet_ids` → a public subnet passed, even with a literal
+  list. So `cisAws`'s `no-db-in-public-subnet` passed every `aws_db_instance`, which
+  has no other way to name a subnet. It goes from a database to the subnets, and not
+  back. What is left:
+  - **The other groups of subnets are not followed** — OPEN, a silent false pass, LOW:
+    no preset asks. `aws_elasticache_subnet_group`, `aws_redshift_subnet_group`,
+    `aws_neptune_subnet_group`, `aws_dax_subnet_group`, `aws_memorydb_subnet_group`,
+    and the `subnet_ids` of a cluster or a function. Fix: a line for each in `LINKS` and
+    `LINKS_BY_TYPE`. (`aws_dms_replication_subnet_group` is not in the vocabulary.)
+  - **A database that takes its group from another resource** — OPEN, a silent false
+    pass, LOW. A cluster instance that names only its cluster, and a replica that names
+    only its source, are in the group of that one. Fix: a one-way edge by
+    `cluster_identifier` and `replicate_source_db`, where no group is named.
+  - **Two groups with one name are could-not-evaluate** — OPEN, LOW, precision. In two
+    regions, the `provider` says which. Fix: leave out a group of another provider.
+  - **A group whose name is not known, and a database that names it by a text** — OPEN,
+    a silent false pass, LOW. `name = "${var.env}-db"` and `db_subnet_group_name =
+    "prod-db"`. Fix: could-not-evaluate where a group of the folder has such a name.
+- ✅ **A way went through what a route leads to** — DONE in 2.10.0 (`onward`,
+  `src/engine/graph.ts`). A false violation: a private subnet whose traffic goes out by
+  a machine in a public subnet, or that has a peering with a network that has an internet
+  gateway, counted as public. In 1,098 public folders 13 instances and 6 mount targets
+  did. It is could-not-evaluate now, as the machine can be a firewall that lets traffic
+  in.
+- ✅ **A way went through a neighbour in the same subnet** — DONE in 2.10.0 (`isIn`). A
+  machine with an interface in a private and one in a public subnet made the private one
+  public, and so did an endpoint in both. An Azure machine without a public IP counted
+  as one that has it if another machine in its subnet does. All are could-not-evaluate
+  now. In 1,098 public folders 3 of 647 violations went so, by two firewalls. What is
+  left of these two:
+  - **What is in a subnet by another resource is could-not-evaluate** — OPEN, LOW,
+    precision (a right violation before 2.10.0). A rule that looks from a subnet for a
+    machine which names its interface, and not the subnet, finds the interface for certain
+    and the machine perhaps. The same for an endpoint by its
+    `aws_vpc_endpoint_subnet_association`. No preset asks. Fix: a way also ends for certain
+    at what names the interface, and at the endpoint of the association.
+  - **The private interface of a machine with two counts as public** — OPEN, LOW, a false
+    violation (pre-existing), for a rule about `aws_network_interface`. The way goes to the
+    machine and on by its other interface. Fix: such a way is one that there may be.
+  - **Azure NAT gateways are not in the vocabulary** — OPEN, LOW. When
+    `azurerm_nat_gateway` and its associations are added, the public IP of the gateway must
+    be no way on (`onward: 'never'`): a machine behind it is not public.
+  - **A rule about an endpoint for S3 does not see `route_table_ids`** — OPEN, a silent
+    false pass, LOW (pre-existing). An `aws_vpc_endpoint` can list its route tables itself,
+    and only `aws_vpc_endpoint_route_table_association` is a link. Fix: a line in
+    `LINKS_BY_TYPE`, from the endpoint to its tables, that no way goes through.
+  - **A way over a peering to an internet gateway is could-not-evaluate** — OPEN, LOW,
+    precision. AWS lets no traffic through a peering to the gateway of the other network,
+    so the rule could pass. Fix: a way that came over a peering does not go on to a
+    gateway, but still to what is in the subnets there.
+- ✅ **The instances of one block were one subnet** — DONE in 2.10.0 (`instanceAt`,
+  `src/engine/graph.ts`). A false violation: with one `aws_subnet` block for a public and a
+  private subnet, `aws_subnet.all["private"]` counted as public by the route table of
+  `aws_subnet.all["public"]`. It was so for 2 machines in 1,098 public folders. What is
+  left:
+  - **A key that is not a plain text or number is that of each instance** — OPEN, LOW, a
+    false violation, where the subnets of one block have two route tables. Such a key is
+    `[count.index + 2]`, `[each.key]` with a `for_each` that is written out, and
+    `[local.tier]`. It is older for a machine, and new in 2.10.0 for a database, which
+    passed before. In the 1,098 folders 1 of 597 violations is one: a machine. Fix:
+    could-not-evaluate where a block has associations with two tables.
+  - **The instances of the resource that has the value are one** — OPEN, LOW, a false
+    violation, as the one before. One `aws_route_table_association` with `for_each` that
+    gives `aws_subnet.all[each.key]` the table `aws_route_table.all[each.key]`, and one
+    `aws_db_subnet_group` with `for_each`. None in the 1,098 folders. Fix: a place for each
+    instance, by its `instanceKey`.
+  - **What is in another subnet of a block is could-not-evaluate, if neither has an
+    association of its own** — OPEN, LOW, precision (a right violation before 2.10.0). A
+    mount target in `aws_subnet.a[0]`, a machine in `aws_subnet.a[1]`, and a rule from the
+    one to the other: `aws_subnet.a[count.index]` in the association does not say whether
+    both have the same table. No preset asks. Fix: for certain where the table is not one of
+    a block, or where there is no association at all.
+  - **A `dynamic` block over what is written out has only the last one of it** — OPEN, LOW, a
+    pass in silence: see "A `dynamic` block's elements: the last one won". With
+    `for_each = { a = aws_network_interface.a.id, b = aws_network_interface.b.id }` a machine
+    has the interface `b` only, and with a list of two subnets a load balancer is in the
+    second one only. It is older with two `aws_subnet` blocks, and new in 2.10.0 with two
+    instances of one block, a violation before. None in the 1,098 folders.
+  - **An association with `count` counts for each subnet of the block** — OPEN, LOW, a pass in
+    silence (pre-existing). With `count = 2` and three subnets, the third one has none, and
+    an association with an unknown subnet is not taken to be its. Fix: a place for each
+    instance, as above.
+  - **An association of which neither the subnet nor the route table is known** — OPEN, LOW, a
+    pass in silence (a violation before 2.10.0, as all subnets of a block were one). It is the
+    limit of two unknown values in a row, for the instances of a block too: with
+    `var.subnets[count.index]` and `var.tables[count.index]` nothing says that a subnet of the
+    block has one of its tables. No violation in the 1,098 folders is lost by it.
+  - **`.denyIfSharedWith()` takes the instances of a security group for one** — OPEN, a
+    false violation (pre-existing). A database with `aws_security_group.tier["db"]` and a
+    load balancer with `aws_security_group.tier["edge"]`: 1 of 8 such violations in the
+    1,098 folders. Fix: `instanceAt` for the edges of type `security` too.
 - **A template map key in a module call is not resolved in the caller** —
   OPEN, precision only (could-not-evaluate, never a pass; 7c quality gate
   round 5). `rules = { "${var.admin_port}" = "0.0.0.0/0" }` reaches the
@@ -1836,8 +1926,8 @@ How to read them on `main`:
   indentation flush) — or let `denyLiteral` alone read "written in the
   file" without the value.
 - ✅ **A comparison is read as its first operand** — DONE in 2.10.0 for the
-  association rules, where it is could-not-evaluate now; the attributes without a type
-  of the graph rules read it as before. LOW (7c security gate round 6). `user = aws_iam_user.b.name != "x"`
+  association rules, where it is could-not-evaluate now; for the attributes without a
+  type of the graph rules, the first operand is still a link. LOW (7c security gate round 6). `user = aws_iam_user.b.name != "x"`
   links to `b` (`refAtBottom` takes the first ref): a false link — a
   violation for `denyIfAssociated`, a pass for `mustHaveAssociated` — on a
   `via` that Terraform would reject as a bool. Fix: a value whose top-level
@@ -2414,18 +2504,20 @@ How to read them on `main`:
   12): the builder takes `(string | number)[]`, but `7` never equalled `"7"`. Both
   are compared as text now, and a target attribute that is not known
   (`key_manager = var.km`), which passed too, is could-not-evaluate. What is left:
-  - **Two resources that name the same thing in an attribute without a type are
+  - **Two resources that name the same module in an attribute without a type are
     linked** — OPEN, LOW, a false violation (found by the 2.10.0 quality gate).
-    `description = "${terraform.workspace} logs"` on a key and `bucket =
-    "${terraform.workspace}-data"` on a bucket link the two, and so does
-    `each.value` over a variable in both. The same link is right
-    where both name `module.bucket.id`. Fix: link by a whole value that is the same,
-    and not by the first name in a text (`firstReference`).
+    `description = module.label.id` on a key and `bucket = module.label.id` on a bucket
+    link the two. The same link is right where both name `module.bucket.id`. Until
+    2.10.0 `terraform.workspace`, `path.module` and `each.value` linked two resources as
+    well (`NO_THING`, `src/engine/graph.ts`). Fix: follow the output into the module.
   - **The text of a bool is not converted** — OPEN, LOW. `enable_key_rotation =
     "0"` does not match `'false'`. Fix: read bool text as the bool (`textOf`).
-  - **The `data-protection` preset's `no-aws-managed-kms` rule may never fire** —
-    OPEN, to confirm. It checks `key_manager`, which as far as we know AWS
-    computes rather than an `aws_kms_key` argument.
+  - ✅ **The `data-protection` preset's `no-aws-managed-kms` rule may never fire** —
+    DONE in 2.10.0: the rule is removed. It checked `key_manager`, which only the data
+    source `aws_kms_key` has. All it could say was could-not-evaluate. To ask for a key
+    of the project, the vocabulary needs a name for
+    `rule.apply_server_side_encryption_by_default.kms_master_key_id`, which it has not:
+    `AwsAttribute.KmsMasterKeyId` is an attribute at the top of a resource.
 - **`denyEgress` does not read `aws_security_group_rule` with `type =
   "egress"`** — OPEN, INFO (pre-existing; 7c quality gate round 12; no
   preset uses `denyEgress`). Fix: route such a rule to egress.

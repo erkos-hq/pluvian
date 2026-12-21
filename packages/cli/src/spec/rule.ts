@@ -217,7 +217,7 @@ export type Condition =
     }
   // v2 graph layer (doc 10): deny if this resource can reach a `targetType`
   // whose `attr` is in `values`. Combines graph traversal + attribute check.
-  // Use case: "bucket → kms_key → key_manager must not be 'AWS'."
+  // Use case: "bucket → kms_key → enable_key_rotation must not be 'false'."
   | {
       readonly kind: 'denyIfReachableAttr'
       readonly targetType: AnyResource
@@ -809,8 +809,9 @@ export class RuleBuilder {
 
   /** v2 graph layer (doc 10): deny if this resource can reach a `targetType`
    *  whose `attr` is in `values`. Combines traversal + attribute check.
-   *  E.g. `.denyIfReachableAttr(KmsKey, KeyManager, 'AWS')` = "KMS key must
-   *  not be AWS-managed." */
+   *  E.g. `.denyIfReachableAttr(KmsKey, EnableKeyRotation, 'false')` = "must
+   *  not use a KMS key with `enable_key_rotation = false`." A key that leaves the
+   *  attribute out passes. */
   denyIfReachableAttr(
     targetType: AnyResource,
     attr: AnyAttribute,

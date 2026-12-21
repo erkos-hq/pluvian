@@ -25,20 +25,16 @@ const withLists = (
 ): NormalizedResource => ({ ...r, lists })
 
 /** An unresolved attribute that resolves to a resource ref (a graph edge). */
-const ref = (expr: string, type: string, name: string): NormalizedValue => ({
-  kind: 'unresolved',
-  expr,
-  resolvedRef: { type, name },
-})
+const ref = (expr: string): NormalizedValue => ({ kind: 'unresolved', expr })
 
 /** The engine's scoped node key for a resource declared in `file`. */
 const addr = (type: string, name: string, file = 'main.tf') =>
   scopeKey(file, `${type}.${name}`)
 
 describe('buildGraph — graph construction', () => {
-  it('builds a forward edge from a resolvedRef attribute', () => {
+  it('builds a forward edge from an attribute with a reference', () => {
     const db = res('aws_db_instance', 'db', {
-      subnet_id: ref('${aws_subnet.public.id}', 'aws_subnet', 'public'),
+      subnet_id: ref('${aws_subnet.public.id}'),
     })
     const subnet = res('aws_subnet', 'public')
     const g = buildGraph([db, subnet])
@@ -50,7 +46,7 @@ describe('buildGraph — graph construction', () => {
 
   it('builds a reverse edge (who references this resource?)', () => {
     const db = res('aws_db_instance', 'db', {
-      subnet_id: ref('${aws_subnet.public.id}', 'aws_subnet', 'public'),
+      subnet_id: ref('${aws_subnet.public.id}'),
     })
     const subnet = res('aws_subnet', 'public')
     const g = buildGraph([db, subnet])
@@ -76,13 +72,13 @@ describe('buildGraph — multi-hop traversal (the killer use case)', () => {
   // This is the "no DB in a public subnet" chain — 5 hops, bidirectional.
   const topology = (): NormalizedResource[] => [
     res('aws_db_instance', 'public_db', {
-      subnet_id: ref('${aws_subnet.public.id}', 'aws_subnet', 'public'),
+      subnet_id: ref('${aws_subnet.public.id}'),
     }),
     res('aws_subnet', 'public'),
     // The association points AT the subnet (forward: assoc → subnet).
     res('aws_route_table_association', 'rta', {
-      subnet_id: ref('${aws_subnet.public.id}', 'aws_subnet', 'public'),
-      route_table_id: ref('${aws_route_table.rt.id}', 'aws_route_table', 'rt'),
+      subnet_id: ref('${aws_subnet.public.id}'),
+      route_table_id: ref('${aws_route_table.rt.id}'),
     }),
     res('aws_route_table', 'rt'),
     // The route references the IGW (forward: rt → igw via gateway_id attr).
@@ -90,11 +86,7 @@ describe('buildGraph — multi-hop traversal (the killer use case)', () => {
     // we model the route's gateway_id as an attribute on the route_table
     // (simplification — the real flatten already extracts nested attrs).
     res('aws_route_table', 'rt', {
-      gateway_id: ref(
-        '${aws_internet_gateway.igw.id}',
-        'aws_internet_gateway',
-        'igw',
-      ),
+      gateway_id: ref('${aws_internet_gateway.igw.id}'),
     }),
     res('aws_internet_gateway', 'igw'),
   ]
@@ -126,24 +118,16 @@ describe('buildGraph — multi-hop traversal (the killer use case)', () => {
   it('a private DB (no route to an IGW) does NOT reach the Internet Gateway', () => {
     const privateTopology: NormalizedResource[] = [
       res('aws_db_instance', 'private_db', {
-        subnet_id: ref('${aws_subnet.private.id}', 'aws_subnet', 'private'),
+        subnet_id: ref('${aws_subnet.private.id}'),
       }),
       res('aws_subnet', 'private'),
       res('aws_route_table_association', 'rta_private', {
-        subnet_id: ref('${aws_subnet.private.id}', 'aws_subnet', 'private'),
-        route_table_id: ref(
-          '${aws_route_table.rt_private.id}',
-          'aws_route_table',
-          'rt_private',
-        ),
+        subnet_id: ref('${aws_subnet.private.id}'),
+        route_table_id: ref('${aws_route_table.rt_private.id}'),
       }),
       // Private route table routes to a NAT gateway, NOT an IGW.
       res('aws_route_table', 'rt_private', {
-        nat_gateway_id: ref(
-          '${aws_nat_gateway.nat.id}',
-          'aws_nat_gateway',
-          'nat',
-        ),
+        nat_gateway_id: ref('${aws_nat_gateway.nat.id}'),
       }),
       res('aws_nat_gateway', 'nat'),
     ]
@@ -164,7 +148,7 @@ describe('buildGraph — module-scope isolation', () => {
     const rootDb = res(
       'aws_db_instance',
       'db',
-      { subnet_id: ref('${aws_subnet.sub.id}', 'aws_subnet', 'sub') },
+      { subnet_id: ref('${aws_subnet.sub.id}') },
       'main.tf',
     )
     const rootSubnet = res('aws_subnet', 'sub', {}, 'main.tf')
@@ -199,12 +183,8 @@ describe('buildGraph — module-scope isolation', () => {
 describe('buildGraph — multiple edges from one resource', () => {
   it('a resource with multiple ref attrs creates multiple edges', () => {
     const ec2 = res('aws_instance', 'web', {
-      subnet_id: ref('${aws_subnet.main.id}', 'aws_subnet', 'main'),
-      vpc_security_group_ids: ref(
-        '${aws_security_group.sg.id}',
-        'aws_security_group',
-        'sg',
-      ),
+      subnet_id: ref('${aws_subnet.main.id}'),
+      vpc_security_group_ids: ref('${aws_security_group.sg.id}'),
     })
     const subnet = res('aws_subnet', 'main')
     const sg = res('aws_security_group', 'sg')
@@ -228,42 +208,26 @@ describe('buildGraph — resource-type-aware edge classification (NAT subnet_id)
     // NAT.subnet_id → structural (excluded from routing queries).
     const topo = (): NormalizedResource[] => [
       res('aws_db_instance', 'priv_db', {
-        subnet_id: ref('${aws_subnet.priv.id}', 'aws_subnet', 'priv'),
+        subnet_id: ref('${aws_subnet.priv.id}'),
       }),
       res('aws_subnet', 'priv'),
       res('aws_route_table_association', 'rta_priv', {
-        subnet_id: ref('${aws_subnet.priv.id}', 'aws_subnet', 'priv'),
-        route_table_id: ref(
-          '${aws_route_table.rt_priv.id}',
-          'aws_route_table',
-          'rt_priv',
-        ),
+        subnet_id: ref('${aws_subnet.priv.id}'),
+        route_table_id: ref('${aws_route_table.rt_priv.id}'),
       }),
       res('aws_route_table', 'rt_priv', {
-        nat_gateway_id: ref(
-          '${aws_nat_gateway.nat.id}',
-          'aws_nat_gateway',
-          'nat',
-        ),
+        nat_gateway_id: ref('${aws_nat_gateway.nat.id}'),
       }),
       res('aws_nat_gateway', 'nat', {
-        subnet_id: ref('${aws_subnet.pub.id}', 'aws_subnet', 'pub'),
+        subnet_id: ref('${aws_subnet.pub.id}'),
       }),
       res('aws_subnet', 'pub'),
       res('aws_route_table_association', 'rta_pub', {
-        subnet_id: ref('${aws_subnet.pub.id}', 'aws_subnet', 'pub'),
-        route_table_id: ref(
-          '${aws_route_table.rt_pub.id}',
-          'aws_route_table',
-          'rt_pub',
-        ),
+        subnet_id: ref('${aws_subnet.pub.id}'),
+        route_table_id: ref('${aws_route_table.rt_pub.id}'),
       }),
       res('aws_route_table', 'rt_pub', {
-        gateway_id: ref(
-          '${aws_internet_gateway.igw.id}',
-          'aws_internet_gateway',
-          'igw',
-        ),
+        gateway_id: ref('${aws_internet_gateway.igw.id}'),
       }),
       res('aws_internet_gateway', 'igw'),
     ]
@@ -281,23 +245,15 @@ describe('buildGraph — resource-type-aware edge classification (NAT subnet_id)
   it('aws_db_instance.subnet_id stays routing (the governed case)', () => {
     const g = buildGraph([
       res('aws_db_instance', 'db', {
-        subnet_id: ref('${aws_subnet.pub.id}', 'aws_subnet', 'pub'),
+        subnet_id: ref('${aws_subnet.pub.id}'),
       }),
       res('aws_subnet', 'pub'),
       res('aws_route_table_association', 'rta', {
-        subnet_id: ref('${aws_subnet.pub.id}', 'aws_subnet', 'pub'),
-        route_table_id: ref(
-          '${aws_route_table.rt.id}',
-          'aws_route_table',
-          'rt',
-        ),
+        subnet_id: ref('${aws_subnet.pub.id}'),
+        route_table_id: ref('${aws_route_table.rt.id}'),
       }),
       res('aws_route_table', 'rt', {
-        gateway_id: ref(
-          '${aws_internet_gateway.igw.id}',
-          'aws_internet_gateway',
-          'igw',
-        ),
+        gateway_id: ref('${aws_internet_gateway.igw.id}'),
       }),
       res('aws_internet_gateway', 'igw'),
     ])
@@ -337,7 +293,7 @@ describe('buildGraph — conditional edges (honest could-not-evaluate)', () => {
   it('a fully-resolved chain that misses the target is a definite pass', () => {
     const g = buildGraph([
       res('aws_db_instance', 'db', {
-        subnet_id: ref('${aws_subnet.priv.id}', 'aws_subnet', 'priv'),
+        subnet_id: ref('${aws_subnet.priv.id}'),
       }),
       res('aws_subnet', 'priv'),
       res('aws_nat_gateway', 'nat'),
@@ -393,8 +349,8 @@ describe('buildGraph — conditional edges (honest could-not-evaluate)', () => {
       g.reachableAttr(
         addr('aws_s3_bucket', 'data'),
         'aws_kms_key',
-        'key_manager',
-        ['AWS'],
+        'enable_key_rotation',
+        ['false'],
         'both',
       ),
     ).toMatchObject({ reachable: false, conditional: true })
@@ -411,7 +367,7 @@ describe('buildGraph — list-valued reference edges', () => {
     const db = withLists(res('aws_db_instance', 'db'), {
       vpc_security_group_ids: {
         kind: 'resolved',
-        items: [ref('${aws_security_group.sg.id}', 'aws_security_group', 'sg')],
+        items: [ref('${aws_security_group.sg.id}')],
       },
     })
     const sg = res('aws_security_group', 'sg')
@@ -452,20 +408,12 @@ describe('buildGraph — Azure VM → NIC → Public IP (cross-cloud graph)', ()
     withLists(res('azurerm_linux_virtual_machine', 'vm'), {
       network_interface_ids: {
         kind: 'resolved',
-        items: [
-          ref(
-            '${azurerm_network_interface.nic.id}',
-            'azurerm_network_interface',
-            'nic',
-          ),
-        ],
+        items: [ref('${azurerm_network_interface.nic.id}')],
       },
     }),
     res('azurerm_network_interface', 'nic', {
       'ip_configuration.public_ip_address_id': ref(
         '${azurerm_public_ip.pub.id}',
-        'azurerm_public_ip',
-        'pub',
       ),
     }),
     res('azurerm_public_ip', 'pub'),
@@ -488,13 +436,7 @@ describe('buildGraph — Azure VM → NIC → Public IP (cross-cloud graph)', ()
       withLists(res('azurerm_linux_virtual_machine', 'vm'), {
         network_interface_ids: {
           kind: 'resolved',
-          items: [
-            ref(
-              '${azurerm_network_interface.nic.id}',
-              'azurerm_network_interface',
-              'nic',
-            ),
-          ],
+          items: [ref('${azurerm_network_interface.nic.id}')],
         },
       }),
       res('azurerm_network_interface', 'nic'),
