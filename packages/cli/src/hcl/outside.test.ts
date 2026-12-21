@@ -6,6 +6,7 @@ import {
   argumentGiven,
   ELEMENT_FROM_OUTSIDE,
   ELEMENT_GIVEN,
+  GivenTexts,
   holdsExpression,
   readsGiven,
   readsOutside,
@@ -715,6 +716,46 @@ describe('holdsExpression', () => {
     expect(holdsExpression(map)).toBe(false)
     expect(holdsExpression(map)).toBe(false)
     expect(reads).toBe(1)
+  })
+})
+
+describe('GivenTexts', () => {
+  const given = (here: unknown, there: unknown, texts: string[]) => {
+    const all = new GivenTexts()
+    all.add(here, there)
+    return texts.filter((text) => all.has(text))
+  }
+  const texts = ['a', 'b', 'c']
+
+  it('has each text that is another one in the same place', () => {
+    expect(given('a', 'a', texts)).toEqual([])
+    expect(given('a', '?', texts)).toEqual(['a'])
+    expect(given(['a', 'b'], ['a', '?'], texts)).toEqual(['b'])
+    const here = { x: 'a', y: [{ z: 'b' }, 'c'] }
+    expect(given(here, { x: 'a', y: [{ z: '?' }, 'c'] }, texts)).toEqual(['b'])
+  })
+
+  it('has each text that has no place there', () => {
+    const here = { x: 'a', y: ['b', null, 1] }
+    for (const there of [undefined, null, '?', {}, { x: '?', y: null }])
+      expect(given(here, there, texts)).toEqual(['a', 'b'])
+    expect(given(null, undefined, texts)).toEqual([])
+  })
+
+  it('compares a value with each other one, and once', () => {
+    let reads = 0
+    const here = {
+      get x() {
+        reads++
+        return 'a'
+      },
+    }
+    const all = new GivenTexts()
+    const same = { x: 'a' }
+    for (const there of [same, same, same]) all.add(here, there)
+    expect([reads, all.has('a')]).toEqual([1, false])
+    all.add(here, { x: '?' })
+    expect(all.has('a')).toBe(true)
   })
 })
 

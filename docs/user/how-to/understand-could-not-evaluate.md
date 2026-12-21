@@ -75,7 +75,7 @@ More than one can be missing. Then the line has all of them up to five, with a `
 
 The line never shows the expression itself, only names: those that your files declare, `each.key`, `each.value`, `count.index`, and a reference that is the whole value. An expression can have a secret in it, and the logs of CI are often public.
 
-It is there for ports, addresses, attributes, lists and tags. It is not there yet for IAM policies and the IAM members and roles of Google Cloud, nor for the rules on what a resource can reach (`.denyIfReachable()`, `.denyIfSharedWith()`, `.denyIfReachableAttr()`), nor for a module that pluvian cannot read, where the reason already names the module. If `pluvian.json` pins a version before 2.8.0, that version prints the report, without this line.
+It is there for ports, addresses, attributes, lists and tags, and since 2.10.0 for the rules on what a resource can reach (`.denyIfReachable()`, `.denyIfSharedWith()`, `.denyIfReachableAttr()`). There, the line says which attribute of which resource it is about, and this can be another resource than that of the finding: `subnet_id of aws_route_table_association.a: var.id has no value in the project`. It is not there yet for IAM policies and the IAM members and roles of Google Cloud, nor for a module that pluvian cannot read, where the reason already names the module. If `pluvian.json` pins a version before 2.8.0, that version prints the report, without this line.
 
 ## What to do about it
 

@@ -8,6 +8,7 @@
  */
 import { codeInTemplate } from './code-mask'
 import type { Hcl2JsonRoot } from './normalize'
+import { RESOURCE } from './resources-named'
 
 /** From where to where a text has something that is not in the plain form. */
 type Cut = readonly [from: number, to: number]
@@ -172,32 +173,101 @@ function without(text: string, cuts: Cut[]): string {
 }
 
 /**
- * What hcl2json gives for a file, with each reference in the plain form. The
- * parentheses of a key stay: in `{ (var.k) = 1 }` they say that it is one.
+ * What hcl2json gives for a file, with each reference in the plain form, and with
+ * the resource in the place of an `each.value` that is one. The parentheses of a
+ * key stay: in `{ (var.k) = 1 }` they say that it is one.
  */
 export function withPlainReferences(root: Hcl2JsonRoot): Hcl2JsonRoot {
-  return inPlainForm(root) as Hcl2JsonRoot
+  const plain = inForm(root, plainReferences, plainKey) as Hcl2JsonRoot
+  const out: Record<string, unknown> = { ...plain }
+  for (const kind of ['resource', 'data'] as const)
+    if (plain[kind]) out[kind] = inBlocks(plain[kind], withoutEachValue)
+  return out as Hcl2JsonRoot
 }
 
-function inPlainForm(value: unknown): unknown {
-  if (typeof value === 'string') return plainReferences(value)
-  if (Array.isArray(value)) return value.map(inPlainForm)
+const plainKey = (key: string): string => plain(key, false)
+
+type Rewrite = (text: string) => string
+
+/** A value with each text and each key in it rewritten. */
+function inForm(value: unknown, text: Rewrite, key: Rewrite): unknown {
+  if (typeof value === 'string') return text(value)
+  if (Array.isArray(value)) return value.map((v) => inForm(v, text, key))
   if (value === null || typeof value !== 'object') return value
-  const keys = plainKeys(Object.keys(value))
+  const keys = keysInForm(Object.keys(value), key)
   return Object.fromEntries(
-    Object.values(value).map((v, i) => [keys[i], inPlainForm(v)]),
+    Object.values(value).map((v, i) => [keys[i], inForm(v, text, key)]),
   )
 }
 
 /**
- * The keys of one object in the plain form, but for those that would be the same
- * one. They stay as they are written: Terraform takes the last one of them, and
+ * The keys of one object rewritten, but for those that would be the same one.
+ * They stay as they are written: Terraform takes the last one of them, and
  * hcl2json does not say which that is, as it sorts the keys.
  */
-function plainKeys(keys: string[]): string[] {
-  const plains = keys.map((key) => plain(key, false))
+function keysInForm(keys: string[], rewrite: Rewrite): string[] {
+  const inOneForm = keys.map(rewrite)
   const once = new Set<string>()
   const twice = new Set<string>()
-  for (const key of plains) (once.has(key) ? twice : once).add(key)
-  return plains.map((key, i) => (twice.has(key) ? keys[i]! : key))
+  for (const key of inOneForm) (once.has(key) ? twice : once).add(key)
+  return inOneForm.map((key, i) => (twice.has(key) ? keys[i]! : key))
+}
+
+/** The blocks of a file by type and name, each one rewritten. */
+function inBlocks(types: object, rewrite: (block: unknown) => unknown): object {
+  const each = (value: unknown, f: (v: unknown) => unknown): unknown =>
+    value === null || typeof value !== 'object' || Array.isArray(value)
+      ? value
+      : Object.fromEntries(Object.entries(value).map(([k, v]) => [k, f(v)]))
+  return each(types, (names) =>
+    each(names, (blocks) =>
+      Array.isArray(blocks) ? blocks.map(rewrite) : rewrite(blocks),
+    ),
+  ) as object
+}
+
+/** `for_each` of a resource, and of no instance or attribute of it. */
+const OF_A_RESOURCE = new RegExp(String.raw`^\$\{(${RESOURCE})\}$`, 'u')
+
+const EACH_VALUE = /(?<![\p{ID_Continue}.-])each\.value(?![\p{ID_Continue}-])/gu
+
+/** The word `each` with no step after it, so that it is no `each.key`. */
+const BARE_EACH = /(?<![\p{ID_Continue}.-])each(?![\p{ID_Continue}-]|\.)/u
+
+/** Whether something in a block has the name `each` for something of its own: a
+ *  `for`, a `dynamic` block, or its iterator. */
+function namesEach(value: unknown): boolean {
+  if (typeof value === 'string')
+    return (
+      value.includes('each') &&
+      (value === 'each' || BARE_EACH.test(codeInTemplate(value) ?? value))
+    )
+  if (value === null || typeof value !== 'object') return false
+  return Object.hasOwn(value, 'each') || Object.values(value).some(namesEach)
+}
+
+/**
+ * A block with `for_each = aws_subnet.public`, and `aws_subnet.public[each.key]`
+ * for each `each.value` in it: the elements are the instances of that resource,
+ * with the same keys.
+ */
+function withoutEachValue(block: unknown): unknown {
+  const forEach = (block as { for_each?: unknown } | null)?.for_each
+  if (typeof forEach !== 'string') return block
+  const resource = OF_A_RESOURCE.exec(forEach)?.[1]
+  if (resource === undefined || namesEach(block)) return block
+  const instance = `${resource}[each.key]`
+  const rewrite: Rewrite = (text) => {
+    if (!text.includes('each.value')) return text
+    const code = codeInTemplate(text)
+    if (code === null) return text
+    let out = ''
+    let at = 0
+    for (const { 0: name, index } of code.matchAll(EACH_VALUE)) {
+      out += text.slice(at, index) + instance
+      at = index + name.length
+    }
+    return out + text.slice(at)
+  }
+  return inForm(block, rewrite, rewrite)
 }

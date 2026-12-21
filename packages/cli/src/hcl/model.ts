@@ -46,6 +46,12 @@ export type NormalizedValue =
        * from those. Set on resource attributes; `denyLiteral` passes only these.
        */
       readonly notWritten?: true
+      /**
+       * The call of the module gave its text, in full or in part: the names in it
+       * can be those of a module that called this one. Set on resource
+       * attributes.
+       */
+      readonly given?: true
       /** Why it is not known, as a finding says it (`why-unknown.ts`). Not for
        *  every value: the parts of a policy have none. */
       readonly because?: string
@@ -236,6 +242,8 @@ export interface NormalizedResource {
    * (the static tool cannot disambiguate instances — that is honest).
    */
   readonly instanceKey?: string
+  /** Its `count` or `for_each` is not known, so there may be none of it. */
+  readonly maybeNone?: true
   readonly ingress: IngressRule[]
   /** What a network ACL's `deny` entries close to ingress. */
   readonly denied?: IngressRule[]

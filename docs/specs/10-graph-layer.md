@@ -17,7 +17,8 @@ traversal (`res.lists`), violation path detail for all three conditions, and the
 first Azure graph rule (`no-vm-public-ip-reachable`: VM → NIC → public IP). The
 doc below is the original design; where the implementation diverged (edge types,
 conditional edges, list traversal, path detail), the divergences are noted
-inline and the code (`src/engine/evaluate.ts`, `buildGraph`) is authoritative.
+inline and the code (`src/engine/graph.ts`, `buildGraph`) is authoritative. Since
+2.10.0, a reference inside something larger counts too: see "What a value names".
 
 Read `06-engine-architecture.md` first — this doc extends its model.
 
@@ -126,6 +127,72 @@ traversed** (`res.lists`, not just scalar attributes) — so
 edges. An **unresolvable** typed edge degrades a query to `couldNotEvaluate`
 (never a false pass).
 
+### What a value names (2.10.0)
+
+A pattern that looks for `type.name` in a text either misses a reference that is
+inside something larger, or takes the first one for the whole value. So the value
+of a typed attribute (the table `LINKS`) is read as an expression
+(`hcl/resources-named.ts`), with three answers:
+
+| The text | Is | What the graph has |
+|---|---|---|
+| `aws_subnet.a.id`, `element(aws_subnet.a[*].id, 0)`, `one([x])`, `try(x, null)` | `x` for certain | an edge |
+| `var.on ? a : b`, `concat([a], [b])[0]` | one of those that it names | an edge that there **may** be, to each |
+| `var.id`, `module.net.subnet_id`, `data.…`, `lower(x)`, `aws_vpc.v.default_security_group_id` | what it does not say | a value that is **not known** (`Open`) |
+
+- **What is not listed is not known.** The reader has a list of functions that
+  give what their arguments have. Any other one can give anything.
+- **Another attribute of a resource is not that resource.** `aws_nat_gateway.n.subnet_id`
+  is a subnet, and pluvian does not follow it. `id`, `arn`, `name` and the like are
+  the resource (`IS_THE_RESOURCE`). An edge to that resource stays, as before
+  2.10.0: an instance in the subnet of another instance is as public as that one.
+- **A structural attribute is read as before**: an edge to the first `type.name`
+  right after a `${` in its text, and none if that is a `var`, a `local` or a `data`.
+  It need not be a resource: two resources that name `module.bucket.id` are linked by
+  it.
+  `.denyIfReachable()` and `.denyIfSharedWith()` do not follow such an edge;
+  `.denyIfReachableAttr()` does.
+- **`each.value` is the resource that `for_each` names**, if it names one and
+  nothing more. It is written so right after parsing (`hcl/references.ts`).
+- **What the call of a module gives** (`given` on a value) has the names of a module
+  that called this one, and does not say of which. So its edges are ones that there
+  may be: to the resource of that name here, and in each caller. A reference that
+  the module wrote beside it is certain: with
+  `for_each = [{ cidr = var.r, gateway = aws_internet_gateway.g.id }]`, only the
+  first field is given. Each value is worked out a second time without what the call
+  gave (`hcl/without-given.ts`), and has to be the same.
+
+**A value that is only one of several is no way between them.** With
+`subnet_id = var.on ? private : public`, the resource may be in either subnet, but
+a neighbour in the private one does not come to the public one by it. An edge
+from an attribute that takes one resource has its value as `choice`, and a walk
+does not come in by one edge of a choice and go out by another one.
+
+**A value of another resource can count too.** An association with
+`subnet_id = var.id` can be that of any subnet. It counts for a subnet of the same
+module instance only where the association itself leads to what the rule looks for,
+and where the subnet has no association that is certain: a subnet has one at most.
+An association of which the table leads there only by a value that is not known
+does not count.
+
+**One walk answers for all resources.** Each step can be taken in both ways, and so
+can what is ruled out. So the graph walks from what the rule looks for, over the
+edges that are certain: a resource that this walk comes to is a violation. Another
+walk goes over all edges, from there and from the values that are not known: a
+resource that only this one comes to is could-not-evaluate. (A walk before it finds
+which unknown values of other resources count.) The finding names the values that
+are not known on the shortest way there, five at most (`detail`).
+
+What this does not see:
+
+- The instances of one resource (`count`, `for_each`) are one node.
+- A module output is not known (`module.net.subnet_id`): its resource is not
+  followed into the module.
+- A value that is not known and names nothing counts for the resources of its own
+  module instance only.
+- A resource whose `count` is known to be 0 is not in the graph, so a value that
+  names it is could-not-evaluate.
+
 ### Bidirectional adjacency
 
 The graph supports traversal in BOTH directions:
@@ -161,7 +228,7 @@ interface ResourceGraph {
 
 interface ReachResult {
   readonly reachable: boolean
-  readonly conditional: boolean  // true if any edge in the path was unresolvable
+  readonly conditional: boolean  // not reached, but it may be (2.10.0: with `because`)
 }
 ```
 
@@ -222,9 +289,9 @@ Evaluation:
 function evalDenyIfReachable(c, r, ctx): ConditionOutcome {
   const start = assocKey(r.file, `${r.type}.${r.name}`)
   const result = ctx.graph.canReach(start, c.targetType, c.direction ?? 'both')
-  if (result.reachable && !result.conditional)
+  if (result.reachable)
     return { kind: 'violation', detail: `reachable to ${c.targetType}` }
-  if (result.reachable && result.conditional)
+  if (result.conditional)
     return { kind: 'cannotEvaluate', reason: `path to ${c.targetType} is partially unresolvable` }
   return { kind: 'pass' }
 }
@@ -252,10 +319,10 @@ resource and the other type → violation.
 
 | Situation | Edge state | Query result | Evaluator outcome |
 |---|---|---|---|
-| Chain fully resolved (all refs concrete) | All edges definite | `reachable: true, conditional: false` | **violation** |
-| Chain partially unresolvable (a var/local didn't bottom out) | Some edges `conditional: true` | `reachable: true, conditional: true` | **could-not-evaluate** |
-| No path exists | No edges to traverse | `reachable: false` | **pass** (definite absence) |
-| Start resource has no edges at all | Empty adjacency | `reachable: false` | **pass** |
+| Chain fully resolved (all refs concrete) | All edges certain | `reachable: true` | **violation** |
+| A way to the target over an edge that there may be, or to a value that is not known (2.10.0) | Some edges `possible`, or an `Open` value | `reachable: false, conditional: true, because` | **could-not-evaluate** |
+| The attribute that `denyIfReachableAttr` reads is not known, or not the same in each instance (2.10.0) | All edges certain | `reachable: false, conditional: true, because` | **could-not-evaluate** |
+| No path exists | No edges to traverse | both `false` | **pass** (definite absence) |
 
 This preserves pluvian's core discipline: **never a guess, never a false
 verdict.** A partially-resolved chain degrades to CNE, not a violation and
@@ -328,13 +395,9 @@ rule()
 ## Performance
 
 - **Graph construction:** O(R × A) where R = resources, A = avg attributes per resource. For 1200 resources × ~10 attrs = ~12k iterations. Sub-10ms (same class as `buildAssociations`).
-- **Query (BFS/DFS):** O(V + E) per query. With <500 resources and <2000 edges (typical repo), each query is sub-millisecond.
-- **Optimization (pre-computed public-subnet set):** for the common
-  `denyIfReachable(InternetGateway)` rule, pre-compute the set of "public
-  subnets" (subnets with a route to an IGW) ONCE, then each resource's check
-  is a constant-time lookup (is my subnet in the public set?). This avoids
-  per-resource BFS for the hottest query. The pre-computation is a future
-  optimization; v1 does raw BFS (sufficient for typical repo sizes).
+- **Query (BFS/DFS):** O(V + E) per rule since 2.10.0, not per resource: one walk
+  back from the target answers for all of them ("What a value names"). `denyIfSharedWith`
+  looks only at the groups of its own resource.
 
 ## Module boundaries
 
@@ -368,14 +431,13 @@ for associations: a submodule's `aws_iam_role_policy` referencing
    violating fixture + a passing fixture).
 3. **`denyIfSharedWith`** — the SG-shared condition.
 4. **`denyIfReachableAttr`** — traversal + attribute check (KMS key manager).
-5. **Pre-computed public-subnet set** — the perf optimization for the hottest query.
+5. **Pre-computed public-subnet set** — the perf optimization for the hottest
+   query. *(2.10.0: not needed, as one walk answers for all resources.)*
 6. **Edge types** (future) — `references` / `attached` / `routes` for rules
    that need to distinguish the semantic nature of connections.
 
 ## What this doc does NOT decide
 
-- **Edge types.** v1 is untyped (all refs → edges). Types are a future
-  refinement for rules that need to follow only routing edges, for example.
 - **Module-output edges.** Cross-module graph traversal (a root resource
   reaching into a followed module's resources via `module.x.y` outputs) is
   reserved for a future iteration. v1 is intra-module only.

@@ -5,8 +5,22 @@
  * the graph conditions (`denyIfReachable`, `denyIfSharedWith`,
  * `denyIfReachableAttr`) query it.
  */
-import { NormalizedResource, NormalizedValue } from '../hcl/model'
-import { moduleInstance } from '../hcl/trace'
+import {
+  areOneChoice,
+  Edges,
+  pathToStart,
+  put,
+  walk,
+  type Direction,
+  type Edge,
+  type EdgeType,
+  type GraphEdge,
+  type Walk,
+  type Way,
+} from './graph-walk'
+import { NormalizedResource, NormalizedValue, Unresolved } from '../hcl/model'
+import { resourcesNamed, type ResourcesNamed } from '../hcl/resources-named'
+import { callersOf, moduleInstance } from '../hcl/trace'
 
 /**
  * Scope key for cross-resource association and graph nodes: the resource's
@@ -36,55 +50,68 @@ export const RESOURCE_REF = /\$\{\s*([a-z][a-z0-9_]*)\.([A-Za-z0-9_-]+)/
 
 // ── v2 graph layer (doc 10) ──────────────────────────────────────────────
 
-/** Semantic category of a graph edge, derived from the referencing attribute.
- *  Prevents false-positive over-connection (e.g. `vpc_id` links every VPC
- *  resource through the VPC node — a structural dependency, not a routing path). */
-type EdgeType = 'routing' | 'security' | 'encryption' | 'structural'
+/** What a typed attribute links to: the kind of edge, and the types of resource
+ *  that it can name, for where its value does not say which. */
+interface Link {
+  readonly edgeType: EdgeType
+  readonly names: RegExp
+}
 
-/** Attributes whose reference edges represent NETWORK REACHABILITY paths —
- *  AWS route-table targets (subnet membership, route-table association,
- *  gateway/nat/tgw targeting) PLUS the cross-cloud network-attachment edges
- *  (Azure VM → NIC, NIC → public IP). `network_interface_id` (AWS ENI) and its
- *  Azure plural `network_interface_ids` are network attachments; a NIC's
- *  `public_ip_address_id` is a direct internet-exposure edge. Together these
- *  let `denyIfReachable(['routing'])` follow both AWS route chains and the
- *  Azure VM→NIC→PublicIP chain.
+const links = (
+  edgeType: EdgeType,
+  attrs: Record<string, RegExp>,
+): [string, Link][] =>
+  Object.entries(attrs).map(([attr, names]) => [attr, { edgeType, names }])
+
+/**
+ * The attributes whose references are more than a dependency, by the last part of
+ * their name.
  *
- *  Deferred (not route targets): `peer_vpc_id`, `customer_gateway_id`,
- *  `vpn_gateway_id` — these are connection/attachment identifiers, not
- *  route-table targets, and following them adds topology noise without
- *  improving the IGW/public-IP reachability rules. (Peering reachability is
- *  already covered via the `vpc_peering_connection_id` route target.) */
-const ROUTING_ATTRS = new Set([
-  'subnet_id',
-  'route_table_id',
-  'gateway_id',
-  'nat_gateway_id',
-  'transit_gateway_id',
-  'vpc_peering_connection_id',
-  'egress_only_gateway_id',
-  'network_interface_id',
-  'network_interface_ids',
-  'vpc_endpoint_id',
-  'carrier_gateway_id',
-  'local_gateway_id',
-  'core_network_id',
-  'public_ip_address_id',
-])
-
-/** Security attrs — including Azure NSG attachment. */
-const SECURITY_ATTRS = new Set([
-  'security_groups',
-  'vpc_security_group_ids',
-  'security_group_ids',
-  'network_security_group_id',
-])
-
-/** Attributes whose reference edges represent KMS/encryption configuration. */
-const ENCRYPTION_ATTRS = new Set([
-  'kms_master_key_id',
-  'kms_key_id',
-  'server_side_encryption',
+ * `routing` is NETWORK REACHABILITY: AWS route-table targets (subnet
+ * membership, route-table association, gateway/nat/tgw targeting) PLUS the
+ * cross-cloud network-attachment edges (Azure VM → NIC, NIC → public IP).
+ * `network_interface_id` (AWS ENI) and its Azure plural
+ * `network_interface_ids` are network attachments; a NIC's
+ * `public_ip_address_id` is a direct internet-exposure edge. Together these
+ * let `denyIfReachable(['routing'])` follow both AWS route chains and the
+ * Azure VM→NIC→PublicIP chain.
+ *
+ * Deferred (not route targets): `peer_vpc_id`, `customer_gateway_id`,
+ * `vpn_gateway_id` — these are connection/attachment identifiers, not
+ * route-table targets, and following them adds topology noise without
+ * improving the IGW/public-IP reachability rules. (Peering reachability is
+ * already covered via the `vpc_peering_connection_id` route target.)
+ *
+ * `security` includes the attachment of an Azure NSG.
+ */
+const LINKS: ReadonlyMap<string, Link> = new Map([
+  ...links('routing', {
+    subnet_id: /_subnet(?:work)?$/,
+    route_table_id: /_route_table$/,
+    gateway_id: /_gateway$/,
+    nat_gateway_id: /_nat_gateway$/,
+    transit_gateway_id: /_transit_gateway$/,
+    vpc_peering_connection_id: /_vpc_peering_connection$/,
+    egress_only_gateway_id: /_egress_only_internet_gateway$/,
+    network_interface_id: /_network_interface$/,
+    network_interface_ids: /_network_interface$/,
+    vpc_endpoint_id: /_vpc_endpoint$/,
+    carrier_gateway_id: /_carrier_gateway$/,
+    local_gateway_id: /_local_gateway$/,
+    core_network_id: /_core_network$/,
+    public_ip_address_id: /_public_ip$/,
+  }),
+  ...links('security', {
+    security_groups: /_security_group$/,
+    vpc_security_group_ids: /_security_group$/,
+    security_group_ids: /_security_group$/,
+    network_security_group_id: /_security_group$/,
+  }),
+  ...links('encryption', {
+    kms_master_key_id: /_kms_key$/,
+    kms_key_id: /_kms_key$/,
+    server_side_encryption: /_kms_key$/,
+  }),
 ])
 
 /** Per-resource-type overrides: attributes whose NAME reads like a routing/
@@ -99,62 +126,61 @@ const STRUCTURAL_REF_BY_TYPE: ReadonlyMap<
   ReadonlySet<string>
 > = new Map([['aws_nat_gateway', new Set(['subnet_id'])]])
 
-/** Classify an attribute name (or its last dotted segment) into an edge type,
- *  aware of the referencing resource's type. Unclassified attrs → 'structural'
- *  (safe default — excluded from routing/security/encryption-specific queries). */
-const classifyEdge = (via: string, resourceType: string): EdgeType => {
-  const last = via.split('.').pop() ?? via
-  if (STRUCTURAL_REF_BY_TYPE.get(resourceType)?.has(last)) return 'structural'
-  if (ROUTING_ATTRS.has(last)) return 'routing'
-  if (SECURITY_ATTRS.has(last)) return 'security'
-  if (ENCRYPTION_ATTRS.has(last)) return 'encryption'
-  return 'structural'
+/** What an attribute links to, by its name and the type of its resource.
+ *  Undefined for one that is structural: the safe default, which the routing and
+ *  security queries do not follow. */
+const linkOf = (via: string, resourceType: string): Link | undefined => {
+  const last = lastPart(via)
+  return STRUCTURAL_REF_BY_TYPE.get(resourceType)?.has(last)
+    ? undefined
+    : LINKS.get(last)
 }
 
-/** A directed reference edge in the resource dependency graph. */
-export interface GraphEdge {
-  readonly from: string
-  readonly to: string
-  readonly via: string
-  readonly edgeType: EdgeType
-}
+/** Whether an attribute names one resource: `subnet_id`, and not
+ *  `security_groups`. */
+const namesOne = (via: string): boolean => !via.endsWith('s')
+
+const lastPart = (via: string): string => via.slice(via.lastIndexOf('.') + 1)
 
 /** Result of a graph reachability query.
- *  - `reachable`: a DEFINITE path (all-resolved edges) reaches the target.
- *  - `conditional`: target NOT reached via definite edges, BUT a node on the
- *    traversed sub-graph carries an unresolvable edge of a type the query
- *    follows — the chain MIGHT continue to the target through an opaque ref.
- *    Evaluators degrade this to could-not-evaluate (never a false pass). */
+ *  - `reachable`: a DEFINITE path (all edges certain) reaches the target.
+ *  - `conditional`: the target is NOT reached via definite edges, BUT it may
+ *    be: over an edge that there may be, or by a value that names nothing.
+ *    Evaluators degrade this to could-not-evaluate (never a false pass).
+ *  - `because`: for `conditional`, which values are not known, and why. */
 export interface ReachResult {
   readonly reachable: boolean
   readonly conditional: boolean
+  readonly because?: string
 }
 
 /**
- * A multi-hop dependency graph over normalized resources. Built from the
- * SAME `resolvedRef` data as `buildAssociations`, but generalized to ALL
+ * A multi-hop dependency graph over normalized resources, of ALL their
  * attributes (not just the one `via` per condition). Supports bidirectional
  * BFS — the "no DB in a public subnet" chain alternates forward (db→subnet)
  * and reverse (who references this subnet?) hops.
  *
- * v1: definite edges only (a resolvedRef chain that bottoms out at a concrete
- * resource). Unresolvable refs produce no edge → the evaluator handles CNE
- * separately (same pattern as the association index). See doc 10.
+ * A typed attribute (`LINKS`) is read as an expression (`resourcesNamed`): what it
+ * is for certain is an edge, and what it may be is one that only makes an answer
+ * `conditional`. What it does not say is a value that is not known (`Open`). A
+ * structural one is an edge to the first name right after a `${` in it
+ * (`firstReference`): of the rules, only `.denyIfReachableAttr()` follows those.
+ * See doc 10.
  */
 export interface ResourceGraph {
-  /** BFS: can `start` reach any resource of `targetType`? */
+  /** Can `start` reach any resource of `targetType`? */
   canReach(
     start: string,
     targetType: string,
-    direction: 'forward' | 'reverse' | 'both',
+    direction: Direction,
     edgeTypes?: readonly EdgeType[],
   ): ReachResult
-  /** BFS: the edge chain from `start` to the first `targetType` found.
-   *  Returns null if not reachable. For violation detail. */
+  /** The definite edge chain from `start` to the first `targetType` found.
+   *  Returns null if there is none. For violation detail. */
   pathTo(
     start: string,
     targetType: string,
-    direction: 'forward' | 'reverse' | 'both',
+    direction: Direction,
     edgeTypes?: readonly EdgeType[],
   ): GraphEdge[] | null
   /** Does `start` share a `sharedType` resource with any `otherType` resource? */
@@ -166,370 +192,469 @@ export interface ResourceGraph {
     sharedType: string,
     otherType: string,
   ): GraphEdge[] | null
-  /** BFS: can `start` reach a `targetType` whose `attr` is in `values`? */
+  /** Can `start` reach a `targetType` whose `attr` is in `values`? */
   reachableAttr(
     start: string,
     targetType: string,
     attr: string,
     values: readonly (string | number)[],
-    direction: 'forward' | 'reverse' | 'both',
+    direction: Direction,
   ): ReachResult
-  /** The traversal chain to the first `targetType` whose `attr` matches, or
+  /** The definite chain to the first `targetType` whose `attr` matches, or
    *  null. For violation detail. */
   reachableAttrPath(
     start: string,
     targetType: string,
     attr: string,
     values: readonly (string | number)[],
-    direction: 'forward' | 'reverse' | 'both',
+    direction: Direction,
   ): GraphEdge[] | null
 }
 
-/** Build the forward + reverse adjacency + a type lookup, return the graph. */
+/** A value that names nothing, or something that pluvian has no resource for. */
+interface Open {
+  readonly from: string
+  readonly via: string
+  readonly link: Link
+  readonly because: string
+  readonly choice?: object
+}
+
+/** What is looked for, and in which way. */
+interface Search {
+  readonly key: string
+  /** Whether a resource is what is looked for: undefined if that is not known. */
+  readonly found: (addr: string) => boolean | undefined
+  /** Why that is not known. */
+  readonly because?: (addr: string) => string
+  readonly direction: Direction
+  readonly follows: (edgeType: EdgeType) => boolean
+}
+
+/** What a search says of all resources at once. */
+interface Answer {
+  /** From what is looked for, over the edges that are certain. */
+  readonly certain: Walk
+  /** From what may be it too, and from the values that are not known, over the
+   *  edges that there may be too. */
+  readonly possible: Walk
+  /** What is not known of a start of `possible`. */
+  readonly reasons: (addr: string) => readonly string[]
+}
+
+const instanceOf = (addr: string): string =>
+  addr.slice(0, addr.lastIndexOf('\0'))
+
+/** How many values that are not known a finding names. */
+const MOST_REASONS = 5
+
+/** The first few of them, each once: one more than are named, if there is one. */
+function firstOf(reasons: Iterable<string>): readonly string[] {
+  const first = new Set<string>()
+  for (const reason of reasons) {
+    first.add(reason)
+    if (first.size > MOST_REASONS) break
+  }
+  return [...first]
+}
+
+/** Why these values are not known: the first few reasons, each once. */
+const whyNot = (values: readonly Open[]): readonly string[] =>
+  firstOf(values.map((value) => value.because))
+
+const NO: ReachResult = { reachable: false, conditional: false }
+const YES: ReachResult = { reachable: true, conditional: false }
+const maybe = (reasons: Iterable<string>): ReachResult => {
+  const first = firstOf(reasons)
+  const named = first.slice(0, MOST_REASONS).join('; ')
+  const because = first.length > MOST_REASONS ? `${named}; and more` : named
+  return { reachable: false, conditional: true, because }
+}
+const maybeIfAny = (reasons: Iterable<string>): ReachResult => {
+  const first = firstOf(reasons)
+  return first.length === 0 ? NO : maybe(first)
+}
+
+const BACK = { forward: 'reverse', reverse: 'forward', both: 'both' } as const
+
+/** Build the edges and what is not known of them, return the graph. */
 export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
-  const forward = new Map<string, GraphEdge[]>()
-  const reverse = new Map<string, GraphEdge[]>()
-  const nodeTypes = new Map<string, string>()
-  const nodeResources = new Map<string, NormalizedResource>()
-  /** A node's UNRESOLVABLE typed-edge attrs: an attr that classifies to
-   *  routing/security/encryption but whose var/local ref never bottomed out at
-   *  a concrete resource. Such an edge points somewhere the graph cannot see —
-   *  a query that would follow it degrades to could-not-evaluate rather than
-   *  producing a false pass (doc 10 §degradation). Structural opacity is NOT
-   *  recorded (structural is the unclassified default; the rules reason only
-   *  about routing/security/encryption semantics). */
-  const conditionalEdges = new Map<string, Set<EdgeType>>()
+  /** Each resource by its address, with all its `count`/`for_each` instances. */
+  const nodes = new Map<string, NormalizedResource[]>()
+  for (const r of resources)
+    put(nodes, scopeKey(r.file, `${r.type}.${r.name}`), r)
+  const typeOf = (addr: string): string | undefined =>
+    nodes.get(addr)?.[0]?.type
 
-  const addEdge = (
-    fwd: Map<string, GraphEdge[]>,
-    key: string,
-    edge: GraphEdge,
-  ) => {
-    const arr = fwd.get(key)
-    if (arr) arr.push(edge)
-    else fwd.set(key, [edge])
+  const sure = new Edges()
+  /** Those that there may be. */
+  const possible = new Edges()
+  const open = new Map<string, Open[]>()
+
+  /** Why a value of a resource is not known, with the name of the attribute. The
+   *  name of a key in a file is free text, so not one that no attribute has. */
+  const reasonOf = (from: string, via: string, value: Unresolved): string => {
+    const attr = /^[\w.-]+$/.test(via) ? via : lastPart(via)
+    const of = `${attr} of ${cleanAddr(from)}`
+    return value.because ? `${of}: ${value.because}` : `${of} is not known`
   }
 
-  /** Consider a single attribute value (scalar OR a list item) for edge
-   *  creation. A resolved ref → a definite forward+reverse edge; a sole
-   *  var/local ref that did not resolve → a conditional edge for typed attrs
-   *  (so the query degrades to CNE instead of a false pass). Shared by the
-   *  scalar-attribute scan and the list-item scan. */
+  /** A text is the same in each call of a module: it is read once. */
+  const names = new Map<string, ResourcesNamed>()
+  const read = (text: string): ResourcesNamed => {
+    const named = names.get(text) ?? resourcesNamed(text)
+    names.set(text, named)
+    return named
+  }
+
+  /** The edges of one value: an attribute, or an item of a list. */
   const consider = (
+    r: NormalizedResource,
     from: string,
-    file: string,
-    attr: string,
-    resType: string,
-    value: NormalizedValue,
-  ) => {
-    if (value.kind !== 'unresolved') return
-    const et = classifyEdge(attr, resType)
-    // Prefer resolvedRef (structured — covers var/local chains).
-    if (value.resolvedRef) {
-      const toAddr = scopeKey(
-        file,
-        `${value.resolvedRef.type}.${value.resolvedRef.name}`,
-      )
-      const edge: GraphEdge = { from, to: toAddr, via: attr, edgeType: et }
-      addEdge(forward, from, edge)
-      addEdge(reverse, toAddr, edge)
+    via: string,
+    value: Unresolved,
+  ): void => {
+    const link = linkOf(via, r.type)
+    if (!link) {
+      const to = firstReference(value)
+      if (to !== undefined)
+        sure.add({
+          from,
+          to: scopeKey(r.file, to),
+          via,
+          edgeType: 'structural',
+        })
       return
     }
-    // Fallback: RESOURCE_REF regex for direct (non-var/local/data) refs.
-    const m = RESOURCE_REF.exec(value.expr)
-    if (!m || m[1] === undefined || m[2] === undefined) return
-    if (m[1] === 'var' || m[1] === 'local' || m[1] === 'data') {
-      if (et !== 'structural') {
-        const set = conditionalEdges.get(from) ?? new Set<EdgeType>()
-        set.add(et)
-        conditionalEdges.set(from, set)
+    const { edgeType } = link
+    const named = read(value.expr)
+    let unnamed = named.unnamed
+    const because = reasonOf(from, via, value)
+    const choice = namesOne(via) ? value : undefined
+    const add = (name: string, certain: boolean): void => {
+      const own = scopeKey(r.file, name)
+      // The names of what a call gives are those of a module that called this
+      // one, and not of which.
+      const all = value.given
+        ? [own, ...callersOf(r.file).map((i) => `${i}\0${name}`)]
+        : [own]
+      const declared = all.filter((addr) => nodes.has(addr))
+      if (declared.length === 0) unnamed = true
+      for (const to of declared)
+        if (certain && !value.given) sure.add({ from, to, via, edgeType })
+        else possible.add({ from, to, via, edgeType, because, choice })
+    }
+    for (const name of named.sure) add(name, true)
+    for (const name of named.maybe) add(name, false)
+    if (unnamed) put(open, from, { from, via, link, because, choice })
+  }
+
+  for (const [addr, instances] of nodes) {
+    // What is written once for all instances is one value.
+    const had = new Set<string>()
+    const once = (r: NormalizedResource, via: string, v: NormalizedValue) => {
+      if (v.kind !== 'unresolved') return
+      const written = `${via}\0${v.given ?? ''}\0${v.expr}`
+      if (had.has(written)) return
+      had.add(written)
+      consider(r, addr, via, v)
+    }
+    for (const r of instances) {
+      for (const [via, value] of Object.entries(r.attributes))
+        once(r, via, value)
+      // Real Terraform routes multi-value refs through lists
+      // (vpc_security_group_ids, network_interface_ids).
+      for (const [via, list] of Object.entries(r.lists ?? {}))
+        if (list.kind === 'resolved')
+          for (const item of list.items) once(r, via, item)
+        else once(r, via, NOT_KNOWN)
+    }
+  }
+
+  /** The subnets of which a route table association is certain: a subnet has one,
+   *  so they take no other. */
+  const settled = new Set<string>()
+  for (const [addr, instances] of nodes)
+    if (
+      typeOf(addr) === ROUTE_TABLE_ASSOCIATION &&
+      instances.some((r) => !r.maybeNone)
+    )
+      for (const edge of sure.from(addr))
+        if (edge.via === 'subnet_id') settled.add(edge.to)
+
+  /** Whether an open value of another resource can be the resource at `addr`. */
+  const canName = (value: Open, addr: string): boolean =>
+    value.link.names.test(typeOf(addr) ?? '') &&
+    !(typeOf(value.from) === ROUTE_TABLE_ASSOCIATION && settled.has(addr))
+
+  /** For each resource that open values of others can name, why these are not
+   *  known. They count if their own resource leads to what is looked for: if it is
+   *  one that `near` came to. */
+  function* namedByOthers(
+    near: Walk,
+    follows: Search['follows'],
+  ): Generator<[addr: string, reasons: readonly string[]]> {
+    // In groups, of which all can name the same.
+    const groups = new Map<string, Map<string, Open[]>>()
+    for (const [addr, opens] of open)
+      for (const value of near.seen.has(addr) ? opens : []) {
+        if (!follows(value.link.edgeType)) continue
+        if (areOneChoice(near.only.get(addr), value)) continue
+        const here = groups.get(instanceOf(addr)) ?? new Map<string, Open[]>()
+        groups.set(instanceOf(addr), here)
+        put(here, `${typeOf(addr)}.${lastPart(value.via)}`, value)
       }
-      return
-    }
-    const toAddr = scopeKey(file, `${m[1]}.${m[2]}`)
-    const edge: GraphEdge = { from, to: toAddr, via: attr, edgeType: et }
-    addEdge(forward, from, edge)
-    addEdge(reverse, toAddr, edge)
-  }
-
-  for (const res of resources) {
-    const addr = scopeKey(res.file, `${res.type}.${res.name}`)
-    nodeTypes.set(addr, res.type)
-    nodeResources.set(addr, res)
-    for (const [attr, value] of Object.entries(res.attributes))
-      consider(addr, res.file, attr, res.type, value)
-    // List-valued attrs: each item is a separate potential edge. Real Terraform
-    // routes multi-value refs through lists (vpc_security_group_ids,
-    // network_interface_ids). Scanning items — not just scalar attributes — is
-    // what makes the SG-shared rule fire on real configs and the Azure
-    // VM→NIC chain traversable. An opaque whole-list ref (var.sgs) degrades to
-    // a conditional edge for typed attrs (honest CNE).
-    if (res.lists) {
-      for (const [attr, list] of Object.entries(res.lists)) {
-        if (list.kind === 'resolved') {
-          for (const item of list.items)
-            consider(addr, res.file, attr, res.type, item)
-        } else {
-          const et = classifyEdge(attr, res.type)
-          if (et !== 'structural') {
-            const set = conditionalEdges.get(addr) ?? new Set<EdgeType>()
-            set.add(et)
-            conditionalEdges.set(addr, set)
-          }
-        }
+    const reasons = new Map<Open, readonly string[]>()
+    for (const addr of groups.size > 0 ? nodes.keys() : [])
+      for (const group of groups.get(instanceOf(addr))?.values() ?? []) {
+        const [first] = group as [Open]
+        if (!canName(first, addr)) continue
+        const why = reasons.get(first) ?? whyNot(group)
+        reasons.set(first, why)
+        yield [addr, why]
       }
+  }
+
+  function lookFor({ found, because, direction, follows }: Search): Answer {
+    const back = BACK[direction]
+    const targets = new Map<string, undefined>()
+    const others = new Map<string, undefined>()
+    for (const addr of nodes.keys()) {
+      const is = found(addr)
+      if (is) targets.set(addr, undefined)
+      else if (is === undefined) others.set(addr, undefined)
+    }
+    const starts = new Map<string, Way | undefined>([...targets, ...others])
+    const near = walk(starts, [sure, possible], back, follows)
+    // The values of a resource itself are edges from it, so none that a search
+    // which only goes back can take.
+    const own = new Map<string, readonly string[]>()
+    for (const [addr, opens] of direction === 'reverse' ? [] : open) {
+      const values = opens.filter((value) => follows(value.link.edgeType))
+      if (values.length === 0) continue
+      own.set(addr, whyNot(values))
+      const choice = values.length === 1 ? values[0]!.choice : undefined
+      starts.set(addr, choice && !starts.has(addr) ? { choice } : undefined)
+    }
+    // Those of another resource are edges to this one, not from it.
+    const named = new Map<string, readonly string[]>()
+    if (direction !== 'forward')
+      for (const [addr, why] of namedByOthers(near, follows)) {
+        starts.set(addr, undefined)
+        if (!named.has(addr)) named.set(addr, why)
+      }
+    return {
+      certain: walk(targets, [sure], back, follows),
+      possible: walk(starts, [sure, possible], back, follows),
+      reasons: (addr) =>
+        others.has(addr) && because
+          ? [because(addr)]
+          : (own.get(addr) ?? named.get(addr) ?? []),
     }
   }
 
-  /** Did the definite-edge BFS visit a node that carries an unresolvable edge
-   *  of a type this query follows? If so the chain MIGHT continue to the
-   *  target through an opaque ref → degrade to could-not-evaluate. */
-  const conditionalOn = (
-    visited: ReadonlySet<string>,
-    allow: (et: EdgeType) => boolean,
-  ): boolean => {
-    for (const a of visited) {
-      const types = conditionalEdges.get(a)
-      if (!types) continue
-      for (const et of types) if (allow(et)) return true
-    }
-    return false
+  /** Each search is asked of many resources, and answered once. */
+  const answers = new Map<string, Answer>()
+  function answerTo(search: Search): Answer {
+    const had = answers.get(search.key) ?? lookFor(search)
+    answers.set(search.key, had)
+    return had
   }
 
-  /** BFS from `start` in the given direction, checking each visited node's
-   *  type against `targetType`. Returns reachable=true on first match.
-   *  `edgeTypes` filters which edges to follow (default: all types). */
-  const canReach = (
-    start: string,
+  function ask(addr: string, search: Search): ReachResult {
+    const { certain, possible, reasons } = answerTo(search)
+    if (certain.seen.has(addr)) return YES
+    if (!possible.seen.has(addr)) return NO
+    const path = pathToStart(possible, addr)
+    const last = path.reduce((at, e) => (e.from === at ? e.to : e.from), addr)
+    return maybe([
+      ...path.flatMap((edge) => edge.because ?? []),
+      ...reasons(last),
+    ])
+  }
+
+  function pathFrom(addr: string, search: Search): GraphEdge[] | null {
+    const { certain } = answerTo(search)
+    return certain.seen.has(addr) ? pathToStart(certain, addr) : null
+  }
+
+  const toType = (
     targetType: string,
-    direction: 'forward' | 'reverse' | 'both',
+    direction: Direction,
     edgeTypes?: readonly EdgeType[],
-  ): ReachResult => {
-    const allow = (et: EdgeType) => !edgeTypes || edgeTypes.includes(et)
-    const visited = new Set<string>([start])
-    if (nodeTypes.get(start) === targetType)
-      return { reachable: true, conditional: false }
-    const queue: string[] = [start]
-    while (queue.length > 0) {
-      const addr = queue.shift()!
-      const neighbors: string[] = []
-      if (direction !== 'reverse') {
-        for (const e of forward.get(addr) ?? [])
-          if (allow(e.edgeType)) neighbors.push(e.to)
-      }
-      if (direction !== 'forward') {
-        for (const e of reverse.get(addr) ?? [])
-          if (allow(e.edgeType)) neighbors.push(e.from)
-      }
-      for (const n of neighbors) {
-        if (visited.has(n)) continue
-        visited.add(n)
-        if (nodeTypes.get(n) === targetType)
-          return { reachable: true, conditional: false }
-        queue.push(n)
-      }
+  ): Search => ({
+    key: `${targetType}\0${direction}\0${edgeTypes?.join() ?? '*'}`,
+    found: (addr) => typeOf(addr) === targetType,
+    direction,
+    follows: (edgeType) => !edgeTypes || edgeTypes.includes(edgeType),
+  })
+
+  /** Whether the `attr` of a resource is one of `values`. Which of its instances
+   *  a reference means is not said: it is that of all of them, or not known. */
+  const toAttr = (
+    targetType: string,
+    attr: string,
+    values: readonly (string | number)[],
+    direction: Direction,
+  ): Search => {
+    const wanted = new Set(values.map(String))
+    const attrsAt = (addr: string) =>
+      nodes.get(addr)?.map((r) => r.attributes[attr]) ?? []
+    return {
+      key: JSON.stringify([targetType, attr, values, direction]),
+      found: (addr) => {
+        if (typeOf(addr) !== targetType) return false
+        const all = new Set(
+          attrsAt(addr).map((v) =>
+            v?.kind === 'unresolved'
+              ? undefined
+              : v !== undefined &&
+                !Array.isArray(v.value) &&
+                wanted.has(String(v.value)),
+          ),
+        )
+        return all.size === 1 ? [...all][0] : undefined
+      },
+      because: (addr) =>
+        attrsAt(addr).flatMap((v) =>
+          v?.kind === 'unresolved' ? reasonOf(addr, attr, v) : [],
+        )[0] ?? `${attr} is not the same in each ${cleanAddr(addr)}`,
+      direction,
+      follows: () => true,
     }
-    return { reachable: false, conditional: conditionalOn(visited, allow) }
   }
 
-  /** The SG-bridge chain [start→shared, other→shared], or null if not shared.
-   *  `sharedEdge` is the forward security edge from `start` to a `sharedType`
-   *  node; `otherEdge` is a reverse edge (some `otherType` → that shared node). */
+  /** The first way from `start` over a `sharedType` that an `otherType` names. */
+  function bridge(
+    start: string,
+    sharedType: string,
+    otherType: string,
+    all: readonly Edges[],
+  ): [Edge, Edge] | null {
+    for (const shared of sharedBy(start, sharedType, all))
+      for (const edges of all)
+        for (const other of edgesOf(otherType, edges, shared.to))
+          if (other.from !== start) return [shared, other]
+    return null
+  }
+
+  /** The edges to a resource from those of a type: each one that shares it asks. */
+  const ofType = new Map<string, readonly Edge[]>()
+  function edgesOf(type: string, all: Edges, to: string): readonly Edge[] {
+    const key = `${all === sure}\0${type}\0${to}`
+    const had =
+      ofType.get(key) ?? all.to(to).filter((e) => typeOf(e.from) === type)
+    ofType.set(key, had)
+    return had
+  }
+
+  const sharedBy = (
+    start: string,
+    sharedType: string,
+    all: readonly Edges[],
+  ): Edge[] =>
+    all
+      .flatMap((edges) => edges.from(start))
+      .filter((e) => e.edgeType === 'security' && typeOf(e.to) === sharedType)
+
+  /** Why the resources of a type do not say which security group they have, by
+   *  module instance. */
+  const securityOf = new Map<string, Map<string, Set<string>>>()
+  function openSecurityOf(type: string): Map<string, Set<string>> {
+    const had = securityOf.get(type)
+    if (had) return had
+    const reasons = new Map<string, Set<string>>()
+    for (const [addr, opens] of open)
+      if (typeOf(addr) === type)
+        for (const value of opens) {
+          if (value.link.edgeType !== 'security') continue
+          const here = reasons.get(instanceOf(addr)) ?? new Set()
+          reasons.set(instanceOf(addr), here.add(value.because))
+        }
+    securityOf.set(type, reasons)
+    return reasons
+  }
+
   const sharedWithPath = (
     start: string,
     sharedType: string,
     otherType: string,
-  ): GraphEdge[] | null => {
-    for (const sharedEdge of forward.get(start) ?? []) {
-      if (sharedEdge.edgeType !== 'security') continue
-      if (nodeTypes.get(sharedEdge.to) !== sharedType) continue
-      for (const otherEdge of reverse.get(sharedEdge.to) ?? []) {
-        if (otherEdge.from === start) continue
-        if (nodeTypes.get(otherEdge.from) === otherType)
-          return [sharedEdge, otherEdge]
-      }
-    }
-    return null
-  }
+  ): GraphEdge[] | null => bridge(start, sharedType, otherType, [sure])
 
-  /** Does `start` share a `sharedType` resource with any `otherType` resource?
-   *  Definite: forward to a `sharedType` node, then reverse to an `otherType`.
-   *  Conditional: `start` (or a reached shared node) has an opaque security
-   *  edge — sharing cannot be ruled out → could-not-evaluate. */
+  /** Definite: forward to a `sharedType` node, then reverse to an `otherType`.
+   *  Conditional: over an edge that there may be, or where `start`, or an
+   *  `otherType` next to what it has, does not say which. The values of the
+   *  shared one itself do not count: the groups that a security group lets in
+   *  are not those that have it. */
   const sharedWith = (
     start: string,
     sharedType: string,
     otherType: string,
   ): ReachResult => {
-    if (sharedWithPath(start, sharedType, otherType))
-      return { reachable: true, conditional: false }
-    const visited = new Set<string>([start])
-    for (const e of forward.get(start) ?? [])
-      if (e.edgeType === 'security' && nodeTypes.get(e.to) === sharedType)
-        visited.add(e.to)
-    return {
-      reachable: false,
-      conditional: conditionalOn(visited, (et) => et === 'security'),
-    }
-  }
-
-  /** True if a `targetType` node's `attr` is a literal in `values`. */
-  const matchesAttr = (
-    addr: string,
-    targetType: string,
-    attr: string,
-    values: readonly (string | number)[],
-  ): boolean => {
-    if (nodeTypes.get(addr) !== targetType) return false
-    const node = nodeResources.get(addr)
-    const attrVal = node?.attributes[attr]
-    return (
-      attrVal?.kind === 'literal' &&
-      !Array.isArray(attrVal.value) &&
-      values.includes(String(attrVal.value))
+    if (sharedWithPath(start, sharedType, otherType)) return YES
+    const all = [sure, possible]
+    const maybeBy = bridge(start, sharedType, otherType, all)
+    if (maybeBy) return maybe(maybeBy.flatMap((e) => e.because ?? []))
+    return maybeIfAny(
+      securityDoubts(start, otherType, sharedBy(start, sharedType, all)),
     )
   }
 
-  /** BFS: can `start` reach a `targetType` whose `attr` is in `values`?
-   *  Follows all definite edges; conditional when an opaque typed edge exists
-   *  on the traversed sub-graph. */
-  const reachableAttr = (
+  /** The values of `start` that do not say which group it has, or else those of
+   *  the resources of `otherType` next to the ones that it has. */
+  function* securityDoubts(
     start: string,
-    targetType: string,
-    attr: string,
-    values: readonly (string | number)[],
-    direction: 'forward' | 'reverse' | 'both',
-  ): ReachResult => {
-    if (reachableAttrPath(start, targetType, attr, values, direction))
-      return { reachable: true, conditional: false }
-    // Recompute the visited set to assess conditional edges honestly.
-    const visited = new Set<string>([start])
-    const queue: string[] = [start]
-    while (queue.length > 0) {
-      const addr = queue.shift()!
-      const neighbors: string[] = []
-      if (direction !== 'reverse')
-        for (const e of forward.get(addr) ?? []) neighbors.push(e.to)
-      if (direction !== 'forward')
-        for (const e of reverse.get(addr) ?? []) neighbors.push(e.from)
-      for (const n of neighbors) {
-        if (visited.has(n)) continue
-        visited.add(n)
-        queue.push(n)
+    otherType: string,
+    shared: readonly Edge[],
+  ): Generator<string> {
+    let any = false
+    for (const value of open.get(start) ?? [])
+      if (value.link.edgeType === 'security') {
+        any = true
+        yield value.because
       }
-    }
-    return { reachable: false, conditional: conditionalOn(visited, () => true) }
-  }
-
-  /** BFS: the edge chain from `start` to the first `targetType` whose `attr`
-   *  is in `values`, or null. Parent-tracking shortest-path reconstruction.
-   *  For violation detail. */
-  const reachableAttrPath = (
-    start: string,
-    targetType: string,
-    attr: string,
-    values: readonly (string | number)[],
-    direction: 'forward' | 'reverse' | 'both',
-  ): GraphEdge[] | null => {
-    if (matchesAttr(start, targetType, attr, values)) return []
-    const visited = new Set<string>([start])
-    const parent = new Map<string, { edge: GraphEdge; from: string }>()
-    const queue: string[] = [start]
-    while (queue.length > 0) {
-      const addr = queue.shift()!
-      type N = { addr: string; edge: GraphEdge }
-      const neighbors: N[] = []
-      if (direction !== 'reverse')
-        for (const e of forward.get(addr) ?? [])
-          neighbors.push({ addr: e.to, edge: e })
-      if (direction !== 'forward')
-        for (const e of reverse.get(addr) ?? [])
-          neighbors.push({ addr: e.from, edge: e })
-      for (const { addr: n, edge } of neighbors) {
-        if (visited.has(n)) continue
-        visited.add(n)
-        parent.set(n, { edge, from: addr })
-        if (matchesAttr(n, targetType, attr, values)) {
-          const path: GraphEdge[] = []
-          let cur = n
-          while (cur !== start) {
-            const p = parent.get(cur)
-            if (!p) break
-            path.unshift(p.edge)
-            cur = p.from
-          }
-          return path
-        }
-        queue.push(n)
-      }
-    }
-    return null
-  }
-
-  /** BFS: the edge chain from `start` to the first `targetType` found.
-   *  Returns null if not reachable. Uses parent-tracking for shortest-path
-   *  reconstruction. For violation detail ("here's the chain that makes
-   *  this resource public"). */
-  const pathTo = (
-    start: string,
-    targetType: string,
-    direction: 'forward' | 'reverse' | 'both',
-    edgeTypes?: readonly EdgeType[],
-  ): GraphEdge[] | null => {
-    const allow = (et: EdgeType) => !edgeTypes || edgeTypes.includes(et)
-    if (nodeTypes.get(start) === targetType) return []
-    const visited = new Set<string>([start])
-    const parent = new Map<string, { edge: GraphEdge; from: string }>()
-    const queue: string[] = [start]
-    while (queue.length > 0) {
-      const addr = queue.shift()!
-      type N = { addr: string; edge: GraphEdge }
-      const neighbors: N[] = []
-      if (direction !== 'reverse')
-        for (const e of forward.get(addr) ?? [])
-          if (allow(e.edgeType)) neighbors.push({ addr: e.to, edge: e })
-      if (direction !== 'forward')
-        for (const e of reverse.get(addr) ?? [])
-          if (allow(e.edgeType)) neighbors.push({ addr: e.from, edge: e })
-      for (const { addr: n, edge } of neighbors) {
-        if (visited.has(n)) continue
-        visited.add(n)
-        parent.set(n, { edge, from: addr })
-        if (nodeTypes.get(n) === targetType) {
-          const path: GraphEdge[] = []
-          let cur = n
-          while (cur !== start) {
-            const p = parent.get(cur)
-            if (!p) break
-            path.unshift(p.edge)
-            cur = p.from
-          }
-          return path
-        }
-        queue.push(n)
-      }
-    }
-    return null
+    if (any) return
+    const others = openSecurityOf(otherType)
+    if (others.size === 0) return
+    for (const instance of new Set(shared.map((e) => instanceOf(e.to))))
+      yield* others.get(instance) ?? []
   }
 
   return {
-    canReach,
-    pathTo,
+    canReach: (start, ...what) => ask(start, toType(...what)),
+    pathTo: (start, ...what) => pathFrom(start, toType(...what)),
     sharedWith,
     sharedWithPath,
-    reachableAttr,
-    reachableAttrPath,
+    reachableAttr: (start, ...what) => ask(start, toAttr(...what)),
+    reachableAttrPath: (start, ...what) => pathFrom(start, toAttr(...what)),
   }
 }
 
-/** Format a graph edge chain into a readable string for violation detail.
- *  E.g. "db.subnet_id → aws_subnet.public ←(subnet_id) rta →(route_table_id) rt →(gateway_id) igw" */
+const ROUTE_TABLE_ASSOCIATION = 'aws_route_table_association'
+
+/** A list of which nothing is known. */
+const NOT_KNOWN: Unresolved = { kind: 'unresolved', expr: '${var.unknown}' }
+
+/** The first `type.name` right after a `${` in a value: none if that is a variable,
+ *  a local or a data source. It need not be a resource: `module.net` is one too. */
+function firstReference(value: Unresolved): string | undefined {
+  // Prefer resolvedRef (structured — covers var/local chains).
+  if (value.resolvedRef)
+    return `${value.resolvedRef.type}.${value.resolvedRef.name}`
+  const [, type, name] = RESOURCE_REF.exec(value.expr) ?? []
+  return type === undefined || /^(?:var|local|data)$/.test(type)
+    ? undefined
+    : `${type}.${name}`
+}
+
 const cleanAddr = (addr: string): string =>
   // A scope key is `<instance>\0<type.name>`, and a module instance itself
   // contains a NUL (`<dir>\0 (label)`): the address is always what follows
   // the LAST NUL (it can contain none — types are gated by KNOWN_TYPES).
   addr.slice(addr.lastIndexOf('\0') + 1)
 
+/** Format a graph edge chain into a readable string for violation detail.
+ *  E.g. "db.subnet_id → aws_subnet.public ←(subnet_id) rta →(route_table_id) rt →(gateway_id) igw" */
 export function formatPath(start: string, path: readonly GraphEdge[]): string {
   if (path.length === 0) return cleanAddr(start)
   const parts: string[] = [cleanAddr(start)]

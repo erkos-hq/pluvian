@@ -213,6 +213,16 @@ The v2 graph layer (doc 10) adds **multi-hop dependency-graph** conditions — t
 
 > **Edge classification is resource-type-aware.** Edges are classified by attribute name (`subnet_id` → routing, `vpc_id` → structural), with per-resource-type overrides for attributes that read like routing but are deployment refs — `subnet_id` on a NAT gateway is treated as `structural`, so a private DB egressing via a NAT deployed in a public subnet does not false-violate. An unresolvable edge in a chain (e.g. `subnet_id = var.x` with no default) degrades the query to could-not-evaluate — never a false pass.
 
+Since 2.10.0, a reference counts too when it is inside something larger:
+
+| The value | The verdict |
+|---|---|
+| `one([aws_subnet.a.id])`, `element(aws_subnet.a[*].id, 0)`, `try(aws_subnet.a.id, null)`, or `each.value.id` with `for_each = aws_subnet.a` | As for `aws_subnet.a.id`. |
+| `var.on ? aws_subnet.a.id : aws_subnet.b.id` | Could-not-evaluate if one of the two leads to what the rule looks for, and a pass if none does. |
+| `module.net.subnet_id`, `data.aws_subnet.a.id`, or a function that pluvian does not work out | Could-not-evaluate. |
+
+A value on another resource can matter as well. A route table association with `subnet_id = var.id` can be that of any subnet in the same folder. So a resource in a subnet that has no association of its own is could-not-evaluate, if the route table leads to what the rule looks for. The finding names the value that is missing.
+
 ### Same-resource blocks
 
 | Method                      | Fires when                   |

@@ -139,10 +139,14 @@ const GIVEN = /(?<!\$)\$\{|(?<!%)%\{/
 export const GIVEN_BY_CALL =
   'the call of this module gives a value that pluvian does not know'
 
+const NOT_WORKED_OUT = 'an expression that pluvian does not work out'
+
 function sayReference(ref: Reference, scope: Scope, own: boolean): string {
   const { root, key, name } = ref
   const notKnown = `pluvian does not know the value of ${short(name)}`
-  if (key === `var.${RESERVED_UNKNOWN_VARIABLE}`) return GIVEN_BY_CALL
+  // Nothing calls a root: there it stands for what the parser did not work out.
+  if (key === `var.${RESERVED_UNKNOWN_VARIABLE}`)
+    return scope.has(ROOT_SCOPE) ? NOT_WORKED_OUT : GIVEN_BY_CALL
   if (!declares(scope, key))
     return scope.has(ALL_READ) && !needsNone(ref)
       ? `${short(key)} is not declared in this folder`
@@ -189,12 +193,11 @@ function sayExpression(text: string, scope: Scope): string {
     for (const name of namesIn(text))
       if (/^(?:each\.(?:key|value)|count\.index)$/.test(name)) names.add(name)
       else if (declares(scope, name)) names.add(name)
-  const say = 'an expression that pluvian does not work out'
-  if (names.size === 0) return say
+  if (names.size === 0) return NOT_WORKED_OUT
   const shown = [...names].slice(0, MAX_NAMES).map(short)
   if (names.size > MAX_NAMES) shown.push(`${names.size - MAX_NAMES} more`)
   const last = shown.pop()
-  return `${say}, with ${shown.length > 0 ? `${shown.join(', ')} and ` : ''}${last}`
+  return `${NOT_WORKED_OUT}, with ${shown.length > 0 ? `${shown.join(', ')} and ` : ''}${last}`
 }
 
 /** A longer row of locals is not followed to its end: many values can share it. */

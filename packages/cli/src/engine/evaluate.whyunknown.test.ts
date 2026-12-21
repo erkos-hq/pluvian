@@ -29,10 +29,7 @@ afterEach(() => {
 
 type Files = Record<string, string>
 
-async function unknownsOf(
-  files: string | Files,
-  ...builders: RuleBuilder[]
-): Promise<Unevaluable[]> {
+async function outcomeOf(files: string | Files, ...builders: RuleBuilder[]) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-why-'))
   dirs.push(dir)
   const all = typeof files === 'string' ? { 'env/main.tf': files } : files
@@ -44,8 +41,14 @@ async function unknownsOf(
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.error))
   const rules = loadSpec(builders)
   if (!rules.ok) throw new Error(JSON.stringify(rules.error))
-  return evaluate(rules.value, parsed.value.resources).couldNotEvaluate
+  return evaluate(rules.value, parsed.value.resources)
 }
+
+const unknownsOf = async (
+  files: string | Files,
+  ...builders: RuleBuilder[]
+): Promise<Unevaluable[]> =>
+  (await outcomeOf(files, ...builders)).couldNotEvaluate
 
 const noSsh = () =>
   rule()
@@ -1608,5 +1611,169 @@ describe('why tags are not known', () => {
       'var.extra has no value in the project (through local.l0)',
     ])
     expect(Date.now() - started).toBeLessThan(5_000)
+  })
+})
+
+describe('why: a rule on what a resource reaches', () => {
+  const network = (routes: string) => `
+    resource "aws_subnet" "s" {}
+    resource "aws_route_table" "t" {
+      route = ${routes}
+    }
+    resource "aws_route_table_association" "a" {
+      subnet_id      = aws_subnet.s.id
+      route_table_id = aws_route_table.t.id
+    }
+    resource "aws_efs_mount_target" "m" {
+      subnet_id = aws_subnet.s.id
+    }`
+  const notPublic = rule()
+    .id('not-public')
+    .resource(AwsResource.EfsMountTarget)
+    .denyIfReachable(AwsResource.InternetGateway)
+    .message('Not public')
+  const detailsOf = async (files: string | Files, by: RuleBuilder) =>
+    (await unknownsOf(files, by)).map((u) => u.detail)
+
+  it('names a route of a root, which nothing calls', async () => {
+    expect(await detailsOf(network('[local.none]'), notPublic)).toEqual([
+      'route.gateway_id of aws_route_table.t: an expression that pluvian does not work out',
+    ])
+  })
+
+  it('names a route of a module', async () => {
+    const files = {
+      'env/main.tf': `
+        variable "one" {}
+        module "m" {
+          source = "./m"
+          one    = var.one
+        }`,
+      'env/m/main.tf': `variable "one" {}\n${network('[var.one]')}`,
+    }
+    expect(await detailsOf(files, notPublic)).toEqual([
+      'route.gateway_id of aws_route_table.t: the call of this module gives a value that pluvian does not know',
+    ])
+  })
+
+  describe('of what the module wrote, and what the call gives', () => {
+    const own = 'aws_internet_gateway.g.id'
+    const beside = `{ cidr = var.r, gateway = ${own} }`
+    const block = (elements: string, gateway: string) => `
+      resource "aws_route_table" "t" {
+        dynamic "route" {
+          for_each = ${elements}
+          content {
+            cidr_block = "0.0.0.0/0"
+            gateway_id = ${gateway}
+          }
+        }
+      }`
+    const each = (elements: string, gateway: string) => `
+      resource "aws_route_table" "t" {}
+      resource "aws_route" "r" {
+        for_each               = ${elements}
+        route_table_id         = aws_route_table.t.id
+        destination_cidr_block = "0.0.0.0/0"
+        gateway_id             = ${gateway}
+      }`
+    const inModule = (routes: string, given: string) =>
+      outcomeOf(
+        {
+          'env/main.tf': `
+            resource "aws_vpc" "v" {}
+            module "m" {
+              source = "./m"
+              r      = ${given}
+            }`,
+          'env/m/main.tf': `
+            variable "r" {}
+            resource "aws_internet_gateway" "g" {}
+            resource "aws_subnet" "s" {}
+            resource "aws_route_table_association" "a" {
+              subnet_id      = aws_subnet.s.id
+              route_table_id = aws_route_table.t.id
+            }
+            resource "aws_efs_mount_target" "m" {
+              subnet_id = aws_subnet.s.id
+            }
+            ${routes}`,
+        },
+        notPublic,
+      )
+
+    it.each([
+      ['beside an element', block('[var.r]', own)],
+      ['in an element', block(`[${beside}]`, 'route.value.gateway')],
+      ['in a map', block(`{ a = ${beside} }`, 'route.value.gateway')],
+      [
+        'in a local',
+        `locals {
+          all = [${beside}]
+        }
+        ${block('local.all', 'route.value.gateway')}`,
+      ],
+      ['in a `for_each`', each(`{ a = ${beside} }`, 'each.value.gateway')],
+      [
+        'in a local of a `for_each`',
+        `locals {
+          all = { a = ${beside} }
+        }
+        ${each('local.all', 'each.value.gateway')}`,
+      ],
+    ])('is certain of its own reference, %s', async (_, routes) => {
+      for (const given of ['aws_vpc.v.cidr_block', 'var.none']) {
+        const { violations, couldNotEvaluate } = await inModule(routes, given)
+        expect(couldNotEvaluate, given).toEqual([])
+        expect(violations, given).toHaveLength(1)
+      }
+    })
+
+    // The module has a gateway of that name too. It is another one.
+    it.each([
+      ['an element', block('[var.r]', 'route.value')],
+      [
+        'the second element',
+        block('[aws_vpn_gateway.v.id, var.r]', 'route.value'),
+      ],
+      [
+        'a field',
+        block(`[{ gateway = var.r, other = ${own} }]`, 'route.value.gateway'),
+      ],
+      [
+        'a field of a `for_each`',
+        each(
+          `{ a = { gateway = var.r, other = ${own} } }`,
+          'each.value.gateway',
+        ),
+      ],
+    ])('is not certain of what the call gives: %s', async (_, routes) => {
+      const { violations, couldNotEvaluate } = await inModule(routes, own)
+      expect(violations).toEqual([])
+      expect(couldNotEvaluate).toHaveLength(1)
+    })
+  })
+
+  it('names the attribute that the rule is on', async () => {
+    const files = `
+      variable "rotation" {}
+      resource "aws_kms_key" "k" {
+        enable_key_rotation = var.rotation
+      }
+      resource "aws_ebs_volume" "v" {
+        kms_key_id = aws_kms_key.k.arn
+      }`
+    const rotated = rule()
+      .id('rotated')
+      .resource(AwsResource.EbsVolume)
+      .denyIfReachableAttr(
+        AwsResource.KmsKey,
+        AwsAttribute.EnableKeyRotation,
+        'false',
+      )
+      .message('Its key is rotated')
+    expect(await detailsOf(files, rotated)).toEqual([
+      'enable_key_rotation of aws_kms_key.k: var.rotation has no value in the project',
+    ])
   })
 })

@@ -31,7 +31,8 @@
  * (`argumentGiven`, and `ELEMENT_GIVEN` for `each.*`), with the argument as
  * it is without such a text (`without-given.ts`). What says which environment
  * or region a resource is in reads the marks (`normalize.ts`): a rule that
- * goes by one must not go by a name that pluvian made up.
+ * goes by one must not go by a name that pluvian made up. So does the value of
+ * an attribute (`isGiven`): the names in it are looked for among the resources.
  *
  * This walk says yes for a whole variable, where one part of it is such a
  * text. So a yes is no more than a reason to look: the value is then worked
@@ -73,6 +74,42 @@ export const argumentGiven = (name: string): string =>
  * it is without what the module was given, for later.
  */
 export const ELEMENT_GIVEN = 'pluvian:given:each'
+
+/**
+ * Scope key: the values are of a `dynamic` block whose elements the call of the
+ * module gave, in full or in part. It holds the texts that are given.
+ */
+export const CONTENT_GIVEN = 'pluvian:given:content'
+
+/**
+ * The texts of the values of a `dynamic` block that the call of the module gave.
+ * One that the module wrote, with the same text as one of those, counts as given:
+ * that is only less certain.
+ */
+export class GivenTexts {
+  private readonly texts = new Set<unknown>()
+  /** What each list and map was compared with: many values can have the same. */
+  private readonly compared = new Map<object, unknown>()
+  has(text: unknown): boolean {
+    return this.texts.has(text)
+  }
+  /** Adds each text in `here` that has another value in the same place of
+   *  `there`, which is `here` without what was given (`without-given.ts`). */
+  add(here: unknown, there: unknown): void {
+    if (here === there) return
+    if (typeof here === 'string') this.texts.add(here)
+    if (here === null || typeof here !== 'object') return
+    if (this.compared.has(here) && this.compared.get(here) === there) return
+    this.compared.set(here, there)
+    const others = Object(there) as Record<string, unknown>
+    for (const [k, v] of Object.entries(here)) this.add(v, others[k])
+  }
+}
+
+export const isGivenContent = (raw: unknown, scope: Scope): boolean => {
+  const given = scope.get(CONTENT_GIVEN)
+  return given instanceof GivenTexts && given.has(raw)
+}
 
 /** Whether a scope's `each.*` is marked, whatever the mark holds. */
 const elementGiven = (scope: Scope): boolean => {

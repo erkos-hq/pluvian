@@ -45,7 +45,7 @@ export function quotedText(t: string): string | undefined {
 }
 
 /** An expression with all that is in quotes or brackets blanked, and these too. */
-function topLevel(s: string): string {
+export function topLevel(s: string): string {
   let out = ''
   let depth = 0
   let quote: string | null = null
@@ -72,7 +72,7 @@ export function readCode(expression: string): CodeMask | null {
 }
 
 /** Whether the bracket that an expression starts with ends where it does. */
-const inBrackets = (mask: string): boolean =>
+export const inBrackets = (mask: string): boolean =>
   matchBracket(mask, 0) === mask.length - 1
 
 /** Whether all of an expression is in one pair of parentheses. */
@@ -89,8 +89,8 @@ export const partOf = (e: CodeMask, from: number, to?: number): CodeMask => ({
 export const hasSign = ({ mask }: CodeMask, sign: '&&' | '||' | '?') =>
   mask.includes(sign) && topLevel(mask).includes(sign)
 
-/** The parts of a condition between its own `&&`, or its own `||`. */
-export function partsOf(e: CodeMask, sign: '&&' | '||'): CodeMask[] {
+/** The parts of an expression between its own `&&`, its own `||` or its commas. */
+export function partsOf(e: CodeMask, sign: '&&' | '||' | ','): CodeMask[] {
   if (!e.mask.includes(sign)) return [e]
   const top = topLevel(e.mask)
   const parts: CodeMask[] = []

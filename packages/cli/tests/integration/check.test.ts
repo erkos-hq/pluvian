@@ -1415,6 +1415,34 @@ describe('check (end-to-end)', () => {
   })
 })
 
+describe('check — a graph rule and a value that is more than a reference', () => {
+  it('fails what is certain, and names what it does not know', async () => {
+    const r = await check(fixture('graph-values'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const said = (findings: readonly { resource: string; file: string }[]) =>
+      findings.map((f) => `${f.resource} @ ${f.file}`).sort()
+    expect(said(r.value.violations)).toEqual([
+      'aws_db_instance.front @ terraform/databases.tf',
+      'aws_efs_mount_target.each @ terraform/workloads.tf',
+      'aws_instance.first @ terraform/workloads.tf',
+      'aws_instance.listed @ terraform/workloads.tf',
+    ])
+    expect(said(r.value.couldNotEvaluate)).toEqual([
+      'aws_db_instance.more @ terraform/databases.tf',
+      'aws_instance.either @ terraform/workloads.tf',
+      'aws_instance.elsewhere @ terraform/workloads.tf',
+      'aws_instance.web @ terraform › terraform/modules/web/main.tf (public)',
+    ])
+    expect(r.value.couldNotEvaluate.map((f) => f.detail).sort()).toEqual([
+      'subnet_id of aws_instance.either: an expression that pluvian does not work out, with var.public, aws_subnet.public and aws_subnet.private',
+      'subnet_id of aws_instance.elsewhere: module.other is not declared in this folder',
+      'subnet_id of aws_instance.web: the call of this module gives var.subnet_id no value that pluvian knows',
+      'vpc_security_group_ids of aws_db_instance.more: an expression that pluvian does not work out, with aws_security_group.back and var.more',
+    ])
+  })
+})
+
 describe('check — a module spans every .tf file in its directory', () => {
   // Cross-resource links (association index + graph) must hold between
   // resources declared in DIFFERENT files of one root / one module call.

@@ -12,10 +12,12 @@
  * What says which environment or region a resource is in must not go by a
  * name that pluvian made up. So it is worked out a second time, in this scope,
  * where each such text is the unknown (`unworked`), and is known only if it is
- * the same value here (`scopingValueOf`, `normalize.ts`). The values are the
- * engine's own: what the binder binds (`call-args.ts`) and what the resolver
- * works out (`normalize.ts`), in a scope that differs. So a part that the
- * caller did work out is read, beside one that it did not.
+ * the same value here (`scopingValueOf`, `normalize.ts`). In the same way, the
+ * text of an attribute is one that the module wrote only if it is the same text
+ * here (`isGiven`). The values are the engine's own: what the binder binds
+ * (`call-args.ts`) and what the resolver works out (`normalize.ts`), in a scope
+ * that differs. So a part that the caller did work out is read, beside one that
+ * it did not.
  *
  * It is made of the scope itself:
  *  - a variable holds what it holds, without each text with an expression;

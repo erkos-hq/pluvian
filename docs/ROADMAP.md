@@ -1597,7 +1597,9 @@ How to read them on `main`:
   passed a firewall open to `0.0.0.0/0`. They are read by `valuesIn`, like the
   sources of AWS. In the dogfood repos this found SSH open by default in
   `fabric-net-firewall`.
-- **A resource ref inside a function call names nothing** — OPEN, a
+- **A resource ref inside a function call names nothing** — DONE in 2.10.0 for
+  the graph rules (`src/hcl/resources-named.ts`, doc 10 "What a value names");
+  OPEN for the association rules, a
   **silent false pass** (pre-existing, found by both 7c gates round 3). A
   `via` such as `user = lower(aws_iam_user.a.name)`, `try(…, null)` or
   `coalesce(…, "x")` is no link and no unknown (both users pass
@@ -1695,15 +1697,16 @@ How to read them on `main`:
   nor `denyPlaintextLocalSecret` reads a template whose interpolation
   resolves to a constant: `DB_PASSWORD = "Pr0d-${local.pin}"` passes both
   (pre-existing; 7c security gate round 15), where `denyLiteral` flags it.
-- **A list a function call returns keeps live text as literal items** —
-  OPEN, a **silent false pass** (pre-existing; found by the 7c quality gate
+- ✅ **A list a function call returns keeps live text as literal items** —
+  DONE in 2.10.0 (`itemValue`, `src/hcl/normalize.ts`). A silent false pass
+  (found by the 7c quality gate
   round 4). `tryEvalFunctionCall` (`toset`/`concat`) returns the raw element
   strings, and `collect` wraps them as literal items without resolving them
   again (`resolveCidrList` does): `public_access_cidrs = toset(local.cidrs)`
   with `local.cidrs = [var.admin_cidr]` passes `listContains("0.0.0.0/0")`,
   and `vpc_security_group_ids = toset(local.sgs)` passes `denyIfSharedWith`
-  (the direct forms are could-not-evaluate and a violation). Fix: resolve
-  each item with `resolveValue`, as `resolveCidrList` does.
+  (the direct forms are could-not-evaluate and a violation). Now each item is
+  worked out as one of a written list is.
 - ✅ **Azure `dynamic "security_rule"` and GCP `dynamic "allow"` open no
   ingress** — DONE (2.5.1; `rulesIn`, `normalize.ts`). A silent false pass:
   only the written blocks were read. They are expanded as AWS `dynamic
@@ -1754,12 +1757,12 @@ How to read them on `main`:
   4). `user = var.c ? aws_iam_user.a.name : "carol"` lets
   `aws_iam_user.carol` pass, while `user = "carol"` is a violation. Fix: a
   plain-text operand is a candidate literal-name link.
-- **`denyIfSharedWith` ignores an opaque security ref on the other
-  resource** — OPEN, a **silent false pass** (pre-existing; found by the 7c
-  security gate round 4). A load balancer with `security_groups = var.sgs`
-  (unknown) may share the database's group, but the database passes. Fix:
-  an opaque security edge on an `otherType` node of the same instance makes
-  the query conditional.
+- ✅ **`denyIfSharedWith` ignores an opaque security ref on the other
+  resource** — DONE in 2.10.0 (`securityDoubts`, `src/engine/graph.ts`). A
+  silent false pass (found by the 7c security gate round 4). A load balancer
+  with `security_groups = var.sgs` (unknown) may share the database's group, but
+  the database passed. Now it is could-not-evaluate, if both are in the same
+  module instance.
 - **`denyIfReachable` does not follow DB subnet groups** — OPEN, a **silent
   false pass** (pre-existing; found by the 7c security gate round 4). A path
   `db_subnet_group_name` → `aws_db_subnet_group.subnet_ids` → a public
@@ -2393,19 +2396,23 @@ How to read them on `main`:
   var.create ? 1 : 0` with `create = false` is followed once, so a module's
   disabled resource is checked as if it existed. Fix: evaluate the
   conditional in `countNumber` (`tryEvalTernary`).
-- **`denyIfReachableAttr` never matches a number value** — OPEN, LOW
-  (pre-existing; 7c quality gate round 12). The builder takes `(string |
-  number)[]`, but `graph.ts` compares `String(attr)` with the values as
-  given, so `7` never equals `"7"`; and attribute text is not converted
-  (`enable_key_rotation = "0"` does not match `'false'`). It also has no
-  could-not-evaluate path (`matchesAttr`): a target attribute that is
-  unresolved (`key_manager = var.km`) or has no text is read as no match,
-  so the rule passes — a **silent false pass** (quality gate round 14). And
-  the `data-protection` preset's `no-aws-managed-kms` rule checks
-  `key_manager`, which as far as we know AWS computes rather than an
-  `aws_kms_key` argument, so the rule may never fire — to confirm. Fix:
-  compare both as text (`textOf`), reading bool text as the bool, and make
-  an unresolved or textless target attribute could-not-evaluate.
+- ✅ **`denyIfReachableAttr` never matches a number value** — DONE in 2.10.0
+  (`toAttr`, `src/engine/graph.ts`). A silent false pass (7c quality gate round
+  12): the builder takes `(string | number)[]`, but `7` never equalled `"7"`. Both
+  are compared as text now, and a target attribute that is not known
+  (`key_manager = var.km`), which passed too, is could-not-evaluate. What is left:
+  - **Two resources that name the same thing in an attribute without a type are
+    linked** — OPEN, LOW, a false violation (found by the 2.10.0 quality gate).
+    `description = "${terraform.workspace} logs"` on a key and `bucket =
+    "${terraform.workspace}-data"` on a bucket link the two, and so does
+    `each.value` over a variable in both. The same link is right
+    where both name `module.bucket.id`. Fix: link by a whole value that is the same,
+    and not by the first name in a text (`firstReference`).
+  - **The text of a bool is not converted** — OPEN, LOW. `enable_key_rotation =
+    "0"` does not match `'false'`. Fix: read bool text as the bool (`textOf`).
+  - **The `data-protection` preset's `no-aws-managed-kms` rule may never fire** —
+    OPEN, to confirm. It checks `key_manager`, which as far as we know AWS
+    computes rather than an `aws_kms_key` argument.
 - **`denyEgress` does not read `aws_security_group_rule` with `type =
   "egress"`** — OPEN, INFO (pre-existing; 7c quality gate round 12; no
   preset uses `denyEgress`). Fix: route such a rule to egress.
@@ -2702,11 +2709,10 @@ How to read them on `main`:
     (`PolicyText`, `src/hcl/model.ts`) do not say why they are not known, and
     neither do the members and roles of a Google Cloud IAM binding. Fix: carry
     `because` with those values too.
-  - **The rules on what a resource can reach have no such line** — OPEN, LOW.
+  - ✅ **The rules on what a resource can reach have no such line** — DONE in
+    2.10.0 (`because` of `ReachResult`, `src/engine/graph.ts`).
     `.denyIfReachable()`, `.denyIfSharedWith()` and `.denyIfReachableAttr()`
-    say that they could not be evaluated, but not which value is not known,
-    also for a `route` given as one value (2.8.1). Fix: carry `because` with the
-    edges that the graph cannot follow.
+    said that they could not be evaluated, but not which value is not known.
   - **In a module, most lines say only that a value is not known** — OPEN, LOW.
     The text can be the caller's, so "is not declared" is never said there. Fix:
     the same as for "Compound module-call arguments in the caller's scope".
