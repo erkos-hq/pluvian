@@ -115,7 +115,7 @@ association index links a child to its parent only by a *direct* ref
 aws_s3_bucket.main.id`), so the link fails → S3 SSE/versioning checks must be
 omitted to avoid a false violation. Fix: resolve the association ref through
 `local`/`var` (reuse the existing scope resolver in `src/hcl/normalize.ts`)
-before indexing in `src/engine/evaluate.ts` (`buildAssociations`). Test-first,
+before indexing it (now `src/engine/associations.ts`). Test-first,
 with a fixture module that uses the `local` indirection.
 
 ## 7. Two spec patterns (both proven, both in-repo)

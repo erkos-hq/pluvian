@@ -195,7 +195,20 @@ Accepts your own enum (a closed org taxonomy). `merge()` tag maps resolve; an un
 | `.mustHaveAssociated(childType, via)` | No separate `childType` resource references this one via `via` (e.g. a bucket with no encryption-config companion). |
 | `.denyIfAssociated(childType, via)`   | A separate `childType` resource references this one via `via` (e.g. a role with an inline policy).                  |
 
-Associations follow resource refs and `var`/`local` chains; **module-scoped** so a submodule's child can't alias onto a same-named root parent.
+An association is a reference in the `via` attribute, also through a `local` or a `var`, or a text that is the name of the resource in the Terraform files (`role = "app"` for `aws_iam_role.app`). A list counts for each resource in it. A reference is of its own module, so a policy in a module can't be taken for one of a role with the same name in the root.
+
+Since 2.10.0, the reference can also be inside something larger:
+
+| The value of `via` | What it is for `aws_iam_role.a` |
+|---|---|
+| `aws_iam_role.a.name`, `one(aws_iam_role.a[*].name)`, `try(aws_iam_role.a.name, null)` | An association. |
+| `var.on ? aws_iam_role.a.name : aws_iam_role.b.name` | Could-not-evaluate, for `a` and for `b`. Other roles are not concerned. |
+| `var.role`, given by a module call as `aws_iam_role.a.name` | Could-not-evaluate, for the role `a` of the caller. |
+| `var.roles[0]`, `local.names.app`, `each.value.role`, `module.app.role_name`, `data.aws_iam_role.x.name`, `"${var.env}-app"` | Could-not-evaluate, for each role that has no certain association: the value can be any of them. |
+
+An attribute that is there to name another resource is could-not-evaluate too: `aws_s3_bucket.a.logging[0].target_bucket` is not the bucket `a`. So are `replicate_source_db`, `parent_id`, a tag and the like. And the `id` of a part of a bucket, such as `aws_s3_bucket_policy.a.id`, can be the name of any bucket, as can that of a resource that makes names (`random_pet.a.id`).
+
+The last row is for all roles of the project. So one `aws_s3_bucket_versioning` with `bucket = data.aws_s3_bucket.x.id` makes `.mustHaveAssociated()` could-not-evaluate for each bucket without a versioning of its own. The finding names that value. To fail such buckets as well, use `.onCouldNotEvaluate(Effect.Block)`.
 
 A role's own `inline_policy` block makes the same inline policy as an `aws_iam_role_policy` that names it, so it counts as one for `(AwsResource.IamRolePolicy, AwsAttribute.Role)`. An `inline_policy {}`, which says the role has none, does not, nor does a block without a `name` or a `policy`, or with `""` or `null` for one: the provider makes no inline policy of it. When every such block may make none, the association is "could not evaluate": a `dynamic` block whose `for_each` is not known makes it, or its name or policy may be `null` or `""` (a variable or a local that is `null`, an element, a branch of a conditional, or a function that may give one, such as `try`, `lookup` or `one`).
 

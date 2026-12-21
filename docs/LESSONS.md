@@ -1757,3 +1757,22 @@ REST update verbs — the rulesets API is PUT-based.
   text that was put in a block. It was more code, and still wrong for a list with a given field beside an own one.
 - **KEEP:** `withoutGiven`: work the value out again without what the call gave, and compare. It holds for a `for_each`, a
   local and a `dynamic` block alike, as it asks the resolver itself. `scopingValueOf` had done so since 2.9.0.
+
+## 2026-12-21 — design — measure the cost of a change on code that uses what it changes
+
+- **AVOID:** "0 of 711 values change in the 26 repositories" as the cost of a change. Those are published modules, whose
+  authors write plain references. Folders that people wrote for their own project use `data`, `each` and variables there.
+- **KEEP:** a sample that is chosen by the resources that the rule asks about, fetched before the decision and not
+  after the build. It takes five minutes, and it changed the cost from none to 4%.
+- **KEEP:** read the code behind each finding that moves, and count how many were right. "47 moved" does not say it: 6 were
+  false and 41 were not.
+
+## 2026-12-21 — testing — a random test only finds the forms that its author thought of
+
+- **AVOID:** "22,600 random projects, no silent pass" as a proof. The same person wrote the reader and the generator, so
+  both left out a `for` over an empty list, a `join` of texts, an index after a splat, and the `id` of a companion
+  resource. Two reviewers who read the code found them in twenty minutes.
+- **KEEP:** a second check on real code, in the other direction: each link that `main` is certain of, and what became of it.
+  It found `master_user_secret[0].secret_arn`, that no random test had.
+- **KEEP:** add each form that a review finds to the generator, and run it on the code *before* the fix as well: 352 silent
+  passes there show that it can see them. With the new forms it then found one more by itself.

@@ -278,17 +278,10 @@ const asObject = (o: unknown): Record<string, unknown> =>
   o && typeof o === 'object' ? (o as Record<string, unknown>) : {}
 
 /**
- * A resource reference at the bottom of a var/local chain, e.g.
- * `${aws_s3_bucket.main.id}` → { type: 'aws_s3_bucket', name: 'main' }.
- * Captured at normalize time so the engine's association index can link
- * a child to its parent through `local`/`var` indirection without
- * needing scope access at evaluate time.
- *
- * It is the FIRST `${type.name` in the text, wherever it is: an expression
- * that only starts with a resource reference — `"${aws_s3_bucket.b.id}-x"`,
- * a conditional `${aws_x.a.n != "" ? aws_x.a.n : aws_x.b.n}` — is read as
- * that one reference, and the others in it are not seen (ROADMAP, "A
- * conditional that starts with a resource reference is read as a link").
+ * The FIRST `${type.name` in a text, wherever it is: `${aws_s3_bucket.main.id}` →
+ * { type: 'aws_s3_bucket', name: 'main' }. An expression that only starts with a
+ * resource reference is read as that one, and the others in it are not seen. So it
+ * says what a value may be, and not what it is: for that, see `resourcesNamed`.
  * Undefined for a literal, a function call, or text whose first reference
  * is a `var`/`local`/`data` one.
  */
@@ -557,8 +550,8 @@ function canBeText(e: CodeMask, scope: Scope, depth: number): boolean {
  * all resolve. Compound branch expressions (function calls, arithmetic)
  * stay unresolved. Returns the chosen branch as a literal — or, when a plain
  * true/false written in the files (`outside.ts`) chose a branch that is a
- * resource reference, that branch unresolved with its `resolvedRef`, so the
- * association index links through it (2.5.0 dogfood review, fix 6). Returns
+ * resource reference, that branch unresolved, so an association
+ * links through it (2.5.0 dogfood review, fix 6). Returns
  * undefined for ANYTHING else (non-ternary exprs, unresolvable refs) so the
  * caller falls through to the honest unresolved path — never a guess, never a
  * false verdict.
@@ -605,8 +598,8 @@ function tryEvalTernary(
   const branch = quotedText(chosen) ?? `\${${chosen}}`
   const branchValue = resolveValue(branch, scope, depth - 1, strict)
   if (branchValue.kind === 'literal') return known(branchValue.value)
-  // A branch that is a resource reference: the association index links
-  // through it (`resolvedRef`), as Terraform does. A comparison stays
+  // A branch that is a resource reference: an association links
+  // through it, as Terraform does. A comparison stays
   // undecided — `==`/`!=` here compare values as written, without the type
   // conversions Terraform applies (2.5.0 dogfood review, fix 6).
   if (

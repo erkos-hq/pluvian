@@ -25,13 +25,8 @@ import {
   providerSource,
   tagField,
 } from '../hcl/model'
-import {
-  buildGraph,
-  formatPath,
-  scopeKey,
-  RESOURCE_REF,
-  ResourceGraph,
-} from './graph'
+import { associationsOf, type Associations } from './associations'
+import { buildGraph, formatPath, scopeKey, ResourceGraph } from './graph'
 import { canBe, expressionIn, mayBeWritten } from '../hcl/expression'
 import { toBool, toNumber } from '../hcl/scalar'
 import { traceRoot } from '../hcl/trace'
@@ -123,10 +118,9 @@ export interface CheckReport {
   readonly waived: Waived[]
 }
 
+type NotKnown = { kind: 'cannotEvaluate'; reason: string; detail?: string }
 type ConditionOutcome =
-  | { kind: 'pass' }
-  | { kind: 'violation'; detail: string }
-  | { kind: 'cannotEvaluate'; reason: string; detail?: string }
+  { kind: 'pass' } | { kind: 'violation'; detail: string } | NotKnown
 
 type DenyIngress = Extract<Condition, { kind: 'denyIngress' }>
 type DenyEgress = Extract<Condition, { kind: 'denyEgress' }>
@@ -207,60 +201,8 @@ type DenyIfSharedWith = Extract<Condition, { kind: 'denyIfSharedWith' }>
 type DenyIfReachableAttr = Extract<Condition, { kind: 'denyIfReachableAttr' }>
 const PLAINTEXT_PROTOCOLS = new Set(['HTTP', 'TCP'])
 
-/**
- * A sole `var.x` / `local.y` reference that the chain did NOT resolve to
- * a resource ref — i.e. the var has no default and no module-caller input.
- * Used to detect "this `via` attribute points at *some* parent, but we
- * cannot know which one" so `mustHaveAssociated` can degrade to
- * could-not-evaluate instead of false-violating.
- */
-const UNRESOLVED_REF = /^\$\{(var|local)\.([A-Za-z0-9_-]+)\}$/
-
-/**
- * Cross-resource association index: parent address -> set of
- * `childType|viaAttr` entries that reference it. Built once per evaluation
- * so `mustHaveAssociated` is a map lookup, not an O(n^2) scan.
- */
-type Associations = Map<string, Set<string>>
-
-/**
- * Child resource + via-attribute pairs whose `via` attribute is an
- * UNRESOLVABLE var/local chain — the child points at *some* parent, but
- * the chain never bottoms out at a concrete resource ref (e.g.
- * `bucket = var.bucket_id` with no default and no module input). Keyed
- * `childType|viaAttr` -> count. Used by `mustHaveAssociated` to emit
- * could-not-evaluate (rather than a false violation) for the parent.
- */
-type UnresolvableCandidates = Map<string, number>
-
-/**
- * Literal-name link index: a key -> the set of `childType|viaAttr` pairs
- * whose `via` attribute carries a literal string. Used to close the C6
- * "literal-name association" gap — a child that references its parent by a
- * literal string matching the parent's Terraform label (e.g.
- * `bucket = "data"` for `aws_s3_bucket.data`), rather than by a resource
- * ref. Heuristic (the literal names a cloud resource, which usually but not
- * always shares the label); the `childType|viaAttr` pair keeps an unrelated
- * attr/type carrying the same literal from cross-linking.
- *
- * Two indexes (E2, 2.5.0): `literalLinks` is keyed by the child's MODULE
- * INSTANCE + the literal (`scopeKey`) — the label is unique only within one
- * instance, so only a child in the parent's own instance links to it.
- * `literalElsewhere` is keyed by the literal alone: a match found ONLY
- * there (another for_each instance, another root) is ambiguous — every
- * instance has a parent with that label — so it yields could-not-evaluate,
- * never the project-wide pass (or flag) it used to.
- */
-type LiteralLinks = Map<string, Set<string>>
-
 interface EvalContext {
   readonly associations: Associations
-  /** Parents a child MAY link to: a resource named in a conditional (or any
-   *  other expression) pluvian cannot decide. Same keys as `associations`. */
-  readonly maybeLinks: Associations
-  readonly unresolvableCandidates: UnresolvableCandidates
-  readonly literalLinks: LiteralLinks
-  readonly literalElsewhere: LiteralLinks
   readonly graph: ResourceGraph
   /** What denies a port in the network ACL a resource is, or is an entry of. */
   readonly deniedFor: (
@@ -269,153 +211,11 @@ interface EvalContext {
   ) => readonly IngressRule[]
 }
 
-/**
- * A resource reference anywhere in an expression: `aws_s3_bucket.b` in
- * `var.x ? aws_s3_bucket.b.id : var.y`. A heuristic: a resource type always
- * has a provider prefix (`aws_`, `google_`, …) and a name after a dot
- * (`data.aws_x.y`, `module.a_b.c`, `var.a_b`) is not one; text inside a quoted
- * string that looks like a reference is taken for one, which only makes a
- * verdict could-not-evaluate.
- */
-const ANY_RESOURCE_REF =
-  /(?<![\w.])([a-z][a-z0-9]*_[a-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_-]*)/g
-
-/** The `childType|via` pairs the rules' association conditions ask about. */
-function associationsAsked(rules: readonly Rule[]): Set<string> {
-  const out = new Set<string>()
-  for (const rule of rules)
-    for (const c of rule.conditions)
-      if (c.kind === 'mustHaveAssociated' || c.kind === 'denyIfAssociated')
-        out.add(`${c.childType}|${c.via}`)
-  return out
-}
-
-/**
- * The indexes `evaluate` builds once per run (exported for tests). `asked`:
- * the `childType|via` pairs the rules ask about (`associationsAsked`); a
- * possible link (`maybeLinks`) is indexed only for those — absent, for all.
- * Every other index is built for every child and attribute, as before.
- */
-export function buildAssociations(
-  resources: NormalizedResource[],
-  asked?: ReadonlySet<string>,
-): EvalContext {
-  const idx: Associations = new Map()
-  const maybe: Associations = new Map()
+/** What `evaluate` works out of all resources once per run. */
+function contextOf(resources: NormalizedResource[]): EvalContext {
   const declared = new Set(resources.map((r) => scopeKey(r.file, address(r))))
-  // The resources an expression names, per text: a module's text is the same
-  // in each of its instances, so it is scanned once, not once per instance.
-  const addresses = new Set(resources.map(address))
-  const named = new Map<string, readonly string[]>()
-  const resourcesNamedIn = (expr: string): readonly string[] => {
-    let hit = named.get(expr)
-    if (hit === undefined) {
-      const found = new Set<string>()
-      for (const ref of expr.matchAll(ANY_RESOURCE_REF)) {
-        const a = `${ref[1]}.${ref[2]}`
-        if (addresses.has(a)) found.add(a)
-      }
-      hit = [...found]
-      named.set(expr, hit)
-    }
-    return hit
-  }
-  const unresolved: UnresolvableCandidates = new Map()
-  const literalLinks: LiteralLinks = new Map()
-  const literalElsewhere: LiteralLinks = new Map()
-  const addLink = (m: LiteralLinks, k: string, link: string): void => {
-    const set = m.get(k) ?? new Set<string>()
-    set.add(link)
-    m.set(k, set)
-  }
-  for (const res of resources) {
-    for (const [attr, v] of Object.entries(res.attributes)) {
-      const key = `${res.type}|${attr}`
-      if (v.kind === 'unresolved') {
-        // Prefer the structured `resolvedRef` (covers both direct refs and
-        // var/local chains that bottom out at a resource ref). Fall back to
-        // inspecting the expr for any other unresolved shape.
-        if (v.resolvedRef) {
-          const parentAddr = `${v.resolvedRef.type}.${v.resolvedRef.name}`
-          const scoped = scopeKey(res.file, parentAddr)
-          const set = idx.get(scoped) ?? new Set<string>()
-          set.add(key)
-          idx.set(scoped, set)
-          continue
-        }
-
-        // A sole `${var.x}` / `${local.y}` whose chain did NOT resolve to a
-        // resource ref — record it as an unresolvable candidate so the parent
-        // can degrade to could-not-evaluate rather than false-violating.
-        if (UNRESOLVED_REF.test(v.expr)) {
-          unresolved.set(key, (unresolved.get(key) ?? 0) + 1)
-          continue
-        }
-
-        // Any other unresolved expression: each resource it names MAY be the
-        // parent — a conditional nothing decides, a function call (2.5.0
-        // dogfood review, fix 6). Those parents are could-not-evaluate, not a
-        // definite verdict either way. (`expr` is missing at run time when a
-        // dynamic block's absent field reaches `toValue` as `undefined`,
-        // whatever its type says.)
-        // Only for a child and attribute some rule asks about: every
-        // resource a text names, under every attribute it is written in, grew
-        // a crafted module's index to D × C (882 KB: 1.9 GB, `main` 0.5 GB).
-        if (asked === undefined || asked.has(key))
-          for (const a of resourcesNamedIn(v.expr ?? '')) {
-            const scoped = scopeKey(res.file, a)
-            // Only a resource this module instance declares
-            // (`resourcesNamedIn` already dropped names no resource has: an
-            // entry per such name per instance ran a ~1 MB expression in a
-            // module created 300 times out of memory, step 8e's security
-            // review); here, a name declared only in another instance or the
-            // root.
-            if (!declared.has(scoped)) continue
-            const set = maybe.get(scoped) ?? new Set<string>()
-            set.add(key)
-            maybe.set(scoped, set)
-          }
-        // Then, as before 2.5.0, the first `${type.name` in the text
-        // (`RESOURCE_REF`, graph.ts) is a definite link. A text value whose
-        // first reference is a resource's already took the `resolvedRef`
-        // branch above (`refAtBottom` reads it the same way, even when it
-        // only opens a larger expression: ROADMAP, "A conditional that starts
-        // with a resource reference is read as a link"); what reaches here is
-        // a list or map value as JSON text, or a text whose first reference
-        // is a `var.`/`local.`/`data.` one (or a lone unresolved `each.`/
-        // `count.` one), indexed under an address no resource has; anything
-        // else matches nothing and is skipped.
-        const m = RESOURCE_REF.exec(v.expr)
-        if (!m) continue
-        const parentAddr = `${m[1]}.${m[2]}`
-        const scoped = scopeKey(res.file, parentAddr)
-        const set = idx.get(scoped) ?? new Set<string>()
-        set.add(key)
-        idx.set(scoped, set)
-        continue
-      }
-      // A literal string in an attr MAY be a parent-name reference (the C6
-      // "literal-name association" case: `bucket = "data"` → parent
-      // `aws_s3_bucket.data`). Index it in the child's module instance (a
-      // link) and project-wide (an ambiguous match) — see `LiteralLinks`.
-      // A literal with NUL is never a name: instance keys join their parts
-      // with NUL, so such a literal could forge another instance's key.
-      if (
-        v.kind === 'literal' &&
-        typeof v.value === 'string' &&
-        !v.value.includes('\0')
-      ) {
-        addLink(literalLinks, scopeKey(res.file, v.value), key)
-        addLink(literalElsewhere, v.value, key)
-      }
-    }
-  }
   return {
-    associations: idx,
-    maybeLinks: maybe,
-    unresolvableCandidates: unresolved,
-    literalLinks,
-    literalElsewhere,
+    associations: associationsOf(resources),
     graph: buildGraph(resources),
     deniedFor: deniedEntries(resources, declared),
   }
@@ -1921,15 +1721,6 @@ function evalDenyLiteral(
   return { kind: 'pass' }
 }
 
-/** A literal-name match found only outside this resource's module instance (E2). */
-const ambiguousLiteralLink = (
-  childType: string,
-  via: string,
-): ConditionOutcome => ({
-  kind: 'cannotEvaluate',
-  reason: `literal-name association via ${via} is matched only by ${childType} in another module instance or root — cannot tell whether it names this resource`,
-})
-
 /**
  * What the resource's own blocks make as a `childType` naming it in `via` would
  * (`OwnChild`), if they make one.
@@ -1941,115 +1732,68 @@ const ownChild = (
   r.ownChildren?.find((o) => o.childType === c.childType && o.via === c.via)
 
 /** Such a block may not be there, for the reason it has. */
-const maybeOwnChild = ({
-  block,
-  childType,
-  maybe,
-}: OwnChild): ConditionOutcome => ({
+const maybeOwnChild = ({ block, childType, maybe }: OwnChild): NotKnown => ({
   kind: 'cannotEvaluate',
   reason: `cannot tell whether an ${block} block, the same as an ${childType}, is there: ${maybe}`,
 })
 
-/** A `childType` names this resource in an expression pluvian cannot decide. */
-const maybeLink = (childType: string, via: string): ConditionOutcome => ({
-  kind: 'cannotEvaluate',
-  reason: `a ${childType} names this resource in its ${via} through an expression pluvian cannot decide (a conditional, a function call) — cannot tell whether it is linked`,
-})
-
 /**
- * Cross-resource: pass iff some resource of `childType` references this one
- * through its `via` attribute. Association is by resource reference
- * (`bucket = aws_s3_bucket.x.id`), the idiomatic Terraform wiring. A child
- * that references its parent by a LITERAL string matching the parent's
- * Terraform label (e.g. `bucket = "data"` for `aws_s3_bucket.data`) is
- * ALSO linked via the `literalLinks` index — a heuristic for the common
- * pattern of naming a resource to match its cloud identifier. A
- * `var`/`local` chain that bottoms out at a resource ref is followed
- * (normalize surfaces it as `resolvedRef`); a chain that cannot be
- * resolved (a var with no default and no module-caller input) degrades to
- * could-not-evaluate rather than a false violation — real modules route
- * refs through locals, so this is the difference between a usable rule
- * and one that must be omitted. A block of the resource that makes the same
- * child (`OwnChild`: a role's `inline_policy`) counts too; one that may not be
- * there is could-not-evaluate, with the reason.
+ * Whether a resource of `childType` names this one in its `via` (`Associations`), or
+ * a block of this one makes the same as such a resource (`OwnChild`: a role's
+ * `inline_policy`). `how` says in what way, for the detail of a violation.
  */
-function evalMustHaveAssociated(
-  c: MustHaveAssociated,
+function association(
+  c: MustHaveAssociated | DenyIfAssociated,
   r: NormalizedResource,
   ctx: EvalContext,
-): ConditionOutcome {
-  const key = `${c.childType}|${c.via}`
-  if (ctx.associations.get(scopeKey(r.file, address(r)))?.has(key))
-    return { kind: 'pass' }
-  // C6 literal-name linking: a child in THIS module instance whose `via` attr
-  // is a literal string equal to this resource's Terraform label (e.g.
-  // `bucket = "data"` for `aws_s3_bucket.data`). Heuristic — see
-  // `LiteralLinks`; a match only in another instance is ambiguous.
-  if (ctx.literalLinks.get(scopeKey(r.file, r.name))?.has(key))
-    return { kind: 'pass' }
-  const own = ownChild(r, c)
-  if (own?.maybe) return maybeOwnChild(own)
-  if (own) return { kind: 'pass' }
-  if (ctx.literalElsewhere.get(r.name)?.has(key))
-    return ambiguousLiteralLink(c.childType, c.via)
-  if (ctx.maybeLinks.get(scopeKey(r.file, address(r)))?.has(key))
-    return maybeLink(c.childType, c.via)
-  if (ctx.unresolvableCandidates.get(key)) {
-    return {
-      kind: 'cannotEvaluate',
-      reason: `association via ${c.via} is an unresolvable var/local reference — cannot determine the parent`,
-    }
-  }
-  return {
-    kind: 'violation',
-    detail: `no associated ${c.childType} (referencing this via ${c.via})`,
-  }
-}
-
-/** Cross-resource: flag iff a `childType` resource references this one via
- *  `via` (inverse of mustHaveAssociated). E.g. an IAM user with an inline
- *  `aws_iam_user_policy` — managed policies are the preferred pattern.
- *  A block of the resource that makes the same child (`OwnChild`: a role's
- *  `inline_policy`) counts too. Degrades to could-not-evaluate when the
- *  association is unresolvable (a var/local ref in the `via` attribute), or
- *  when such a block may not be there. */
-function evalDenyIfAssociated(
-  c: DenyIfAssociated,
-  r: NormalizedResource,
-  ctx: EvalContext,
-): ConditionOutcome {
-  const key = `${c.childType}|${c.via}`
-  if (ctx.associations.get(scopeKey(r.file, address(r)))?.has(key)) {
-    return {
-      kind: 'violation',
-      detail: `has an associated ${c.childType} (referencing this via ${c.via}) — use a managed policy instead`,
-    }
-  }
-  // C6 literal-name linking — mirror of mustHaveAssociated's check.
-  if (ctx.literalLinks.get(scopeKey(r.file, r.name))?.has(key)) {
-    return {
-      kind: 'violation',
-      detail: `has an associated ${c.childType} (referencing this via ${c.via} by literal name) — use a managed policy instead`,
-    }
+): { kind: 'found'; how: string } | { kind: 'none' } | NotKnown {
+  const link = ctx.associations.linkTo(r, c.childType, c.via)
+  if (link.kind === 'certain') {
+    const by = link.by === 'label' ? ' by literal name' : ''
+    const how = `has an associated ${c.childType} (referencing this via ${c.via}${by})`
+    return { kind: 'found', how }
   }
   const own = ownChild(r, c)
   if (own?.maybe) return maybeOwnChild(own)
   if (own)
     return {
-      kind: 'violation',
-      detail: `declares an ${own.block} block, the same as an ${c.childType} — use a managed policy instead`,
+      kind: 'found',
+      how: `declares an ${own.block} block, the same as an ${c.childType}`,
     }
-  if (ctx.literalElsewhere.get(r.name)?.has(key))
-    return ambiguousLiteralLink(c.childType, c.via)
-  if (ctx.maybeLinks.get(scopeKey(r.file, address(r)))?.has(key))
-    return maybeLink(c.childType, c.via)
-  if (ctx.unresolvableCandidates.get(key)) {
-    return {
-      kind: 'cannotEvaluate',
-      reason: `association via ${c.via} is an unresolvable var/local reference — cannot determine the parent`,
-    }
-  }
-  return { kind: 'pass' }
+  return link.kind === 'none' ? link : { ...link, kind: 'cannotEvaluate' }
+}
+
+/** Cross-resource: a resource of `childType` must name this one in its `via`. */
+function evalMustHaveAssociated(
+  c: MustHaveAssociated,
+  r: NormalizedResource,
+  ctx: EvalContext,
+): ConditionOutcome {
+  const found = association(c, r, ctx)
+  if (found.kind === 'cannotEvaluate') return found
+  return found.kind === 'found'
+    ? { kind: 'pass' }
+    : {
+        kind: 'violation',
+        detail: `no associated ${c.childType} (referencing this via ${c.via})`,
+      }
+}
+
+/** The inverse: none may, as an `aws_iam_user_policy` of an IAM user, where a
+ *  managed policy is better. */
+function evalDenyIfAssociated(
+  c: DenyIfAssociated,
+  r: NormalizedResource,
+  ctx: EvalContext,
+): ConditionOutcome {
+  const found = association(c, r, ctx)
+  if (found.kind === 'cannotEvaluate') return found
+  return found.kind === 'found'
+    ? {
+        kind: 'violation',
+        detail: `${found.how} — use a managed policy instead`,
+      }
+    : { kind: 'pass' }
 }
 
 /**
@@ -3047,10 +2791,7 @@ export function evaluate(
         break
     }
   }
-  const ctx: EvalContext = buildAssociations(
-    resources,
-    associationsAsked(rules),
-  )
+  const ctx = contextOf(resources)
 
   for (const rule of rules) {
     for (const resource of resources) {

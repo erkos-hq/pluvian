@@ -1443,6 +1443,27 @@ describe('check — a graph rule and a value that is more than a reference', () 
   })
 })
 
+describe('check — an association in a value that is more than a reference', () => {
+  it('goes by what is certain, and names what it does not know', async () => {
+    const r = await check(fixture('association-values'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.passed).toBe(3)
+    expect(r.value.violations.map((f) => f.resource).sort()).toEqual([
+      'aws_iam_role.app[0]',
+      'aws_s3_bucket.bare',
+    ])
+    expect(
+      r.value.couldNotEvaluate.map((f) => `${f.resource}: ${f.detail}`).sort(),
+    ).toEqual([
+      'aws_iam_role.blue: role of aws_iam_role_policy.either: an expression that pluvian does not work out, with var.first, aws_iam_role.blue and aws_iam_role.green',
+      'aws_iam_role.green: role of aws_iam_role_policy.either: an expression that pluvian does not work out, with var.first, aws_iam_role.blue and aws_iam_role.green',
+      'aws_iam_user.ci: user of aws_iam_user_policy.first: var.users has no value in the project',
+      'aws_s3_bucket.handed: bucket of aws_s3_bucket_versioning.this: the call of this module gives var.bucket no value that pluvian knows',
+    ])
+  })
+})
+
 describe('check — a module spans every .tf file in its directory', () => {
   // Cross-resource links (association index + graph) must hold between
   // resources declared in DIFFERENT files of one root / one module call.

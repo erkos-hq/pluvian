@@ -1,7 +1,7 @@
 /**
  * The v2 graph layer (doc 10): a multi-hop dependency graph over normalized
  * resources, plus the module-instance scope key it shares with the
- * single-hop association index in `evaluate.ts`. Built once per evaluation;
+ * single-hop association index (`associations.ts`). Built once per evaluation;
  * the graph conditions (`denyIfReachable`, `denyIfSharedWith`,
  * `denyIfReachableAttr`) query it.
  */
@@ -18,6 +18,7 @@ import {
   type Walk,
   type Way,
 } from './graph-walk'
+import { firstOf, inWords, lastPart, NOT_KNOWN, reasonOf } from './reasons'
 import { NormalizedResource, NormalizedValue, Unresolved } from '../hcl/model'
 import { resourcesNamed, type ResourcesNamed } from '../hcl/resources-named'
 import { callersOf, moduleInstance } from '../hcl/trace'
@@ -39,14 +40,28 @@ export const scopeKey = (file: string, addr: string): string =>
   `${moduleInstance(file)}\0${addr}`
 
 /**
- * A resource reference embedded in an unresolved expression, e.g.
+ * Where a resource can be that a value of a resource in `file` names: its own
+ * module. The names of what a call gives are those of a module that called this
+ * one, and the value does not say of which.
+ */
+export const placesOf = (
+  file: string,
+  name: string,
+  value: Unresolved,
+): string[] => [
+  scopeKey(file, name),
+  ...(value.given ? callersOf(file).map((i) => `${i}\0${name}`) : []),
+]
+
+/**
+ * The first resource reference in an unresolved expression, e.g.
  * `${aws_s3_bucket.data.id}` -> captures type `aws_s3_bucket`, name `data`.
  * Used only as a fallback when `resolvedRef` is not set — normalize
  * surfaces `resolvedRef` for both direct refs and `var`/`local` chains
  * that bottom out at a resource ref, so the engine usually does not
  * need to inspect the expr string itself.
  */
-export const RESOURCE_REF = /\$\{\s*([a-z][a-z0-9_]*)\.([A-Za-z0-9_-]+)/
+const RESOURCE_REF = /\$\{\s*([a-z][a-z0-9_]*)\.([A-Za-z0-9_-]+)/
 
 // ── v2 graph layer (doc 10) ──────────────────────────────────────────────
 
@@ -139,8 +154,6 @@ const linkOf = (via: string, resourceType: string): Link | undefined => {
 /** Whether an attribute names one resource: `subnet_id`, and not
  *  `security_groups`. */
 const namesOne = (via: string): boolean => !via.endsWith('s')
-
-const lastPart = (via: string): string => via.slice(via.lastIndexOf('.') + 1)
 
 /** Result of a graph reachability query.
  *  - `reachable`: a DEFINITE path (all edges certain) reaches the target.
@@ -245,31 +258,17 @@ interface Answer {
 const instanceOf = (addr: string): string =>
   addr.slice(0, addr.lastIndexOf('\0'))
 
-/** How many values that are not known a finding names. */
-const MOST_REASONS = 5
-
-/** The first few of them, each once: one more than are named, if there is one. */
-function firstOf(reasons: Iterable<string>): readonly string[] {
-  const first = new Set<string>()
-  for (const reason of reasons) {
-    first.add(reason)
-    if (first.size > MOST_REASONS) break
-  }
-  return [...first]
-}
-
 /** Why these values are not known: the first few reasons, each once. */
 const whyNot = (values: readonly Open[]): readonly string[] =>
   firstOf(values.map((value) => value.because))
 
 const NO: ReachResult = { reachable: false, conditional: false }
 const YES: ReachResult = { reachable: true, conditional: false }
-const maybe = (reasons: Iterable<string>): ReachResult => {
-  const first = firstOf(reasons)
-  const named = first.slice(0, MOST_REASONS).join('; ')
-  const because = first.length > MOST_REASONS ? `${named}; and more` : named
-  return { reachable: false, conditional: true, because }
-}
+const maybe = (reasons: Iterable<string>): ReachResult => ({
+  reachable: false,
+  conditional: true,
+  because: inWords(reasons),
+})
 const maybeIfAny = (reasons: Iterable<string>): ReachResult => {
   const first = firstOf(reasons)
   return first.length === 0 ? NO : maybe(first)
@@ -290,14 +289,6 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
   /** Those that there may be. */
   const possible = new Edges()
   const open = new Map<string, Open[]>()
-
-  /** Why a value of a resource is not known, with the name of the attribute. The
-   *  name of a key in a file is free text, so not one that no attribute has. */
-  const reasonOf = (from: string, via: string, value: Unresolved): string => {
-    const attr = /^[\w.-]+$/.test(via) ? via : lastPart(via)
-    const of = `${attr} of ${cleanAddr(from)}`
-    return value.because ? `${of}: ${value.because}` : `${of} is not known`
-  }
 
   /** A text is the same in each call of a module: it is read once. */
   const names = new Map<string, ResourcesNamed>()
@@ -328,17 +319,11 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
     }
     const { edgeType } = link
     const named = read(value.expr)
-    let unnamed = named.unnamed
-    const because = reasonOf(from, via, value)
+    let unnamed = named.unnamed || named.attributeOf.size > 0
+    const because = reasonOf(cleanAddr(from), via, value)
     const choice = namesOne(via) ? value : undefined
     const add = (name: string, certain: boolean): void => {
-      const own = scopeKey(r.file, name)
-      // The names of what a call gives are those of a module that called this
-      // one, and not of which.
-      const all = value.given
-        ? [own, ...callersOf(r.file).map((i) => `${i}\0${name}`)]
-        : [own]
-      const declared = all.filter((addr) => nodes.has(addr))
+      const declared = placesOf(r.file, name, value).filter((a) => nodes.has(a))
       if (declared.length === 0) unnamed = true
       for (const to of declared)
         if (certain && !value.given) sure.add({ from, to, via, edgeType })
@@ -517,7 +502,7 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
       },
       because: (addr) =>
         attrsAt(addr).flatMap((v) =>
-          v?.kind === 'unresolved' ? reasonOf(addr, attr, v) : [],
+          v?.kind === 'unresolved' ? reasonOf(cleanAddr(addr), attr, v) : [],
         )[0] ?? `${attr} is not the same in each ${cleanAddr(addr)}`,
       direction,
       follows: () => true,
@@ -631,9 +616,6 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
 }
 
 const ROUTE_TABLE_ASSOCIATION = 'aws_route_table_association'
-
-/** A list of which nothing is known. */
-const NOT_KNOWN: Unresolved = { kind: 'unresolved', expr: '${var.unknown}' }
 
 /** The first `type.name` right after a `${` in a value: none if that is a variable,
  *  a local or a data source. It need not be a resource: `module.net` is one too. */
