@@ -21,35 +21,48 @@ import {
 
 export interface ResourcesNamed {
   /** Those that it is, as `type.name`: one, or each one of a list. Also one of
-   *  which it is another attribute, `aws_subnet.a.vpc_id`: `unnamed` says that. */
+   *  which it is another attribute, `aws_subnet.a.vpc_id`: see `attributeOf`. */
   readonly sure: ReadonlySet<string>
   /** Those that it may be. */
   readonly maybe: ReadonlySet<string>
-  /** Whether it may be something that its text does not name. */
+  /** Those of which it is, or may be, another attribute, with the path of that one
+   *  without its indexes, `logging.target_bucket`: undefined for more than one, and for one of another attribute. Such a
+   *  one can say another resource, or the same: `aws_s3_bucket.a.bucket` is that
+   *  bucket. */
+  readonly attributeOf: ReadonlyMap<string, string | undefined>
+  /** The texts that it can be, as they are written: `"sg-1"`. */
+  readonly texts: ReadonlySet<string>
+  /** Whether it may be something else, that its text does not name. */
   readonly unnamed: boolean
 }
 
+/** `maybe` can have one of `sure` here: in a list that has it in one entry, and
+ *  perhaps in another one. */
 interface Named extends ResourcesNamed {
-  /** Whether it can be a text that is written there: `"sg-1"`. */
-  readonly text: boolean
   /** Whether it can be an entry that is there, with nothing in it. */
   readonly empty: boolean
+  /** Whether it can be an error: a key or an index that is not there. */
+  readonly fails: boolean
   /** Whether there is a map in it that was written here: a step into that can give
    *  one of its fields, and not that of each resource. */
   readonly fields: boolean
 }
 
+const NONE: ReadonlySet<string> = new Set()
+const NO_ATTRIBUTES: Named['attributeOf'] = new Map()
 const NOTHING: Named = {
-  sure: new Set(),
-  maybe: new Set(),
+  sure: NONE,
+  maybe: NONE,
+  attributeOf: NO_ATTRIBUTES,
+  texts: NONE,
   unnamed: false,
-  text: false,
   empty: false,
+  fails: false,
   fields: false,
 }
-const TEXT: Named = { ...NOTHING, text: true }
 const EMPTY: Named = { ...NOTHING, empty: true }
 const UNNAMED: Named = { ...NOTHING, unnamed: true }
+const textOf = (text: string): Named => ({ ...NOTHING, texts: new Set([text]) })
 
 /** The names of the variables of a `for`, with what each is. */
 type Variables = ReadonlyMap<string, Named>
@@ -60,18 +73,17 @@ const MOST_LEVELS = 50
 
 const isLive = (text: string): boolean => /[$%]\{/.test(text)
 
-export function resourcesNamed(text: string): ResourcesNamed {
-  if (!isLive(text)) return NOTHING
-  return inText(text, new Map(), 0)
-}
+export const resourcesNamed = (text: string): ResourcesNamed =>
+  onceEach(inText(text, new Map(), 0))
 
 function inText(text: string, variables: Variables, level: number): Named {
-  if (!isLive(text)) return text === '' ? NOTHING : TEXT
+  if (text === '') return NOTHING
   if (text.length > MOST_CHARACTERS) return perhaps(text)
-  const expression = expressionIn(text)
-  if (expression) return inExpression(expression, variables, level + 1)
   const json = jsonIn(text)
   if (json !== undefined) return inJson(json, level + 1)
+  if (!isLive(text)) return textOf(text)
+  const expression = expressionIn(text)
+  if (expression) return inExpression(expression, variables, level + 1)
   // More than one part: the text that it makes is no resource.
   return perhaps(text)
 }
@@ -88,7 +100,8 @@ function jsonIn(text: string): unknown {
 
 function inJson(value: unknown, level: number): Named {
   if (typeof value === 'string') return inText(value, new Map(), level)
-  if (value === null || typeof value !== 'object') return TEXT
+  if (value === null) return NOTHING
+  if (typeof value !== 'object') return textOf(String(value))
   if (level > MOST_LEVELS) return perhaps(JSON.stringify(value))
   return allOf(Object.values(value).map((v) => inJson(v, level + 1)))
 }
@@ -111,17 +124,22 @@ const perhaps = (text: string): Named => ({
 /** The same, of which none is certain. */
 const weakened = (named: Named): Named => ({
   ...named,
-  sure: new Set(),
+  sure: NONE,
   maybe: new Set([...named.sure, ...named.maybe]),
 })
 
+/** The same, of which none is said to be perhaps what it is for certain. */
+const onceEach = (named: Named): Named => ({
+  ...named,
+  maybe: new Set([...named.maybe].filter((name) => !named.sure.has(name))),
+})
+
 /** What a list has, of which each entry, or part of it, has one of these. */
-function allOf(parts: readonly Named[]): Named {
-  const sure = new Set(parts.flatMap((p) => [...p.sure]))
-  const maybe = new Set(parts.flatMap((p) => [...p.maybe]))
-  for (const name of sure) maybe.delete(name)
-  return { sure, maybe, ...flagsOf(parts) }
-}
+const allOf = (parts: readonly Named[]): Named => ({
+  sure: new Set(parts.flatMap((p) => [...p.sure])),
+  maybe: new Set(parts.flatMap((p) => [...p.maybe])),
+  ...restOf(parts),
+})
 
 /** What a value has that is one of these. */
 function eitherOf(parts: readonly Named[]): Named {
@@ -129,17 +147,33 @@ function eitherOf(parts: readonly Named[]): Named {
   const sure = new Set(first?.sure)
   for (const name of sure)
     if (!others.every((p) => p.sure.has(name))) sure.delete(name)
-  const maybe = new Set(parts.flatMap((p) => [...p.sure, ...p.maybe]))
-  for (const name of sure) maybe.delete(name)
-  return { sure, maybe, ...flagsOf(parts) }
+  const maybe = new Set(
+    parts.flatMap((p) => [
+      ...[...p.sure].filter((name) => !sure.has(name)),
+      ...p.maybe,
+    ]),
+  )
+  return { sure, maybe, ...restOf(parts) }
 }
 
-const flagsOf = (parts: readonly Named[]): Omit<Named, 'sure' | 'maybe'> => ({
+const restOf = (parts: readonly Named[]): Omit<Named, 'sure' | 'maybe'> => ({
+  attributeOf: attributesOf(parts),
+  texts: new Set(parts.flatMap((p) => [...p.texts])),
   unnamed: parts.some((p) => p.unnamed),
-  text: parts.some((p) => p.text),
   empty: parts.some((p) => p.empty),
+  fails: parts.some((p) => p.fails),
   fields: parts.some((p) => p.fields),
 })
+
+function attributesOf(parts: readonly Named[]): Named['attributeOf'] {
+  const all = new Map<string, string | undefined>()
+  for (const [name, attribute] of parts.flatMap((p) => [...p.attributeOf]))
+    all.set(
+      name,
+      all.has(name) && all.get(name) !== attribute ? undefined : attribute,
+    )
+  return all
+}
 
 /** One entry of a list. With one resource and nothing else in it, that one:
  *  which instance it is does not matter here. */
@@ -147,13 +181,17 @@ const oneOf = (list: Named): Named =>
   list.sure.size === 1 &&
   list.maybe.size === 0 &&
   !list.unnamed &&
-  !list.text &&
+  list.attributeOf.size === 0 &&
+  list.texts.size === 0 &&
   !list.empty
     ? list
     : weakened(list)
 
 const isNothing = (n: Named): boolean =>
-  n.sure.size + n.maybe.size === 0 && !n.unnamed && !n.text && !n.empty
+  n.sure.size + n.maybe.size + n.texts.size === 0 && !n.unnamed && !n.empty
+
+/** What there is by a key or an index, which may not be there. */
+const orFails = (named: Named): Named => ({ ...named, fails: true })
 
 type Read = (e: CodeMask) => Named
 
@@ -178,8 +216,8 @@ const KEEP = new Set([
   'values',
 ])
 
-/** Those that give a part of it. */
-const KEEP_SOME = new Set(['merge', 'setintersection', 'setsubtract', 'slice'])
+/** Those that give a part of the first one. */
+const PART_OF_FIRST = new Set(['setintersection', 'setsubtract', 'slice'])
 
 /** What a call gives, or undefined for a function that is not known here. */
 function inCall(
@@ -189,11 +227,14 @@ function inCall(
 ): Named | undefined {
   if (KEEP.has(name)) {
     const all = allOf(args.map(read))
-    return name === 'compact' ? { ...all, empty: false } : all
+    // Without the entries that are nothing, each one that there is has a name.
+    return name === 'compact' ? { ...onceEach(all), empty: false } : all
   }
-  if (KEEP_SOME.has(name)) return weakened(allOf(args.map(read)))
+  // Of two entries with one key, the last one.
+  if (name === 'merge') return weakened(allOf(args.map(read)))
   const [first, second, ...more] = args
   if (!first) return undefined
+  if (PART_OF_FIRST.has(name)) return weakened(read(first))
   switch (name) {
     case 'one':
     case 'element':
@@ -204,22 +245,31 @@ function inCall(
       const key = { names: [second && quotedText(second.code)], hasAll: false }
       const ofMap = isMap(first) && inBrackets(first.mask)
       const found = afterSteps(read(first), key, ofMap)
-      return more.length === 0 ? found : eitherOf([found, read(more[0]!)])
+      return more.length === 0
+        ? orFails(found)
+        : eitherOf([found, read(more[0]!)])
     }
     case 'join': {
-      // `join("", x[*].id)`: x, if there is one of it.
+      // `join("", x[*].id)`: x, if there is one of it. `join("", concat(x[*].id,
+      // y[*].id))`: the one that there is. What else it joins is another text.
       if (!second) return undefined
       const list = read(second)
-      return quotedText(first.code) === '' ? oneOf(list) : weakened(list)
+      const between = quotedText(first.code) !== ''
+      const one = between ? weakened(list) : oneOf(list)
+      const several = list.empty || one.maybe.size > 1
+      return list.texts.size > 0 || (between && several)
+        ? { ...one, texts: NONE, unnamed: true }
+        : one
     }
     case 'try':
     case 'coalesce':
     case 'coalescelist': {
       const given = args.map(read)
       const something = given.filter((n) => !isNothing(n))
-      // `try` stops at the first that is no error, also if it is nothing.
+      // `try` stops at the first that is no error, also if it is nothing. An
+      // instance that is not there is an error too, but then it is no question.
       return something.length === 1 &&
-        (name !== 'try' || something[0] === given[0])
+        (name !== 'try' || (something[0] === given[0] && !given[0]!.fails))
         ? something[0]
         : eitherOf(given)
     }
@@ -234,9 +284,9 @@ const VARIABLE = new RegExp(`^${NAME}`, 'u')
 const STEP = new RegExp(String.raw`\s*\.\s*(${NAME}|\*|\d+)`, 'uy')
 const SCALAR = /^(?:true|false|-?\d[\d.eE+-]*)$/
 
-/** The attributes that say which resource it is. */
+/** The attributes that say which resource it is, and no other one. */
 const IS_THE_RESOURCE =
-  /^(?:arn|id|key_id|name|primary_network_interface_id|self_link)$/
+  /^(?:(?:qualified_)?arn|bucket_(?:regional_)?domain_name|dns_name|email|id|identifier|key_id|name|primary_network_interface_id|self_link)$/
 
 /** The steps after a value: `.id`, `["id"]`, `[0]`, `[*]`. */
 interface Steps {
@@ -278,29 +328,41 @@ function stepsFrom({ code, mask }: CodeMask, start: number): Steps | undefined {
 }
 
 /** What the steps after a value give. The first one into a map is a key of it. A
- *  key that is not known to be one is taken for an attribute: so it is not known. */
+ *  key that is not known to be one is taken for an attribute: so what a map that is
+ *  written there has in it is not known. */
 function afterSteps(
   value: Named,
   { names, hasAll }: Steps,
   ofMap = false,
 ): Named {
   if (names.length === 0) return value
-  // One of a list, or a field of a map.
-  const one = value.fields || !hasAll ? oneOf(value) : value
+  // One of a list, or a field of a map. An index is of one also beside a `[*]`.
+  const isAll = hasAll && !value.fields && !names.includes(undefined)
+  const one = isAll ? value : oneOf(value)
   const attributes = ofMap ? names.slice(1) : names
-  return attributes.every((n) => n === undefined || IS_THE_RESOURCE.test(n))
-    ? one
-    : { ...one, unnamed: true }
+  if (attributes.every((n) => n === undefined || IS_THE_RESOURCE.test(n)))
+    return one
+  const path = attributes.filter((n) => n !== undefined).join('.')
+  const attributeOf = new Map(
+    [...one.sure, ...one.maybe].map((name) => [
+      name,
+      one.attributeOf.has(name) ? undefined : path,
+    ]),
+  )
+  const unnamed = one.unnamed || one.fields || attributeOf.size === 0
+  return { ...one, attributeOf, unnamed }
 }
 
 function inExpression(e: CodeMask, variables: Variables, level: number): Named {
   const { code, mask } = e
   if (code === 'null') return NOTHING
-  if (SCALAR.test(code)) return TEXT
+  if (SCALAR.test(code)) return textOf(code)
   if (level > MOST_LEVELS) return perhaps(code)
   const read: Read = (part) => inExpression(part, variables, level + 1)
   if (inParentheses(mask)) return read(partOf(e, 1, -1))
   const text = quotedText(code)
+  // What an escape stands for is not worked out: `"\u0061"` is `a`.
+  if (text?.includes('\\')) return perhaps(text)
   if (text !== undefined) return inText(text, variables, level)
   const choice = conditionalIn(e)
   if (choice) return eitherOf([read(choice.yes), read(choice.no)])
@@ -326,13 +388,17 @@ function inExpression(e: CodeMask, variables: Variables, level: number): Named {
     : mask[0] === '('
       ? read(inner)
       : listOrMap(inner, isMap(e), variables, level)
-  return all ? afterSteps(all, steps, isMap(e)) : perhaps(code)
+  if (!all) return perhaps(code)
+  const found = afterSteps(all, steps, isMap(e))
+  return steps.names.length > 0 ? orFails(found) : found
 }
 
 /** The same for the variable of a `for`: it stands for each entry in turn, so
  *  what it gives of them is of all. */
-const afterVariable = (each: Named, { names }: Steps): Named =>
-  afterSteps(each, { names, hasAll: true })
+function afterVariable(each: Named, { names }: Steps): Named {
+  const found = afterSteps(each, { names, hasAll: true })
+  return each.fields || names.includes(undefined) ? orFails(found) : found
+}
 
 /** What a list or a map has that is written here. */
 function listOrMap(
@@ -405,10 +471,17 @@ function inFor(
   const inside = new Map(variables).set(value!, over)
   if (key !== undefined) inside.set(key, UNNAMED)
   // `x...` puts all that has one key in a list.
-  const each = inExpression(
-    given.mask.endsWith('...') ? partOf(given, 0, -3) : given,
-    inside,
-    level + 1,
+  const each = anEntry(
+    inExpression(
+      given.mask.endsWith('...') ? partOf(given, 0, -3) : given,
+      inside,
+      level + 1,
+    ),
   )
-  return filter === -1 ? each : weakened(each)
+  // It has an entry if there is one to go over: a resource, and for each of those
+  // that it gives. A list that a resource has in an attribute may be empty.
+  const isOfAll =
+    over.attributeOf.size === 0 &&
+    [...each.sure].every((name) => over.sure.has(name))
+  return filter === -1 && isOfAll ? each : weakened(each)
 }

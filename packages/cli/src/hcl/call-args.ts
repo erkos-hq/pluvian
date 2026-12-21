@@ -68,8 +68,8 @@ import { CALLER, Later, withoutGiven } from './without-given'
 /**
  * An argument whose value cannot be known statically. A reference to a
  * variable no scope defines: every resolver already reports it as unresolved
- * (could-not-evaluate), the association index treats it as an unresolvable
- * var chain (never a bogus resource ref), and it overrides the child's default.
+ * (could-not-evaluate), an association reads it as a value that is not
+ * known (never as a bogus resource ref), and it overrides the child's default.
  */
 export const UNKNOWN_ARGUMENT = NEVER_KNOWN
 

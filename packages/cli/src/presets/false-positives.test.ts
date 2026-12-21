@@ -3,11 +3,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { parseTf, scanIgnores } from '../hcl/parse'
-import {
-  buildAssociations,
-  evaluate,
-  type CheckReport,
-} from '../engine/evaluate'
+import { evaluate, type CheckReport } from '../engine/evaluate'
 import type { Rule, RuleBuilder } from '../spec/rule'
 import { coreSecurity } from './core-security'
 import { cisAws } from './cis-aws'
@@ -515,109 +511,6 @@ module "mid" {
     })
     expect(r.violations.map((v) => v.resource)).toEqual(['aws_iam_user.a'])
     expect(r.couldNotEvaluate).toEqual([])
-  })
-
-  // A name in the text is a possible link only if it is a resource this
-  // module instance declares: one entry per name per instance ran a ~1 MB
-  // expression in a module created 300 times out of memory.
-  it('indexes a possible link only to a resource the module declares', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-fp-'))
-    dirs.push(dir)
-    const files = {
-      // The root declares b0; the module names it but declares only `a`.
-      'env/main.tf': `resource "aws_s3_bucket" "b0" { bucket = "b0" }
-module "m" { source = "../modules/p" }
-`,
-      'modules/p/main.tf': `resource "aws_iam_user" "a" { name = "a" }
-resource "aws_iam_user_policy" "p" {
-  name   = "p"
-  policy = "{}"
-  user   = upper("aws_s3_bucket.b0 aws_s3_bucket.b1 aws_iam_user.a")
-}
-`,
-    }
-    for (const [rel, content] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true })
-      fs.writeFileSync(path.join(dir, rel), content)
-    }
-    const r = await parseTf(path.join(dir, 'env'), dir)
-    if (!r.ok) throw new Error(JSON.stringify(r.error))
-    const keys = [...buildAssociations(r.value.resources).maybeLinks.keys()]
-    expect(keys).toHaveLength(1)
-    expect(keys[0]).toContain('aws_iam_user.a')
-    expect(
-      verdict(
-        evaluate(
-          [inline()],
-          r.value.resources,
-          r.value.outputs,
-          r.value.bindings,
-          [r.value.settings],
-          r.value.moduleCalls,
-        ),
-      ),
-    ).toBe('could-not-evaluate')
-  })
-
-  // A crafted module of D buckets and C children, each naming them all in
-  // its own attribute, grew the index to D × C (882 KB: 1.9 GB, `main`
-  // 0.5 GB). Only a child and attribute some rule asks about is indexed.
-  it('indexes a possible link only for a child and attribute a rule asks about', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-fp-'))
-    dirs.push(dir)
-    fs.mkdirSync(path.join(dir, 'env'))
-    fs.writeFileSync(
-      path.join(dir, 'env', 'main.tf'),
-      `resource "aws_iam_user" "a" { name = "a" }
-resource "aws_iam_user_policy" "p" {
-  name   = "p"
-  policy = "{}"
-  user   = upper("aws_iam_user.a")
-  other  = upper("aws_iam_user.a")
-}
-`,
-    )
-    const r = await parseTf(path.join(dir, 'env'), dir)
-    if (!r.ok) throw new Error(JSON.stringify(r.error))
-    const asked = new Set(['aws_iam_user_policy|user'])
-    const links = buildAssociations(r.value.resources, asked).maybeLinks
-    expect([...links.values()].map((s) => [...s])).toEqual([
-      ['aws_iam_user_policy|user'],
-    ])
-  })
-
-  // `asked` narrows only the possible links: every other index (the definite
-  // links, including the first `${type.name` of a text read as before 2.5.0)
-  // is built for every child and attribute.
-  it('narrows only the possible links to what a rule asks about', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pluvian-fp-'))
-    dirs.push(dir)
-    fs.mkdirSync(path.join(dir, 'env'))
-    fs.writeFileSync(
-      path.join(dir, 'env', 'main.tf'),
-      `resource "aws_iam_user" "a" { name = "a" }
-resource "aws_iam_user_policy" "p" {
-  name   = "p"
-  policy = "{}"
-  user   = "a"
-  first  = aws_iam_user.a.name
-  other  = "\${local.z}-\${aws_iam_user.a.name}"
-  third  = var.y
-}
-`,
-    )
-    const r = await parseTf(path.join(dir, 'env'), dir)
-    if (!r.ok) throw new Error(JSON.stringify(r.error))
-    const asked = new Set(['aws_iam_user_policy|user'])
-    const narrowed = buildAssociations(r.value.resources, asked)
-    const all = buildAssociations(r.value.resources)
-    expect(all.maybeLinks.size).toBe(1)
-    expect(narrowed.maybeLinks.size).toBe(0)
-    expect(narrowed.associations).toEqual(all.associations)
-    expect(narrowed.associations.size).toBe(2)
-    expect(narrowed.unresolvableCandidates).toEqual(all.unresolvableCandidates)
-    expect(narrowed.literalLinks).toEqual(all.literalLinks)
-    expect(narrowed.literalElsewhere).toEqual(all.literalElsewhere)
   })
 
   // A resource's own `for_each` element (`each.*`) reads from outside when

@@ -115,7 +115,7 @@ rule()
   .message("IAM roles must not have inline policies — use managed policies");
 ```
 
-`mustHaveAssociated` / `denyIfAssociated` follow resource references (`bucket = aws_s3_bucket.x.id`) and `var`/`local` chains that bottom out at a ref. The association is **module-scoped** — a submodule's child won't alias onto a same-named root parent.
+`mustHaveAssociated` / `denyIfAssociated` follow resource references (`bucket = aws_s3_bucket.x.id`), also through a `var` or a `local`, and inside something larger, such as `try(aws_s3_bucket.x.id, null)`. The association is **module-scoped** — a submodule's child won't alias onto a same-named root parent. A value that does not say which resource it is makes the rule could-not-evaluate ([details](../reference/dsl.md#cross-resource-association)).
 
 ### Block presence
 

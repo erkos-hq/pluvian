@@ -13,8 +13,7 @@ describe('normalize — cross-resource ref resolution through var/local', () => 
   it('surfaces resolvedRef when a local chains to a resource ref', () => {
     // `bucket = local.bucket_id` where `local.bucket_id = aws_s3_bucket.main.id`.
     // resolveValue already follows the chain — the bottom expr is the
-    // resource ref — and resolvedRef makes the link explicit structured data
-    // (so the engine does not need to know about var/local prefix conventions).
+    // resource ref — and resolvedRef has the first one that it names.
     const parsed = {
       locals: [{ bucket_id: '${aws_s3_bucket.main.id}' }],
       resource: {
@@ -121,8 +120,7 @@ describe('normalize — cross-resource ref resolution through var/local', () => 
 
   it('surfaces resolvedRef for a direct (non-var/local) resource ref too', () => {
     // Consistent behavior: a direct `${aws_s3_bucket.x.id}` also carries
-    // resolvedRef — the engine can use one uniform signal for both direct
-    // refs and var/local chains that bottom out at a resource ref.
+    // resolvedRef, as a var/local chain that bottoms out at a resource ref.
     const parsed = {
       resource: {
         aws_s3_bucket: { x: [{}] },

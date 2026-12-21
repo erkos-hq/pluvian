@@ -162,8 +162,8 @@ describe('normalize — var/local resolution', () => {
       // The ref is NOT a var/local/each — the resolver cannot follow it. The
       // string stays unresolved (the engine's denyValue compound-literal rule
       // turns this into a definite PASS — see evaluate denyValue tests).
-      // `refAtBottom` still surfaces the bottom resource ref for association
-      // linking, but the value itself is unresolved.
+      // `refAtBottom` still surfaces the resource ref in it, but the value
+      // itself is unresolved.
       expect(
         cidrOf(
           root({

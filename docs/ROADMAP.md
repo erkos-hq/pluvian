@@ -134,7 +134,7 @@ Running v0.0.x on real AWS module repos surfaced these, in priority order:
   producing a false violation on well-built modules. Fix: normalize now
   surfaces an explicit `resolvedRef` on the `unresolved` NormalizedValue
   (structured data, so the engine does not inspect var/local prefix
-  conventions), and `buildAssociations` records unresolvable sole
+  conventions), and `buildAssociations` recorded unresolvable sole
   `${var.x}`/`${local.y}` exprs in a second index so
   `evalMustHaveAssociated` degrades to **couldNotEvaluate** instead of a
   false violation — the formal "omitted" outcome, matching `evalMustHaveTags`
@@ -491,11 +491,10 @@ almost pure vocabulary + rules.
 Still open (secondary):
 ACM / Route 53 (deprioritized). Note on C6: association is by *resource reference*
 (`bucket = aws_s3_bucket.x.id`), the idiomatic wiring — and a `var`/`local`
-chain that bottoms out at a resource ref is followed (via `resolvedRef`).
+chain that bottoms out at a resource ref is followed.
 A companion resource that references its parent by a LITERAL string
 matching the parent's Terraform label (`bucket = "data"` for
-`aws_s3_bucket.data`) is now ALSO linked via the `literalLinks` index
-(v1.7) — a heuristic for the common pattern of naming a resource to
+`aws_s3_bucket.data`) is ALSO linked (v1.7) — a heuristic for the common pattern of naming a resource to
 match its cloud identifier. An *unresolvable* chain (`var.x` with no
 default and no module input) degrades to could-not-evaluate rather than
 a false violation.
@@ -1117,7 +1116,9 @@ own-the-WASM future mitigation.
   `archive/step-7c-round-27`, `docs/RETHINK-BRIEF.md`). **Moved to 2.6.0**
   (the user's decision, 2026-12-07).
 - **Resource refs passed into a module are re-scoped to the child** — OPEN,
-  false violation and possible false pass (pre-existing). Root
+  precision. Since 2.10.0 it is could-not-evaluate, for the resource of the caller
+  and for one with that name in the module (`placesOf`, `src/engine/graph.ts`). It
+  was a false violation, or a false pass. Root
   `aws_s3_bucket.this` + `module "enc" { bucket = aws_s3_bucket.this.id }`
   + a child SSE with `bucket = var.bucket`: the root bucket gets a **false
   violation** from `mustHaveAssociated(SSE, bucket)`, because the child's
@@ -1395,7 +1396,7 @@ own-the-WASM future mitigation.
      here `var.create`). Now, where a plain true/false value written in the
      files decides the conditional, `tryEvalTernary` returns the chosen
      branch's reference; where nothing decides it, each resource the
-     expression names is could-not-evaluate (`maybeLinks`). Not decided: a
+     expression names is could-not-evaluate. Not decided: a
      comparison (`tryEvalTernary` compares values as written, without
      Terraform's type conversions — a prototype that followed a comparison
      picked the wrong branch in about 70 corpus cases), and a root
@@ -1450,7 +1451,10 @@ own-the-WASM future mitigation.
   association fix marks it (`outside.ts`), and the count evaluator reads
   the same marks.
 - **A conditional that starts with a resource reference is read as a
-  link** — OPEN, pre-existing (found by step 8e's review). `refAtBottom`
+  link** — DONE in 2.10.0 for the association rules (`src/engine/associations.ts`)
+  and the typed attributes of the graph rules; OPEN for the attributes without a
+  type (`firstReference`, `src/engine/graph.ts`). Found by step 8e's review. What it
+  was: `refAtBottom`
   (`normalize.ts`) and `RESOURCE_REF` (`graph.ts`) take the first
   `${type.name` in an expression as the whole value's reference. So
   `user = aws_iam_user.a.name != "" ? aws_iam_user.a.name :
@@ -1459,22 +1463,15 @@ own-the-WASM future mitigation.
   fails `b`. (`"${aws_s3_bucket.b.id}-logs"` is read as a link to `b` the
   same way.) Fix: a reference is a definite link only when it is the whole
   expression (with its attribute path and index); otherwise each resource
-  named is a `maybeLinks` entry, as for 2.5.0's conditionals. A cheaper
-  half (the step 8e review): run the `maybeLinks` scan before the
-  `resolvedRef` shortcut in `buildAssociations`, so `b` is
-  could-not-evaluate (a decided branch's text names only the chosen
-  resource; a value resolved through a chain names none) — `a` stays a
-  definite link. Both move corpus verdicts (pass → could-not-evaluate):
-  measure on the corpus and the dogfood first; a candidate for 2.6.0.
-  The same shortcut takes a condition that starts with `each.`, `count.`,
+  named may be the one (`resourcesNamed`). For what is still open: read the
+  attributes without a type in the same way, and measure on the corpus and the
+  dogfood first, as it moves verdicts from pass to could-not-evaluate.
+  The same shortcut took a condition that starts with `each.`, `count.`,
   `terraform.`, `module.` or `path.` for a resource reference
-  (`refAtBottom` leaves out only `var`, `local` and `data`). So `user =
-  each.value ? aws_iam_user.a.name : aws_iam_user.b.name` with `for_each =
-  var.users` — valid Terraform — is indexed under an address no resource
-  has, and both users pass silently, on `main` too (found by step 8e's last
-  security round). The cheaper half fixes these as well (both users
-  could-not-evaluate); so would leaving these prefixes out in
-  `refAtBottom`. Decided: 2.6.0, with this entry.
+  (`refAtBottom` leaves out only `var`, `local` and `data`). So with `user =
+  each.value ? aws_iam_user.a.name : aws_iam_user.b.name` and `for_each =
+  var.users` — valid Terraform — both users passed silently (found by step
+  8e's last security round). Both are could-not-evaluate since 2.10.0.
 - ✅ **The terminal report shows no violation's detail** — DONE in 2.5.0
   (step 8e2). A violation's `detail` (the secret word a variable name
   matched, the CIDR and port of an ingress rule, the missing association)
@@ -1597,10 +1594,23 @@ How to read them on `main`:
   passed a firewall open to `0.0.0.0/0`. They are read by `valuesIn`, like the
   sources of AWS. In the dogfood repos this found SSH open by default in
   `fabric-net-firewall`.
-- **A resource ref inside a function call names nothing** — DONE in 2.10.0 for
-  the graph rules (`src/hcl/resources-named.ts`, doc 10 "What a value names");
-  OPEN for the association rules, a
-  **silent false pass** (pre-existing, found by both 7c gates round 3). A
+- **One association that does not say which counts for each resource** — OPEN,
+  precision (measured in 2.10.0). A single `aws_s3_bucket_versioning` with `bucket =
+  data.aws_s3_bucket.x.id` makes each bucket of the project that has none of its own
+  could-not-evaluate. In 498 folders of public Terraform, that is 47 of 1,066
+  violations of `.mustHaveAssociated()`, in 20 folders. About 41 of them were right.
+  Fixes, each for a part: `each.key` with `for_each = aws_ecr_repository.this` can
+  only be of that resource (23 of the 47, in one folder); the same text in the `via`
+  and in the name of a resource of the same module (`"${var.name}-logs"`) is that
+  resource.
+- **An attribute that names another resource without a word that says so** — OPEN, low.
+  For the association rules an attribute of a resource is that resource, except where
+  its words say that it names something else (`ANOTHER` in `src/engine/associations.ts`:
+  `target`, `source`, `parent`, a tag). `ingress[0].security_groups[0]` names another
+  group, has none of these words, and counts as the first group, as before 2.10.0.
+- ✅ **A resource ref inside a function call names nothing** — DONE in 2.10.0
+  (`src/hcl/resources-named.ts`, doc 10 "What a value names"). A silent false pass
+  (found by both 7c gates round 3). A
   `via` such as `user = lower(aws_iam_user.a.name)`, `try(…, null)` or
   `coalesce(…, "x")` is no link and no unknown (both users pass
   `denyIfAssociated`), and `security_groups = concat([aws_security_group.a.id],
@@ -1642,8 +1652,9 @@ How to read them on `main`:
   instances) and `"-0"` (none) are followed once, so `count = "-0"` on an
   SSE configuration makes its bucket pass `mustHaveAssociated` though
   Terraform creates none (7c security gate round 17, LOW; `main` too).
-- **A passed-in object's field names nothing** — OPEN, a false pass
-  (pre-existing, found by the 7c security gate round 3). `module "m" { cfg =
+- **A passed-in object's field names nothing** — OPEN, precision (found by the 7c
+  security gate round 3). Since 2.10.0 it is a value that is not known, so the
+  association rules and the graph rules are could-not-evaluate; they passed. `module "m" { cfg =
   { user = aws_iam_user.a.name } }` with `user = var.cfg.user` in the module:
   the traversal is not resolved, and the value is neither a link nor an
   unresolvable var chain (`UNRESOLVED_REF` matches only a sole `var.x`).
@@ -1742,8 +1753,9 @@ How to read them on `main`:
   env-var map", and `denyPlaintextEnvSecrets` passes. A whole-map reference
   is could-not-evaluate only at the top level. Fix: read a reference that
   resolves to a map as that map; one that does not is could-not-evaluate.
-- **An unbound `each.*` links nothing** — OPEN, a **silent false pass**
-  (pre-existing; found by the 7c security gate round 4). A resource whose
+- ✅ **An unbound `each.*` links nothing** — DONE in 2.10.0: it is a value that is
+  not known, and with `for_each = aws_iam_user.all`, `each.value` is that user. A
+  silent false pass (found by the 7c security gate round 4). A resource whose
   `for_each` does not resolve (`for_each = var.users`, no default) has no
   `each.*`; `user = each.value` or `each.value.name` then links no user and
   counts as no unknown, so every user passes `denyIfAssociated` (also a
@@ -1752,11 +1764,11 @@ How to read them on `main`:
   parent (`iteratesKeysOf`). 7c round 9 widened it for a while: keys that
   did not evaluate, or evaluated alike, also lost `each.key`. Round 10
   restored the binding, so only an unknown collection has no `each.*`.
-- **A conditional's literal operand is no literal-name link** — OPEN, a
-  **silent false pass** (pre-existing; found by the 7c security gate round
-  4). `user = var.c ? aws_iam_user.a.name : "carol"` lets
-  `aws_iam_user.carol` pass, while `user = "carol"` is a violation. Fix: a
-  plain-text operand is a candidate literal-name link.
+- ✅ **A conditional's literal operand is no literal-name link** — DONE in 2.10.0
+  (`texts` of `resourcesNamed`). A silent false pass (found by the 7c security gate
+  round 4). `user = var.c ? aws_iam_user.a.name : "carol"` let
+  `aws_iam_user.carol` pass, while `user = "carol"` is a violation. Now it is
+  could-not-evaluate.
 - ✅ **`denyIfSharedWith` ignores an opaque security ref on the other
   resource** — DONE in 2.10.0 (`securityDoubts`, `src/engine/graph.ts`). A
   silent false pass (found by the 7c security gate round 4). A load balancer
@@ -1823,8 +1835,9 @@ How to read them on `main`:
   conditional's chosen branch), and take a heredoc's body as its value (for `<<-`, with HCL's
   indentation flush) — or let `denyLiteral` alone read "written in the
   file" without the value.
-- **A comparison is read as its first operand** — OPEN, LOW (pre-existing
-  on `main`; 7c security gate round 6). `user = aws_iam_user.b.name != "x"`
+- ✅ **A comparison is read as its first operand** — DONE in 2.10.0 for the
+  association rules, where it is could-not-evaluate now; the attributes without a type
+  of the graph rules read it as before. LOW (7c security gate round 6). `user = aws_iam_user.b.name != "x"`
   links to `b` (`refAtBottom` takes the first ref): a false link — a
   violation for `denyIfAssociated`, a pass for `mustHaveAssociated` — on a
   `via` that Terraform would reject as a bool. Fix: a value whose top-level
@@ -1859,7 +1872,7 @@ How to read them on `main`:
   **not fixed on `main`; fixed only on the archive tag (7c gate round 9)**, was LOW (pre-existing on `main`; 7c
   security gate round 8; rounds 7–8 widened it — a ternary or a
   concatenation that matched a decomposed label on `main` no longer did).
-  `buildAssociations` (`evaluate.ts`) links `user = "Cafe\u0301"`, which
+  `associationsOf` (`associations.ts`) links `user = "Cafe\u0301"`, which
   hcl2json gives in NFC, to `resource "aws_iam_user" "Cafe\u0301"` by the
   label, which it keeps decomposed — no match, so `denyIfAssociated` passes
   (the ASCII control is a violation). **As built on the archive tag:** the lookup compares

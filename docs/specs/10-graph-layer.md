@@ -51,13 +51,13 @@ TFSec (which are per-resource, not graph-traversing).
 
 The graph does NOT replace the normalizer or the association index. It is a
 **new index** built from the existing `NormalizedResource[]`, alongside the
-existing `buildAssociations`:
+association index (`engine/associations.ts` since 2.10.0):
 
 ```
 normalize() → NormalizedResource[]
                 ↓
-    buildAssociations()  →  Associations (single-hop, existing)
-    buildGraph()         →  ResourceGraph (multi-hop, NEW)
+    associationsOf()  →  Associations (single-hop)
+    buildGraph()      →  ResourceGraph (multi-hop, NEW)
                 ↓
     EvalContext { associations, graph, ... }
                 ↓
@@ -162,6 +162,24 @@ of a typed attribute (the table `LINKS`) is read as an expression
   first field is given. Each value is worked out a second time without what the call
   gave (`hcl/without-given.ts`), and has to be the same.
 
+**The association rules read their values the same way** (`engine/associations.ts`),
+with two differences. A text can be a resource, by its label (`texts`). And they take
+one step, so the question is whether the value can be the name of *this* resource:
+
+- An attribute of `a` is `a`: `aws_s3_bucket.a.bucket`, `aws_sqs_queue.a.url`,
+  `aws_rds_cluster.a.master_user_secret[0].secret_arn`. For a rule on another type it is
+  not known, as it can be the name of one of those.
+- An attribute that is there to name something else is not known. Its words say so
+  (`ANOTHER`): `aws_s3_bucket.a.logging[0].target_bucket`, `replicate_source_db`,
+  `parent_id`, a tag.
+- The `id` of a resource of another type is that resource, and not this one:
+  `aws_api_gateway_stage.s.arn` says nothing of a load balancer. But it can have the name
+  of this one if it is a part of it (`aws_s3_bucket_policy.a.id` is the name of the
+  bucket) or of another provider (`random_pet.a.id`): not known.
+
+A value that is not known counts for each resource of the project, as it can come from
+anywhere.
+
 **A value that is only one of several is no way between them.** With
 `subnet_id = var.on ? private : public`, the resource may be in either subnet, but
 a neighbour in the private one does not come to the public one by it. An edge
@@ -257,7 +275,7 @@ function buildGraph(resources: NormalizedResource[]): ResourceGraph {
         addEdge(forward, fromAddr, edge)
         addEdge(reverse, toAddr, edge)
       }
-      // Also check the RESOURCE_REF fallback (same regex as buildAssociations).
+      // Also check the RESOURCE_REF fallback.
       // And the unresolvable-var case → conditional edge.
     }
   }
@@ -265,8 +283,9 @@ function buildGraph(resources: NormalizedResource[]): ResourceGraph {
 }
 ```
 
-This reuses the SAME `resolvedRef` + `RESOURCE_REF` + `assocKey` machinery
-from `buildAssociations` — no new resolution logic. The graph is the
+This was the first form. Since 2.10.0 a typed attribute is read as an expression
+("What a value names"), as the association rules read theirs, and only an attribute
+without a type still goes by the first reference in its text. The graph is the
 generalized form (all edges, not just the one `via` per condition).
 
 ## New condition types
@@ -394,7 +413,7 @@ rule()
 
 ## Performance
 
-- **Graph construction:** O(R × A) where R = resources, A = avg attributes per resource. For 1200 resources × ~10 attrs = ~12k iterations. Sub-10ms (same class as `buildAssociations`).
+- **Graph construction:** O(R × A) where R = resources, A = avg attributes per resource. For 1200 resources × ~10 attrs = ~12k iterations. Sub-10ms (same class as the association index).
 - **Query (BFS/DFS):** O(V + E) per rule since 2.10.0, not per resource: one walk
   back from the target answers for all of them ("What a value names"). `denyIfSharedWith`
   looks only at the groups of its own resource.
@@ -415,11 +434,11 @@ for associations: a submodule's `aws_iam_role_policy` referencing
 
 | Existing | Graph layer relationship |
 |---|---|
-| `buildAssociations` (single-hop) | The graph generalizes it (multi-hop). Both coexist; existing conditions use associations, new conditions use graph. |
-| `resolvedRef` / `RESOURCE_REF` | Reused unchanged — the graph's edges come from the same resolution mechanism. |
+| `associationsOf` (single-hop) | The graph generalizes it (multi-hop). Both coexist; existing conditions use associations, new conditions use graph. |
+| `resourcesNamed` | Shared since 2.10.0 — it says which resources the text of a value names. `resolvedRef` and `RESOURCE_REF` are only for the attributes without a type. |
 | `scopeKey` (module-instance scoping; `assocKey` before 2.5.0) | Shared — module isolation for graph edges and associations. |
-| `conditionalBlocks` / `unresolvableCandidates` | Same degradation principle (conditional → CNE) extended to graph edges. |
-| `EvalContext` | Gets a new `graph` field alongside `associations` / `literalLinks` / `unresolvableCandidates`. |
+| `conditionalBlocks` | Same degradation principle (conditional → CNE) extended to graph edges. |
+| `EvalContext` | Gets a new `graph` field alongside `associations`. |
 
 ## Implementation phases
 

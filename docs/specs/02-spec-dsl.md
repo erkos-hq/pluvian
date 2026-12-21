@@ -714,12 +714,10 @@ builds the engine:
 > **v1.7 — C6 literal-name association.** The documented gap where
 > `mustHaveAssociated`/`denyIfAssociated` failed to link a child that
 > references its parent by a LITERAL string (e.g. `bucket = "data"` for
-> `aws_s3_bucket.data`) is closed. `buildAssociations` now also indexes
-> literal-string attrs by value into a `literalLinks` map; the
-> evaluators query it as `literalLinks.get(parent.name)?.has(childType
-> |viaAttr)`. The match is on the parent's Terraform label (unique per
-> type+module), and the `childType|viaAttr` key prevents an unrelated
-> attr/type carrying the same literal from cross-linking. Heuristic (the
+> `aws_s3_bucket.data`) is closed. A text counts as a link to the resource
+> that has it as its Terraform label (unique per type+module), and only for
+> the `childType` and the attribute that the rule names
+> (`engine/associations.ts` since 2.10.0). Heuristic (the
 > literal could theoretically name a different resource of the same cloud
 > identifier), but the common pattern of naming a resource to match its
 > cloud identifier makes this reliable in practice; the status quo was a

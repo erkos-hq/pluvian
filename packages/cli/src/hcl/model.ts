@@ -7,15 +7,10 @@ import { AnyResource } from '../vocabulary'
  */
 
 /**
- * A resource reference (`<type>.<name>`) that a `var`/`local` chain was
- * followed to at normalize time. Populated ONLY when the chain bottoms
- * out at a sole `${<type>.<name>.<attr>}` expression — the engine's
- * association index uses this to link a child to its parent through
- * local indirection (`bucket = local.bucket_id` where
- * `local.bucket_id = aws_s3_bucket.main.id`), without needing scope
- * access at evaluate time. Absent for direct refs (the existing
- * `RESOURCE_REF` regex handles those) and for unresolvable chains
- * (the `expr` still starts with `${var.` / `${local.` in that case).
+ * The first resource reference (`<type>.<name>`) in a value, right after a `${`
+ * (`refAtBottom`, `normalize.ts`). Only the attributes without a type in the graph
+ * go by it (`firstReference`, `graph.ts`). The other readers of references read the
+ * whole value (`resourcesNamed`).
  */
 export interface ResolvedRef {
   readonly type: string
