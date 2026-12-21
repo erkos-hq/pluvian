@@ -1776,3 +1776,42 @@ REST update verbs — the rulesets API is PUT-based.
   It found `master_user_secret[0].secret_arn`, that no random test had.
 - **KEEP:** add each form that a review finds to the generator, and run it on the code *before* the fix as well: 352 silent
   passes there show that it can see them. With the new forms it then found one more by itself.
+
+## 2026-12-21 — engine — look at the way behind each new finding, not at how many there are
+
+- **AVOID:** to take a count near the expected one as a proof. The first build found 106 databases in a public subnet,
+  about what two earlier counts had said. Seven of them were false.
+- **KEEP:** print the way that each new finding goes, and read them by the type of each step. Those seven went through a
+  NAT machine or a peering, which takes a minute to see in a list and does not show in a number.
+- **KEEP:** when a new edge makes a finding false, look for the same mistake without the new edge. It was in the released
+  version as well.
+- **AVOID:** to turn a false violation into a pass because the examples at hand are all harmless. The same files describe a
+  NAT machine and a firewall. What the tool cannot tell apart is could-not-evaluate.
+- **AVOID:** a second exception of the same shape. An endpoint in two route tables, one in two subnets and a machine with
+  two interfaces came one after the other from the review. They are one rule, and as one rule there is no fourth.
+- **KEEP:** when one thing is split in two, ask what the two had in common by being one, before the first fix, and look
+  for the question that covers all of it. The instances of a block were split, and what they share came back in three
+  review rounds, one case at a time: an association, the main route table, a gateway behind their routes, a firewall in
+  both. The question was one: can one resource join several of them?
+- **KEEP:** measure a change like this one against the released version by its worst result: a finding that was right and
+  is gone. The random comparison that asks only this found 20,000 of them in 1.5 million answers, in a build that all
+  other comparisons had passed.
+
+## 2026-12-21 — testing — break the code on purpose before the review does
+
+- **KEEP:** a list of small changes to the new lines (a condition turned round, an entry left out), each run against the
+  tests for that part. It takes 30 seconds, and 21 of the first 53 were not noticed by a test. Two of them showed code
+  that was not needed.
+- **KEEP:** write the same input in two ways that mean the same, and ask for the same answers. A random network with
+  separate subnets, and with these as instances of one block, needs no second opinion on what is right. It found in 20
+  seconds a silent pass that no test and no review had named.
+- **AVOID:** to trust 33 million answers without a look at what was asked. That comparison had no association with
+  `[count.index]`, the form that most projects have, and the review found a silent pass there. The next one had all of its
+  resources in one file, and the review found another in a called module. Take the forms for a random test from real
+  projects, not from the code that it tests.
+
+## 2026-12-21 — docs — a figure in a document comes from a run, and is run again when the code changes
+
+- **AVOID:** to write a figure from memory. Two in the text for this change were not those of the last build, and both
+  looked right.
+- **KEEP:** the command behind a figure, so that it can be run on the last build before the text is handed over.

@@ -25,10 +25,14 @@ export interface ResourcesNamed {
   readonly sure: ReadonlySet<string>
   /** Those that it may be. */
   readonly maybe: ReadonlySet<string>
+  /** Those that are in a part of it that is not read: a text made of parts, a
+   *  function that is not listed. It may be one of them, or only say something of
+   *  them. */
+  readonly mentioned: ReadonlySet<string>
   /** Those of which it is, or may be, another attribute, with the path of that one
-   *  without its indexes, `logging.target_bucket`: undefined for more than one, and for one of another attribute. Such a
-   *  one can say another resource, or the same: `aws_s3_bucket.a.bucket` is that
-   *  bucket. */
+   *  without its indexes, `logging.target_bucket`: undefined for more than one, and
+   *  for one of another attribute. Such a one can say another resource, or the same:
+   *  `aws_s3_bucket.a.bucket` is that bucket. */
   readonly attributeOf: ReadonlyMap<string, string | undefined>
   /** The texts that it can be, as they are written: `"sg-1"`. */
   readonly texts: ReadonlySet<string>
@@ -53,6 +57,7 @@ const NO_ATTRIBUTES: Named['attributeOf'] = new Map()
 const NOTHING: Named = {
   sure: NONE,
   maybe: NONE,
+  mentioned: NONE,
   attributeOf: NO_ATTRIBUTES,
   texts: NONE,
   unnamed: false,
@@ -113,13 +118,47 @@ const NAME = String.raw`[\p{ID_Start}_]${IN_NAME}*`
  *  has the name of its provider. */
 export const RESOURCE = String.raw`[a-z][a-z\d]*_[a-z\d_]*\.${NAME}`
 
+const FIRST_NAME = new RegExp(String.raw`\$\{\s*((${NAME})\.${NAME})`, 'u')
+
+/** The first name in a text that is right after a `${`, and what it is a name of:
+ *  `aws_vpc.a` of `aws_vpc`, `var.id` of `var`. */
+export function firstNameIn(
+  text: string,
+): { readonly name: string; readonly of: string } | undefined {
+  const [, name, of] = FIRST_NAME.exec(text) ?? []
+  return name !== undefined && of !== undefined ? { name, of } : undefined
+}
+
+/** A resource, and the key of one instance of it right after that: `["x"]`, `[0]`, or
+ *  `.0`. `a["id"]` is an attribute, and has nothing after it. */
+const AN_INSTANCE = new RegExp(
+  String.raw`(?<!${IN_NAME}|\.)(${RESOURCE})` +
+    String.raw`(?:\s*\[\s*(?:(0|[1-9]\d*)|"([^"\\$%\p{Cc}]*)"(?=\s*\]\s*[.[]))\s*\]|\.(0|[1-9]\d*)(?!\d))?`,
+  'gu',
+)
+
+/** The key of the instance that a text names of each resource. Undefined where it
+ *  names more than one, or does not say which: `a[*]`, `a[var.k]`. */
+export function instancesNamed(
+  text: string,
+): ReadonlyMap<string, string | undefined> {
+  const keys = new Map<string, string | undefined>()
+  for (const [, name, index, quoted, dotted] of text.matchAll(AN_INSTANCE)) {
+    // HCL takes a letter and its accent for one letter.
+    const key = index ?? quoted?.normalize('NFC') ?? dotted
+    const same = !keys.has(name!) || keys.get(name!) === key
+    keys.set(name!, same ? key : undefined)
+  }
+  return keys
+}
+
 const A_RESOURCE = new RegExp(`(?<!${IN_NAME}|\\.)${RESOURCE}`, 'gu')
 
 /** What is not read: it can be anything, and each resource that it names. */
-const perhaps = (text: string): Named => ({
-  ...UNNAMED,
-  maybe: new Set(text.match(A_RESOURCE)),
-})
+function perhaps(text: string): Named {
+  const names = new Set(text.match(A_RESOURCE))
+  return { ...UNNAMED, maybe: names, mentioned: names }
+}
 
 /** The same, of which none is certain. */
 const weakened = (named: Named): Named => ({
@@ -156,7 +195,18 @@ function eitherOf(parts: readonly Named[]): Named {
   return { sure, maybe, ...restOf(parts) }
 }
 
+/** What none of these is, and one of them mentions. */
+function onlyMentioned(parts: readonly Named[]): ReadonlySet<string> {
+  const names = new Set(parts.flatMap((p) => [...p.mentioned]))
+  if (names.size === 0) return NONE
+  for (const { sure, maybe, mentioned } of parts)
+    for (const name of [...sure, ...maybe])
+      if (!mentioned.has(name)) names.delete(name)
+  return names
+}
+
 const restOf = (parts: readonly Named[]): Omit<Named, 'sure' | 'maybe'> => ({
+  mentioned: onlyMentioned(parts),
   attributeOf: attributesOf(parts),
   texts: new Set(parts.flatMap((p) => [...p.texts])),
   unnamed: parts.some((p) => p.unnamed),

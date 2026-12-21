@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resourcesNamed } from './resources-named'
+import { firstNameIn, instancesNamed, resourcesNamed } from './resources-named'
 
 const A = 'aws_subnet.a'
 const B = 'aws_subnet.b'
@@ -517,4 +517,95 @@ describe('resourcesNamed: a text made to be slow', () => {
     expect([...sure, ...maybe]).toEqual([A])
     expect(performance.now() - start).toBeLessThan(1_000)
   })
+})
+
+describe('resourcesNamed: what is only mentioned', () => {
+  const mentioned = (code: string) => [
+    ...resourcesNamed(`\${${code}}`).mentioned,
+  ]
+
+  it('is in a part that is not read', () => {
+    expect(mentioned(`format("%s-a", ${A}.id)`)).toEqual([A])
+    expect(mentioned(`"${'$'}{${A}.id}-a"`)).toEqual([A])
+    expect(mentioned(`[${B}.id, format("%s-a", ${A}.id)]`)).toEqual([A])
+    expect(mentioned(`var.x ? ${B}.id : format("%s-a", ${A}.id)`)).toEqual([A])
+  })
+
+  it('is not what the value may be', () => {
+    expect(mentioned(`var.x ? ${A}.id : var.id`)).toEqual([])
+    expect(mentioned(`try(${A}.id, var.id)`)).toEqual([])
+    expect(mentioned(`${A}.vpc_id`)).toEqual([])
+    // Nor where another part of it is only mentioned.
+    const text = `format("%s-a", ${A}.id)`
+    expect(mentioned(`var.x ? ${A}.id : ${text}`)).toEqual([])
+    expect(mentioned(`var.x ? ${text} : ${A}.id`)).toEqual([])
+    expect(mentioned(`var.x ? (var.y ? ${A}.id : null) : ${text}`)).toEqual([])
+    expect(mentioned(`[${A}.id, ${text}]`)).toEqual([])
+  })
+})
+
+describe('instancesNamed', () => {
+  const keyOf = (text: string) => instancesNamed(text).get('aws_vpc.a')
+
+  it.each([
+    ['${aws_vpc.a["x"].id}', 'x'],
+    ['${ aws_vpc.a [ "x y" ] . id }', 'x y'],
+    ['${aws_vpc.a["x"]["id"]}', 'x'],
+    ['${aws_vpc.a[""].id}', ''],
+    ['${aws_vpc.a[0].id}', '0'],
+    ['${aws_vpc.a["0"].id}', '0'],
+    ['${aws_vpc.a.10.id}', '10'],
+    ['${aws_vpc.a[10]}', '10'],
+    // One letter, or a letter and its accent.
+    ['${aws_vpc.a["\u00e9"].id}', '\u00e9'],
+    ['${aws_vpc.a["e\u0301"].id}', '\u00e9'],
+    ['${one([aws_vpc.a["x"].id, aws_vpc.b["y"].id])}', 'x'],
+    ['${var.x ? aws_vpc.a["x"].id : aws_vpc.a["x"].arn}', 'x'],
+  ])('is the key of the one that it names: %s', (text, key) => {
+    expect(keyOf(text)).toBe(key)
+  })
+
+  it.each([
+    '${aws_vpc.a.id}',
+    '${aws_vpc.a["id"]}',
+    '${aws_vpc.a[*].id}',
+    '${aws_vpc.a.*.id[0]}',
+    '${aws_vpc.a[var.k].id}',
+    '${aws_vpc.a["x-${var.k}"].id}',
+    '${aws_vpc.a["%{ if var.k }x%{ endif }"].id}',
+    '${aws_vpc.a["\\u0078"].id}',
+    '${aws_vpc.a[0 + 1].id}',
+    '${aws_vpc.a[01].id}',
+    '${aws_vpc.a.01.id}',
+    '${aws_vpc.a["x\0y"].id}',
+    '${aws_vpc.a["x\ny"].id}',
+    '${aws_vpc.a[local.aws_vpc.a["x"].id].id}',
+    '${var.x ? aws_vpc.a["x"].id : aws_vpc.a["y"].id}',
+    '${[aws_vpc.a["x"].id, aws_vpc.a["y"].id, aws_vpc.a["y"].id][0]}',
+    '${[aws_vpc.a["x"].id, aws_vpc.a.id][0]}',
+    '${[aws_vpc.a.id, aws_vpc.a["x"].id][0]}',
+    '${aws_vpc.ab["x"].id}',
+    '${data.aws_vpc.a["x"].id}',
+  ])('is none where the text does not say which: %s', (text) => {
+    expect(keyOf(text)).toBeUndefined()
+  })
+})
+
+describe('firstNameIn', () => {
+  it.each([
+    ['${aws_vpc.a.id}', 'aws_vpc.a', 'aws_vpc'],
+    ['${ aws_vpc.réseau_a.id }', 'aws_vpc.réseau_a', 'aws_vpc'],
+    ['x-${var.id}-${aws_vpc.a.id}', 'var.id', 'var'],
+    ['${module.net.id}', 'module.net', 'module'],
+    ['${jsonencode({ a = "${aws_vpc.a.id}/*" })}', 'aws_vpc.a', 'aws_vpc'],
+  ])('is the first name right after a `${`: %s', (text, name, of) => {
+    expect(firstNameIn(text)).toEqual({ name, of })
+  })
+
+  it.each(['aws_vpc.a', '${one(aws_vpc.a[*].id)}', '${path}'])(
+    'is none: %s',
+    (text) => {
+      expect(firstNameIn(text)).toBeUndefined()
+    },
+  )
 })

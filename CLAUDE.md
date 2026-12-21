@@ -294,7 +294,7 @@ The condition families in brief (see the sources above for the full list):
 - **Containers** — `denyPrivilegedContainers`.
 - **Block presence** — `mustHaveBlock` / `denyBlockPresence` (e.g. GCP `access_config` = public IP).
 - **Cross-resource association** — `mustHaveAssociated` (S3 ↔ SSE/versioning resource, Secrets Manager ↔ rotation).
-- **Topology-aware (graph layer)** — `denyIfReachable` (EFS mount target → public subnet → IGW), `denyIfSharedWith` (no shared SG between public LB and private DB), `denyIfReachableAttr` (bucket's KMS key must be customer-managed).
+- **Topology-aware (graph layer)** — `denyIfReachable` (database → subnet group → public subnet → IGW), `denyIfSharedWith` (no shared SG between public LB and private DB), `denyIfReachableAttr` (no bucket with a KMS key that turns rotation off).
 - **Region / data residency** — `denyNonApprovedRegion`.
 
 All conditions degrade honestly to `couldNotEvaluate` for unresolvable

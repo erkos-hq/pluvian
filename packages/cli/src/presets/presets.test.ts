@@ -107,6 +107,25 @@ describe('Composable framework presets — validation', () => {
     expect(dataProtection.length).toBeGreaterThanOrEqual(8)
   })
 
+  // AWS says who manages a key, and only a data source has it: no `aws_kms_key`
+  // of a project does, so a rule that asks for it can never fail.
+  it('no pack asks for the manager of a key', () => {
+    const packs = {
+      coreSecurity,
+      cisAws,
+      pciDss,
+      soc2,
+      nist80053,
+      dataProtection,
+    }
+    const asks = Object.entries(packs).filter(([, rules]) =>
+      rules.some((builder) =>
+        JSON.stringify(builder.validate(0)).includes('"key_manager"'),
+      ),
+    )
+    expect(asks.map(([name]) => name)).toEqual([])
+  })
+
   it('every rule in every pack has a message + rationale', () => {
     for (const preset of [
       coreSecurity,

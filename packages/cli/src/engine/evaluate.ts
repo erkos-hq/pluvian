@@ -2582,7 +2582,7 @@ function evalDenyIfSharedWith(
 /**
  * v2 graph layer (doc 10): deny if this resource can reach a `targetType`
  * whose `attr` is in `values`. Combines graph traversal + attribute check.
- * E.g. "bucket → kms_key → key_manager must not be 'AWS'."
+ * E.g. "bucket → kms_key → enable_key_rotation must not be 'false'."
  */
 function evalDenyIfReachableAttr(
   c: DenyIfReachableAttr,

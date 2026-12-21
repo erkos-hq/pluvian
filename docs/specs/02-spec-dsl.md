@@ -666,11 +666,12 @@ builds the engine:
 > - **`denyIfSharedWith(sharedType, otherType)`** — violates if this resource
 >   shares a `sharedType` (e.g. a security group) with a resource of
 >   `otherType` (e.g. a public load balancer) — lateral-movement / trust-boundary
->   bridging. Follows `security` edges.
+>   bridging. Follows `security` edges from this resource, and any reference from
+>   the other one.
 > - **`denyIfReachableAttr(targetType, attr, ...values)`** — combines traversal
 >   + attribute check: violates if this resource can reach a `targetType` whose
->   `attr` is in `values`. E.g. a bucket's KMS key must be customer-managed:
->   `.denyIfReachableAttr(AwsResource.KmsKey, AwsAttribute.KeyManager, 'AWS')`.
+>   `attr` is in `values`. E.g. a bucket must not use a key that turns rotation off:
+>   `.denyIfReachableAttr(AwsResource.KmsKey, AwsAttribute.EnableKeyRotation, 'false')`.
 >
 > ```typescript
 > rule()

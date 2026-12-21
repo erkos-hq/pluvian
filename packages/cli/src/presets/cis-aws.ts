@@ -200,8 +200,9 @@ export const cisAws = pack([
   // catch controls that per-resource evaluation cannot express.
 
   // No database in a public subnet — the #1 cloud misconfig. The graph
-  // traverses: db → subnet → route_table_association → route_table → route
-  // → internet_gateway. If that chain reaches an IGW, the DB is public.
+  // traverses: db → db_subnet_group → subnet → route_table_association →
+  // route_table → route → internet_gateway. If that chain reaches an IGW, the
+  // DB is public.
   rule()
     .id('no-db-in-public-subnet')
     .resource(AwsResource.DbInstance)

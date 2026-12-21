@@ -39,8 +39,9 @@ references:
   `aws_security_group` referenced by both an `aws_lb` (public) and an
   `aws_db_instance` (private) → lateral-movement risk. Requires bidirectional
   traversal from the SG.
-- **"KMS key used by a bucket must be customer-managed"** —
-  `aws_s3_bucket.kms_key_id` → `aws_kms_key` → check `key_manager` attribute.
+- **"A bucket must not use a KMS key that turns rotation off"** —
+  `aws_s3_bucket` ← its encryption configuration → `aws_kms_key` → check the
+  `enable_key_rotation` attribute.
 
 AI-generated Terraform is notorious for these patterns — the LLM doesn't
 understand network topology or transitive security implications. This is
@@ -90,8 +91,7 @@ through a module-output edge (reserved for a future iteration).
 ### Edges
 
 An edge represents a resource-reference relationship extracted from an
-attribute. Every attribute whose `resolvedRef` (or fallback `RESOURCE_REF`
-regex match) points at a concrete resource generates an edge. *(2.9.2:)* a
+attribute: "What a value names" says which attributes have one. *(2.9.2:)* a
 pattern here has to match the plain form only (`aws_subnet.a.id`): the other
 forms that Terraform takes are written so right after parsing
 (`hcl/references.ts`):
@@ -112,14 +112,15 @@ interface GraphEdge {
 
 **Edge types (shipped v1.9.27, refined through v1.9.29).** Each edge is
 classified by its referencing attribute's semantic type — `routing` (network
-reachability: subnet membership, route-table targeting, NIC attachment, public
-IP), `security` (SG/NSG attachment), `encryption` (KMS targeting), or
+reachability: subnet membership, a database's subnet group (2.10.0), route-table targeting, NIC
+attachment, public IP), `security` (SG/NSG attachment), `encryption` (KMS targeting), or
 `structural` (everything else, plus per-resource-type overrides like
 `aws_nat_gateway.subnet_id`). `denyIfReachable` follows `routing` edges only;
-`denyIfSharedWith` follows `security`; `denyIfReachableAttr` follows all. This
+`denyIfSharedWith` follows `security` from this resource, and any reference from the
+other one; `denyIfReachableAttr` follows all. This
 prevents false-positive over-connection (e.g. `vpc_id` linking every VPC
 resource through the VPC node is `structural`, not a routing path). The
-classification is resource-type-aware (`STRUCTURAL_REF_BY_TYPE`) so a
+classification is resource-type-aware (`LINKS_BY_TYPE`) so a
 deployment-ref that *reads* like a routing attr (`subnet_id` on a NAT gateway)
 is correctly treated as structural. Additionally, **list-valued attrs are
 traversed** (`res.lists`, not just scalar attributes) — so
@@ -146,12 +147,19 @@ of a typed attribute (the table `LINKS`) is read as an expression
   is a subnet, and pluvian does not follow it. `id`, `arn`, `name` and the like are
   the resource (`IS_THE_RESOURCE`). An edge to that resource stays, as before
   2.10.0: an instance in the subnet of another instance is as public as that one.
-- **A structural attribute is read as before**: an edge to the first `type.name`
-  right after a `${` in its text, and none if that is a `var`, a `local` or a `data`.
-  It need not be a resource: two resources that name `module.bucket.id` are linked by
-  it.
-  `.denyIfReachable()` and `.denyIfSharedWith()` do not follow such an edge;
-  `.denyIfReachableAttr()` does.
+- **An attribute without a type is a dependency** (`structural`, `depend`).
+  `.denyIfReachableAttr()` follows it, `.denyIfSharedWith()` does for the other
+  resource, and `.denyIfReachable()` does not. It is read as an expression too: an edge
+  to what it names for certain, and one that there may be to each side of a
+  conditional. But what is not known says nothing here: nearly every resource has such
+  a value in its name or its description. Nor does a resource that is only `mentioned`
+  in a part that is not read, as in a policy that has the ARN of a bucket and of a key.
+  Counted, the mentioned ones add 90 could-not-evaluate to the 428 that three such
+  rules have in 498 public folders, and no violation.
+- **Such an attribute also has an edge to the first name in its text**, right after a
+  `${`. It need not be a resource: two that name `module.bucket.id` are linked by it.
+  A `var`, a `local`, a `data`, `terraform.workspace`, `path.module`, `count.index` and
+  `each.value` are no such name (`NO_THING`): they are not one thing that both have.
 - **`each.value` is the resource that `for_each` names**, if it names one and
   nothing more. It is written so right after parsing (`hcl/references.ts`).
 - **What the call of a module gives** (`given` on a value) has the names of a module
@@ -193,6 +201,61 @@ and where the subnet has no association that is certain: a subnet has one at mos
 An association of which the table leads there only by a value that is not known
 does not count.
 
+### Where a way goes (2.10.0)
+
+A way goes along an edge in both directions: from a subnet to the association that
+names it, and on to its table. Three kinds of edge are different (`LINKS`,
+`LINKS_BY_TYPE`):
+
+| Edge | A way | Why |
+|---|---|---|
+| A database → its subnet group (`db_subnet_group_name`) → each of the `subnet_ids` | goes along it, and not back (`oneWay`) | A database can be put in each subnet of its group. But a machine in one of them is not in the others. |
+| A route table or a route → what it leads to: a gateway, a peering, a network interface | starts or ends there for certain, and may go on (`onward`) | A private subnet sends its traffic to a machine that does the work of a NAT gateway, in a public subnet. That does not make the private one public. But a firewall in the same place lets in what comes from the internet, and the files do not say which of the two it is. |
+| Something in a subnet → the subnet (`subnet_id`) | goes along it, ends there on the way back, and may go on (`isIn`) | From a subnet, a way goes on by its route table. A machine with an interface in a public subnet too can be a firewall, or not. And a machine without a public IP does not have that of its neighbour. |
+
+For the last two kinds, a resource has a place of its own for each route that leads to
+it, and for each subnet that it is in (`endOf`), with an edge that there may be to the
+resource itself, or for something in a subnet, from the subnet to it. So a question can
+start at a peering, and one that looks for a peering finds it. A way that goes on from
+there is could-not-evaluate: `a route leads to aws_instance.nat, and what comes in by
+that is not known`.
+
+Three things are never a way on: the subnet of a NAT gateway, a NAT or egress-only
+gateway that more than one route leads to, and an endpoint for S3 or DynamoDB, though each
+route table can have an association with the same one.
+
+All three kinds are also a dependency, in both directions, for the rules that follow
+those.
+
+A subnet group is named by a reference, or by a text that is the `name` of one of the
+same module instance: `db_subnet_group_name = "main"`. If more than one has that name,
+as in two regions, it is could-not-evaluate.
+
+**Two instances of one block are two subnets.** `aws_subnet.all["private"].id` names
+another one than `aws_subnet.all["public"].id`, so each has a place of its own
+(`instanceAt`), and no way goes from the one to the other by the block itself. What names
+the whole block, or does not say which of them (`[*]`, `[count.index]`, `[var.k]`), says it
+of each. Two of them can have more than that in common, so a way from the one to the other
+is could-not-evaluate:
+
+- for subnets, the same route table, if neither has an association of its own. One
+  association with `[count.index]` can give all of them one table, or each its own. Without
+  one, they have the main table of the network.
+- one thing that can be in several of them, or one for each that leads to the same
+  (`joinsSeveral`): a load balancer with a `dynamic` block over the subnets, a transit
+  gateway or peering that a route of each table leads to, also one that is not known.
+  Interfaces with `count` always can, as one machine can have them all, also one that is
+  not in the files. In a module that the one of the block calls, a resource can be one for
+  each call, so there `count` is not asked. Not a NAT gateway: nothing comes in by one.
+
+The second one counts if the value names the block without a key, or names nothing. All
+this is for subnets and route tables (`byKey`), and for `.denyIfReachable()`: for
+`.denyIfReachableAttr()` they are one block.
+
+A value of a resource with `count` is another one for each instance too. So where such a
+resource can join two others, `[a, b][count.index]` leads to both (`linkChoices`), and not
+to one side only as a conditional does.
+
 **One walk answers for all resources.** Each step can be taken in both ways, and so
 can what is ruled out. So the graph walks from what the rule looks for, over the
 edges that are certain: a resource that this walk comes to is a violation. Another
@@ -203,13 +266,28 @@ are not known on the shortest way there, five at most (`detail`).
 
 What this does not see:
 
-- The instances of one resource (`count`, `for_each`) are one node.
+- The instances of the resource that has a value are one node: one association with
+  `for_each` leads from each of its subnets to each of its tables. And a key that is not
+  a plain text or number is that of each instance.
+- An association with `count` or `for_each` counts for each subnet of the block that it
+  names, also where it is for some of them only.
 - A module output is not known (`module.net.subnet_id`): its resource is not
   followed into the module.
 - A value that is not known and names nothing counts for the resources of its own
-  module instance only.
+  module instance only. The one exception: it can join the instances of a block in a module
+  that calls this one. Two values that a call gives to one resource, and that are not known,
+  count as one there.
 - A resource whose `count` is known to be 0 is not in the graph, so a value that
   names it is could-not-evaluate.
+- Of the groups of subnets, only those of `db_subnet_group_name` are followed:
+  `aws_db_subnet_group` and `aws_docdb_subnet_group`. A cluster instance that names its
+  cluster and no group is not followed to the group of the cluster.
+- A database without a group is in the default one of its account, which no file says.
+  A text that no group of the project has as its name says nothing either.
+- An `aws_vpc_endpoint` that lists its `route_table_ids` itself is no link: only the
+  association is.
+- A way over a peering to the internet gateway of the other network is
+  could-not-evaluate, though AWS lets no traffic through there.
 
 ### Bidirectional adjacency
 
@@ -284,9 +362,9 @@ function buildGraph(resources: NormalizedResource[]): ResourceGraph {
 ```
 
 This was the first form. Since 2.10.0 a typed attribute is read as an expression
-("What a value names"), as the association rules read theirs, and only an attribute
-without a type still goes by the first reference in its text. The graph is the
-generalized form (all edges, not just the one `via` per condition).
+("What a value names"), as the association rules read theirs, and so is one without a
+type. The graph is the generalized form (all edges, not just the one `via` per
+condition).
 
 ## New condition types
 
@@ -361,13 +439,14 @@ rule()
 ```
 
 The graph traversal (direction: 'both'):
-1. `aws_db_instance.this` → forward via `subnet_id` → `aws_subnet.private`
-2. `aws_subnet.private` → **reverse** → `aws_route_table_association` (whose `subnet_id` matches)
-3. association → forward via `route_table_id` → `aws_route_table.main`
-4. route_table → forward through nested `route` block → `gateway_id` → `aws_internet_gateway.igw`
-5. Target type `aws_internet_gateway` reached → **violation**.
+1. `aws_db_instance.this` → forward via `db_subnet_group_name` → `aws_db_subnet_group.main` (2.10.0: before, the rule passed every database that names its group)
+2. `aws_db_subnet_group.main` → forward via `subnet_ids` → `aws_subnet.a`
+3. `aws_subnet.a` → **reverse** → `aws_route_table_association` (whose `subnet_id` matches)
+4. association → forward via `route_table_id` → `aws_route_table.main`
+5. route_table → forward through nested `route` block → `gateway_id` → `aws_internet_gateway.igw`
+6. Target type `aws_internet_gateway` reached → **violation**.
 
-If any edge in the chain is unresolvable (e.g. `subnet_id = var.x` with no
+If any edge in the chain is unresolvable (e.g. `subnet_ids = var.x` with no
 default) → **could-not-evaluate**.
 
 ### Example 2: No shared SG between public LB and private DB
@@ -386,10 +465,10 @@ The graph traversal:
 2. For each SG → reverse → is it also referenced by an `aws_lb`?
 3. If yes → the SG bridges a public LB and a private DB → **violation**.
 
-### Example 3: KMS key must be customer-managed
+### Example 3: A bucket must not use a key that turns rotation off
 
 This is a graph traversal + attribute check (the condition traverses to the
-KMS key, then checks its `key_manager` attribute). This requires a new
+KMS key, then checks its `enable_key_rotation` attribute). This requires a new
 condition type that combines traversal with an attribute check:
 
 ```ts
@@ -405,11 +484,18 @@ Traversal to `targetType` → check its `attr` → if in `values` → violation.
 
 ```ts
 rule()
-  .id('no-aws-managed-kms')
+  .id('bucket-key-rotation')
   .resource(AwsResource.S3Bucket)
-  .denyIfReachableAttr(AwsResource.KmsKey, AwsAttribute.KeyManager, 'AWS')
-  .message('Buckets must use customer-managed KMS keys, not AWS-managed defaults')
+  .denyIfReachableAttr(AwsResource.KmsKey, AwsAttribute.EnableKeyRotation, 'false')
+  .message('A bucket must not use a KMS key that turns rotation off')
 ```
+
+It checks what is written. A key that leaves `enable_key_rotation` out does not rotate
+either, and passes: a rule on the keys themselves (`.mustBeTrue()`) reports it.
+
+*(Until 2.10.0 the example, and a rule of `dataProtection`, asked for
+`key_manager = "AWS"`. No `aws_kms_key` has that attribute: AWS says who manages a key,
+and only the data source `aws_kms_key` gives it. So the rule never failed.)*
 
 ## Performance
 
@@ -435,7 +521,7 @@ for associations: a submodule's `aws_iam_role_policy` referencing
 | Existing | Graph layer relationship |
 |---|---|
 | `associationsOf` (single-hop) | The graph generalizes it (multi-hop). Both coexist; existing conditions use associations, new conditions use graph. |
-| `resourcesNamed` | Shared since 2.10.0 — it says which resources the text of a value names. `resolvedRef` and `RESOURCE_REF` are only for the attributes without a type. |
+| `resourcesNamed` | Shared since 2.10.0 — it says which resources the text of a value names. |
 | `scopeKey` (module-instance scoping; `assocKey` before 2.5.0) | Shared — module isolation for graph edges and associations. |
 | `conditionalBlocks` | Same degradation principle (conditional → CNE) extended to graph edges. |
 | `EvalContext` | Gets a new `graph` field alongside `associations`. |
@@ -449,7 +535,7 @@ for associations: a submodule's `aws_iam_role_policy` referencing
    against `.tf` fixtures with known public/private subnet topology (a
    violating fixture + a passing fixture).
 3. **`denyIfSharedWith`** — the SG-shared condition.
-4. **`denyIfReachableAttr`** — traversal + attribute check (KMS key manager).
+4. **`denyIfReachableAttr`** — traversal + attribute check (KMS key rotation).
 5. **Pre-computed public-subnet set** — the perf optimization for the hottest
    query. *(2.10.0: not needed, as one walk answers for all resources.)*
 6. **Edge types** (future) — `references` / `attached` / `routes` for rules

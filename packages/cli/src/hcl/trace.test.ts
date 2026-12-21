@@ -14,17 +14,19 @@ import {
 const NUL = '\0'
 
 describe('callersOf — the instances that a module was called from', () => {
+  const callers = (file: string) => [...callersOf(file)]
+
   it('has the nearest one first, and the root last', () => {
     const inner = 'env/prd › m/a.tf (x) › n/b.tf (y[k])'
-    expect(callersOf(inner)).toEqual([
+    expect(callers(inner)).toEqual([
       moduleInstance('env/prd › m/other.tf (x)'),
       moduleInstance('env/prd/main.tf'),
     ])
   })
 
   it('has the directory of the project where that calls the module', () => {
-    expect(callersOf('m/a.tf (x)')).toEqual([moduleInstance('main.tf')])
-    expect(callersOf('m/a.tf (x) › n/b.tf (y)')).toEqual([
+    expect(callers('m/a.tf (x)')).toEqual([moduleInstance('main.tf')])
+    expect(callers('m/a.tf (x) › n/b.tf (y)')).toEqual([
       moduleInstance('m/a.tf (x)'),
       moduleInstance('main.tf'),
     ])
@@ -33,7 +35,7 @@ describe('callersOf — the instances that a module was called from', () => {
   it('has each one of three, with all that is before it', () => {
     for (const root of ['', 'env/prd › ', `${traceRootPath('foo (bar)')} › `])
       expect(
-        callersOf(`${root}a/m.tf (a) › b/m.tf (b) › c/m.tf (c)`).slice(0, 2),
+        callers(`${root}a/m.tf (a) › b/m.tf (b) › c/m.tf (c)`).slice(0, 2),
       ).toEqual([
         moduleInstance(`${root}a/m.tf (a) › b/m.tf (b)`),
         moduleInstance(`${root}a/m.tf (a)`),
@@ -44,16 +46,16 @@ describe('callersOf — the instances that a module was called from', () => {
   it.each(['foo (bar)', 'a%b', 'a › b', 'é (1)', 'dir.tf'])(
     'names the root %s as its files do',
     (root) => {
-      expect(callersOf(`${traceRootPath(root)} › m/a.tf (x)`)).toEqual([
+      expect(callers(`${traceRootPath(root)} › m/a.tf (x)`)).toEqual([
         moduleInstance(`${root}/main.tf`),
       ])
     },
   )
 
   it('is empty for a root, and for what is no file', () => {
-    expect(callersOf('env/prd/main.tf')).toEqual([])
-    expect(callersOf('foo (bar)/main.tf')).toEqual([])
-    expect(callersOf('<project>')).toEqual([])
+    expect(callers('env/prd/main.tf')).toEqual([])
+    expect(callers('foo (bar)/main.tf')).toEqual([])
+    expect(callers('<project>')).toEqual([])
   })
 })
 

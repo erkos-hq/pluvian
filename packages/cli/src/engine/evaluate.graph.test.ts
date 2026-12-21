@@ -19,11 +19,7 @@ const res = (
   attributes: attrs,
 })
 
-const ref = (expr: string, type: string, name: string): NormalizedValue => ({
-  kind: 'unresolved',
-  expr,
-  resolvedRef: { type, name },
-})
+const ref = (expr: string): NormalizedValue => ({ kind: 'unresolved', expr })
 
 const noIgwRule: Rule = {
   id: 'no-igw-reachable',
@@ -43,23 +39,15 @@ describe('evaluate — denyIfReachable (graph condition)', () => {
     // db → subnet → (reverse) route_table_assoc → route_table → route → igw.
     const resources: NormalizedResource[] = [
       res('aws_db_instance', 'db', {
-        subnet_id: ref('${aws_subnet.public.id}', 'aws_subnet', 'public'),
+        subnet_id: ref('${aws_subnet.public.id}'),
       }),
       res('aws_subnet', 'public'),
       res('aws_route_table_association', 'rta', {
-        subnet_id: ref('${aws_subnet.public.id}', 'aws_subnet', 'public'),
-        route_table_id: ref(
-          '${aws_route_table.rt.id}',
-          'aws_route_table',
-          'rt',
-        ),
+        subnet_id: ref('${aws_subnet.public.id}'),
+        route_table_id: ref('${aws_route_table.rt.id}'),
       }),
       res('aws_route_table', 'rt', {
-        gateway_id: ref(
-          '${aws_internet_gateway.igw.id}',
-          'aws_internet_gateway',
-          'igw',
-        ),
+        gateway_id: ref('${aws_internet_gateway.igw.id}'),
       }),
       res('aws_internet_gateway', 'igw'),
     ]
@@ -75,23 +63,15 @@ describe('evaluate — denyIfReachable (graph condition)', () => {
   it('passes when a DB is in a private subnet (routes via NAT, not IGW)', () => {
     const resources: NormalizedResource[] = [
       res('aws_db_instance', 'private_db', {
-        subnet_id: ref('${aws_subnet.private.id}', 'aws_subnet', 'private'),
+        subnet_id: ref('${aws_subnet.private.id}'),
       }),
       res('aws_subnet', 'private'),
       res('aws_route_table_association', 'rta_p', {
-        subnet_id: ref('${aws_subnet.private.id}', 'aws_subnet', 'private'),
-        route_table_id: ref(
-          '${aws_route_table.rt_p.id}',
-          'aws_route_table',
-          'rt_p',
-        ),
+        subnet_id: ref('${aws_subnet.private.id}'),
+        route_table_id: ref('${aws_route_table.rt_p.id}'),
       }),
       res('aws_route_table', 'rt_p', {
-        nat_gateway_id: ref(
-          '${aws_nat_gateway.nat.id}',
-          'aws_nat_gateway',
-          'nat',
-        ),
+        nat_gateway_id: ref('${aws_nat_gateway.nat.id}'),
       }),
       res('aws_nat_gateway', 'nat'),
     ]
@@ -111,15 +91,11 @@ describe('evaluate — denyIfReachable (graph condition)', () => {
     // The rule targets aws_db_instance; an EC2 in a public subnet is not checked.
     const resources: NormalizedResource[] = [
       res('aws_instance', 'web', {
-        subnet_id: ref('${aws_subnet.public.id}', 'aws_subnet', 'public'),
+        subnet_id: ref('${aws_subnet.public.id}'),
       }),
       res('aws_subnet', 'public'),
       res('aws_route_table', 'rt', {
-        gateway_id: ref(
-          '${aws_internet_gateway.igw.id}',
-          'aws_internet_gateway',
-          'igw',
-        ),
+        gateway_id: ref('${aws_internet_gateway.igw.id}'),
       }),
       res('aws_internet_gateway', 'igw'),
     ]
@@ -130,26 +106,18 @@ describe('evaluate — denyIfReachable (graph condition)', () => {
   it('violates on multiple DBs if both reach the IGW', () => {
     const resources: NormalizedResource[] = [
       res('aws_db_instance', 'db1', {
-        subnet_id: ref('${aws_subnet.public.id}', 'aws_subnet', 'public'),
+        subnet_id: ref('${aws_subnet.public.id}'),
       }),
       res('aws_db_instance', 'db2', {
-        subnet_id: ref('${aws_subnet.public.id}', 'aws_subnet', 'public'),
+        subnet_id: ref('${aws_subnet.public.id}'),
       }),
       res('aws_subnet', 'public'),
       res('aws_route_table_association', 'rta', {
-        subnet_id: ref('${aws_subnet.public.id}', 'aws_subnet', 'public'),
-        route_table_id: ref(
-          '${aws_route_table.rt.id}',
-          'aws_route_table',
-          'rt',
-        ),
+        subnet_id: ref('${aws_subnet.public.id}'),
+        route_table_id: ref('${aws_route_table.rt.id}'),
       }),
       res('aws_route_table', 'rt', {
-        gateway_id: ref(
-          '${aws_internet_gateway.igw.id}',
-          'aws_internet_gateway',
-          'igw',
-        ),
+        gateway_id: ref('${aws_internet_gateway.igw.id}'),
       }),
       res('aws_internet_gateway', 'igw'),
     ]
@@ -164,42 +132,26 @@ describe('evaluate — denyIfReachable (graph condition)', () => {
     // is structural, not a routing path to the IGW.
     const resources: NormalizedResource[] = [
       res('aws_db_instance', 'priv_db', {
-        subnet_id: ref('${aws_subnet.priv.id}', 'aws_subnet', 'priv'),
+        subnet_id: ref('${aws_subnet.priv.id}'),
       }),
       res('aws_subnet', 'priv'),
       res('aws_route_table_association', 'rta_priv', {
-        subnet_id: ref('${aws_subnet.priv.id}', 'aws_subnet', 'priv'),
-        route_table_id: ref(
-          '${aws_route_table.rt_priv.id}',
-          'aws_route_table',
-          'rt_priv',
-        ),
+        subnet_id: ref('${aws_subnet.priv.id}'),
+        route_table_id: ref('${aws_route_table.rt_priv.id}'),
       }),
       res('aws_route_table', 'rt_priv', {
-        nat_gateway_id: ref(
-          '${aws_nat_gateway.nat.id}',
-          'aws_nat_gateway',
-          'nat',
-        ),
+        nat_gateway_id: ref('${aws_nat_gateway.nat.id}'),
       }),
       res('aws_nat_gateway', 'nat', {
-        subnet_id: ref('${aws_subnet.pub.id}', 'aws_subnet', 'pub'),
+        subnet_id: ref('${aws_subnet.pub.id}'),
       }),
       res('aws_subnet', 'pub'),
       res('aws_route_table_association', 'rta_pub', {
-        subnet_id: ref('${aws_subnet.pub.id}', 'aws_subnet', 'pub'),
-        route_table_id: ref(
-          '${aws_route_table.rt_pub.id}',
-          'aws_route_table',
-          'rt_pub',
-        ),
+        subnet_id: ref('${aws_subnet.pub.id}'),
+        route_table_id: ref('${aws_route_table.rt_pub.id}'),
       }),
       res('aws_route_table', 'rt_pub', {
-        gateway_id: ref(
-          '${aws_internet_gateway.igw.id}',
-          'aws_internet_gateway',
-          'igw',
-        ),
+        gateway_id: ref('${aws_internet_gateway.igw.id}'),
       }),
       res('aws_internet_gateway', 'igw'),
     ]
@@ -240,18 +192,10 @@ describe('evaluate — denyIfSharedWith (SG bridging)', () => {
   it('violates when a DB and an LB share the same security group', () => {
     const resources: NormalizedResource[] = [
       res('aws_db_instance', 'db', {
-        vpc_security_group_ids: ref(
-          '${aws_security_group.shared.id}',
-          'aws_security_group',
-          'shared',
-        ),
+        vpc_security_group_ids: ref('${aws_security_group.shared.id}'),
       }),
       res('aws_lb', 'public_lb', {
-        security_groups: ref(
-          '${aws_security_group.shared.id}',
-          'aws_security_group',
-          'shared',
-        ),
+        security_groups: ref('${aws_security_group.shared.id}'),
       }),
       res('aws_security_group', 'shared'),
     ]
@@ -266,18 +210,10 @@ describe('evaluate — denyIfSharedWith (SG bridging)', () => {
   it('passes when the DB has its own SG not shared with any LB', () => {
     const resources: NormalizedResource[] = [
       res('aws_db_instance', 'db', {
-        vpc_security_group_ids: ref(
-          '${aws_security_group.db_sg.id}',
-          'aws_security_group',
-          'db_sg',
-        ),
+        vpc_security_group_ids: ref('${aws_security_group.db_sg.id}'),
       }),
       res('aws_lb', 'public_lb', {
-        security_groups: ref(
-          '${aws_security_group.lb_sg.id}',
-          'aws_security_group',
-          'lb_sg',
-        ),
+        security_groups: ref('${aws_security_group.lb_sg.id}'),
       }),
       res('aws_security_group', 'db_sg'),
       res('aws_security_group', 'lb_sg'),
@@ -290,11 +226,7 @@ describe('evaluate — denyIfSharedWith (SG bridging)', () => {
     const resources: NormalizedResource[] = [
       res('aws_db_instance', 'standalone'),
       res('aws_lb', 'lb', {
-        security_groups: ref(
-          '${aws_security_group.sg.id}',
-          'aws_security_group',
-          'sg',
-        ),
+        security_groups: ref('${aws_security_group.sg.id}'),
       }),
       res('aws_security_group', 'sg'),
     ]
@@ -315,48 +247,48 @@ describe('evaluate — denyIfSharedWith (SG bridging)', () => {
 })
 
 describe('evaluate — denyIfReachableAttr (traverse + attr check)', () => {
-  const noAwsManagedKmsRule: Rule = {
-    id: 'no-aws-managed-kms',
+  const keyRotationRule: Rule = {
+    id: 'bucket-key-rotation',
     target: { kind: 'resource', types: ['aws_s3_bucket'] as never },
     conditions: [
       {
         kind: 'denyIfReachableAttr',
         targetType: 'aws_kms_key' as never,
-        attr: 'key_manager' as never,
-        values: ['AWS'],
+        attr: 'enable_key_rotation' as never,
+        values: ['false'],
         direction: 'both',
       },
     ],
     effect: Effect.Block,
-    message: 'Buckets must use customer-managed KMS keys',
+    message: 'A bucket must not use a key whose rotation is off',
   }
 
-  it('violates when a bucket reaches a KMS key with key_manager = AWS', () => {
+  it('violates when a bucket reaches a KMS key with enable_key_rotation = false', () => {
     const resources: NormalizedResource[] = [
       res('aws_s3_bucket', 'data', {
-        kms_master_key_id: ref('${aws_kms_key.key.id}', 'aws_kms_key', 'key'),
+        kms_master_key_id: ref('${aws_kms_key.key.id}'),
       }),
       res('aws_kms_key', 'key', {
-        key_manager: { kind: 'literal', value: 'AWS' },
+        enable_key_rotation: { kind: 'literal', value: false },
       }),
     ]
-    const r = evaluate([noAwsManagedKmsRule], resources)
+    const r = evaluate([keyRotationRule], resources)
     expect(r.violations).toHaveLength(1)
     expect(r.violations[0]?.resource).toBe('aws_s3_bucket.data')
     // The violation detail includes the KMS-key chain (path detail).
     expect(r.violations[0]?.detail).toMatch(/aws_kms_key\.key/)
   })
 
-  it('passes when the KMS key is customer-managed (key_manager != AWS)', () => {
+  it('passes when the KMS key rotates', () => {
     const resources: NormalizedResource[] = [
       res('aws_s3_bucket', 'data', {
-        kms_master_key_id: ref('${aws_kms_key.key.id}', 'aws_kms_key', 'key'),
+        kms_master_key_id: ref('${aws_kms_key.key.id}'),
       }),
       res('aws_kms_key', 'key', {
-        key_manager: { kind: 'literal', value: 'CUSTOMER_MANAGED' },
+        enable_key_rotation: { kind: 'literal', value: true },
       }),
     ]
-    const r = evaluate([noAwsManagedKmsRule], resources)
+    const r = evaluate([keyRotationRule], resources)
     expect(r.violations).toHaveLength(0)
   })
 
@@ -366,7 +298,7 @@ describe('evaluate — denyIfReachableAttr (traverse + attr check)', () => {
         bucket: { kind: 'literal', value: 'my-data' },
       }),
     ]
-    const r = evaluate([noAwsManagedKmsRule], resources)
+    const r = evaluate([keyRotationRule], resources)
     expect(r.violations).toHaveLength(0)
   })
 
@@ -376,7 +308,7 @@ describe('evaluate — denyIfReachableAttr (traverse + attr check)', () => {
         kms_master_key_id: { kind: 'unresolved', expr: '${var.key_id}' },
       }),
     ]
-    const r = evaluate([noAwsManagedKmsRule], resources)
+    const r = evaluate([keyRotationRule], resources)
     expect(r.violations).toHaveLength(0)
     expect(r.couldNotEvaluate).toHaveLength(1)
   })
@@ -410,25 +342,13 @@ describe('evaluate — denyIfReachable with list-valued SG refs', () => {
       withLists(res('aws_db_instance', 'db'), {
         vpc_security_group_ids: {
           kind: 'resolved',
-          items: [
-            ref(
-              '${aws_security_group.shared.id}',
-              'aws_security_group',
-              'shared',
-            ),
-          ],
+          items: [ref('${aws_security_group.shared.id}')],
         },
       }),
       withLists(res('aws_lb', 'public_lb'), {
         security_groups: {
           kind: 'resolved',
-          items: [
-            ref(
-              '${aws_security_group.shared.id}',
-              'aws_security_group',
-              'shared',
-            ),
-          ],
+          items: [ref('${aws_security_group.shared.id}')],
         },
       }),
       res('aws_security_group', 'shared'),
@@ -472,20 +392,12 @@ describe('evaluate — Azure VM → NIC → public IP (cross-cloud graph rule)',
       withLists(res('azurerm_linux_virtual_machine', 'vm'), {
         network_interface_ids: {
           kind: 'resolved',
-          items: [
-            ref(
-              '${azurerm_network_interface.nic.id}',
-              'azurerm_network_interface',
-              'nic',
-            ),
-          ],
+          items: [ref('${azurerm_network_interface.nic.id}')],
         },
       }),
       res('azurerm_network_interface', 'nic', {
         'ip_configuration.public_ip_address_id': ref(
           '${azurerm_public_ip.pub.id}',
-          'azurerm_public_ip',
-          'pub',
         ),
       }),
       res('azurerm_public_ip', 'pub'),
@@ -501,13 +413,7 @@ describe('evaluate — Azure VM → NIC → public IP (cross-cloud graph rule)',
       withLists(res('azurerm_linux_virtual_machine', 'vm'), {
         network_interface_ids: {
           kind: 'resolved',
-          items: [
-            ref(
-              '${azurerm_network_interface.nic.id}',
-              'azurerm_network_interface',
-              'nic',
-            ),
-          ],
+          items: [ref('${azurerm_network_interface.nic.id}')],
         },
       }),
       res('azurerm_network_interface', 'nic'),
@@ -540,7 +446,7 @@ describe('evaluate — graph edges across FILES of one module instance', () => {
     res(
       'aws_db_instance',
       'db',
-      { subnet_id: ref('${aws_subnet.public.id}', 'aws_subnet', 'public') },
+      { subnet_id: ref('${aws_subnet.public.id}') },
       files.db,
     ),
     res('aws_subnet', 'public', {}, files.net),
@@ -548,12 +454,8 @@ describe('evaluate — graph edges across FILES of one module instance', () => {
       'aws_route_table_association',
       'rta',
       {
-        subnet_id: ref('${aws_subnet.public.id}', 'aws_subnet', 'public'),
-        route_table_id: ref(
-          '${aws_route_table.rt.id}',
-          'aws_route_table',
-          'rt',
-        ),
+        subnet_id: ref('${aws_subnet.public.id}'),
+        route_table_id: ref('${aws_route_table.rt.id}'),
       },
       files.net,
     ),
@@ -561,11 +463,7 @@ describe('evaluate — graph edges across FILES of one module instance', () => {
       'aws_route_table',
       'rt',
       {
-        gateway_id: ref(
-          '${aws_internet_gateway.igw.id}',
-          'aws_internet_gateway',
-          'igw',
-        ),
+        gateway_id: ref('${aws_internet_gateway.igw.id}'),
       },
       files.net,
     ),

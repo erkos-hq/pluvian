@@ -50,7 +50,7 @@ the AI coding agent's own loop**: the agent runs `npx @erkos/pluvian@2 check`,
 reads the findings, and fixes them before you ever see the PR. Catch violations at
 the earliest, cheapest gate.
 
-> **Prose as Code** · <!-- stats:start -->**145 rules** across 8 presets · **42 rule conditions** · **1,100+ resource types** recognized (3 clouds)<!-- stats:end --> · published to npm
+> **Prose as Code** · <!-- stats:start -->**144 rules** across 8 presets · **42 rule conditions** · **1,100+ resource types** recognized (3 clouds)<!-- stats:end --> · published to npm
 > with [SLSA provenance](https://docs.npmjs.com/generating-provenance-statements)
 > · every violation on **26 public Terraform repos** (3 clouds) classified: see
 > [the measured numbers](#credibility).
@@ -235,7 +235,7 @@ If that chain reaches an Internet Gateway, the mount target is in a public subne
 unresolvable chains (an opaque `var`) degrade honestly to `could not evaluate`,
 never a false pass. Three graph conditions ship: `denyIfReachable`,
 `denyIfSharedWith` (no shared SG between a public LB and a private DB), and
-`denyIfReachableAttr` (e.g. a bucket's KMS key must be customer-managed).
+`denyIfReachableAttr` (e.g. no bucket with a KMS key that turns rotation off).
 
 ---
 

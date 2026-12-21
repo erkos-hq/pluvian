@@ -20,7 +20,12 @@ import {
 } from './graph-walk'
 import { firstOf, inWords, lastPart, NOT_KNOWN, reasonOf } from './reasons'
 import { NormalizedResource, NormalizedValue, Unresolved } from '../hcl/model'
-import { resourcesNamed, type ResourcesNamed } from '../hcl/resources-named'
+import {
+  firstNameIn,
+  instancesNamed,
+  resourcesNamed,
+  type ResourcesNamed,
+} from '../hcl/resources-named'
 import { callersOf, moduleInstance } from '../hcl/trace'
 
 /**
@@ -50,18 +55,8 @@ export const placesOf = (
   value: Unresolved,
 ): string[] => [
   scopeKey(file, name),
-  ...(value.given ? callersOf(file).map((i) => `${i}\0${name}`) : []),
+  ...(value.given ? [...callersOf(file)].map((i) => `${i}\0${name}`) : []),
 ]
-
-/**
- * The first resource reference in an unresolved expression, e.g.
- * `${aws_s3_bucket.data.id}` -> captures type `aws_s3_bucket`, name `data`.
- * Used only as a fallback when `resolvedRef` is not set — normalize
- * surfaces `resolvedRef` for both direct refs and `var`/`local` chains
- * that bottom out at a resource ref, so the engine usually does not
- * need to inspect the expr string itself.
- */
-const RESOURCE_REF = /\$\{\s*([a-z][a-z0-9_]*)\.([A-Za-z0-9_-]+)/
 
 // ── v2 graph layer (doc 10) ──────────────────────────────────────────────
 
@@ -70,13 +65,57 @@ const RESOURCE_REF = /\$\{\s*([a-z][a-z0-9_]*)\.([A-Za-z0-9_-]+)/
 interface Link {
   readonly edgeType: EdgeType
   readonly names: RegExp
+  /** Whether a way goes along it only to what it names. */
+  readonly oneWay?: true
+  /** Whether a way goes on from what it names, where that is not certain. */
+  readonly onward?: 'maybe' | 'never'
+  /** Whether the resource is in what it names. A way that comes from there ends at
+   *  the resource for certain, and may go on by its other values. */
+  readonly isIn?: true
+  /** Whether a text is one of them too, by its `name`. */
+  readonly byName?: true
+  /** Whether nothing comes in by it from the other side: no way goes on from there.
+   *  One that is not known is still could-not-evaluate. */
+  readonly onlyOut?: true
+  /** Whether a way tells one instance of what it names from another one, by its key:
+   *  a block can have a public and a private subnet. */
+  readonly byKey?: true
 }
 
 const links = (
   edgeType: EdgeType,
   attrs: Record<string, RegExp>,
+  more: Partial<Link> = {},
 ): [string, Link][] =>
-  Object.entries(attrs).map(([attr, names]) => [attr, { edgeType, names }])
+  Object.entries(attrs).map(([attr, names]) => [
+    attr,
+    { edgeType, names, ...more },
+  ])
+
+const SUBNET = /_subnet(?:work)?$/
+const VPC_ENDPOINT = /_vpc_endpoint$/
+const INTERFACE = /_network_interface$/
+
+/** What a route of AWS can lead to. */
+const ROUTE_TARGETS = {
+  gateway_id: /_gateway$/,
+  transit_gateway_id: /_transit_gateway$/,
+  vpc_peering_connection_id: /_vpc_peering_connection$/,
+  network_interface_id: INTERFACE,
+  vpc_endpoint_id: VPC_ENDPOINT,
+  carrier_gateway_id: /_carrier_gateway$/,
+  local_gateway_id: /_local_gateway$/,
+  core_network_id: /_core_network$/,
+}
+
+/** The same, for what lets nothing in that comes from the other side. */
+const ROUTE_TARGETS_OUT = {
+  nat_gateway_id: /_nat_gateway$/,
+  egress_only_gateway_id: /_egress_only_internet_gateway$/,
+}
+
+/** The group of subnets that a database is in: `aws_docdb_subnet_group` too. */
+const DB_SUBNET_GROUP = /_(?:doc)?db_subnet_group$/
 
 /**
  * The attributes whose references are more than a dependency, by the last part of
@@ -100,22 +139,19 @@ const links = (
  * `security` includes the attachment of an Azure NSG.
  */
 const LINKS: ReadonlyMap<string, Link> = new Map([
+  ...links('routing', { subnet_id: SUBNET }, { isIn: true, byKey: true }),
+  ...links('routing', { route_table_id: /_route_table$/ }, { byKey: true }),
   ...links('routing', {
-    subnet_id: /_subnet(?:work)?$/,
-    route_table_id: /_route_table$/,
-    gateway_id: /_gateway$/,
-    nat_gateway_id: /_nat_gateway$/,
-    transit_gateway_id: /_transit_gateway$/,
-    vpc_peering_connection_id: /_vpc_peering_connection$/,
-    egress_only_gateway_id: /_egress_only_internet_gateway$/,
-    network_interface_id: /_network_interface$/,
-    network_interface_ids: /_network_interface$/,
-    vpc_endpoint_id: /_vpc_endpoint$/,
-    carrier_gateway_id: /_carrier_gateway$/,
-    local_gateway_id: /_local_gateway$/,
-    core_network_id: /_core_network$/,
+    network_interface_ids: INTERFACE,
     public_ip_address_id: /_public_ip$/,
+    ...ROUTE_TARGETS,
+    ...ROUTE_TARGETS_OUT,
   }),
+  ...links(
+    'routing',
+    { db_subnet_group_name: DB_SUBNET_GROUP },
+    { oneWay: true, byName: true },
+  ),
   ...links('security', {
     security_groups: /_security_group$/,
     vpc_security_group_ids: /_security_group$/,
@@ -129,26 +165,64 @@ const LINKS: ReadonlyMap<string, Link> = new Map([
   }),
 ])
 
-/** Per-resource-type overrides: attributes whose NAME reads like a routing/
- *  security/encryption edge, but which on that resource type are deployment /
- *  placement refs (structural) — not a path the graph rules should follow.
- *  The canonical case: `subnet_id` on an `aws_nat_gateway` is WHERE the NAT is
- *  deployed (it needs a public IP), not a routing path for transit traffic —
- *  traffic routes TO the NAT via route tables. Treating it as routing created
- *  a false chain (private DB → NAT → public subnet → IGW). */
-const STRUCTURAL_REF_BY_TYPE: ReadonlyMap<
+const SUBNETS_OF_A_GROUP = new Map(
+  links('routing', { subnet_ids: /_subnet$/ }, { oneWay: true, byKey: true }),
+)
+const TARGETS_OF_A_ROUTE = new Map([
+  ...links('routing', ROUTE_TARGETS, { onward: 'maybe' }),
+  ...links('routing', ROUTE_TARGETS_OUT, { onward: 'maybe', onlyOut: true }),
+])
+const SUBNET_OF_A_TABLE = new Map(
+  links('routing', { subnet_id: SUBNET }, { byKey: true }),
+)
+
+/** The attributes that are something else on one type of resource than `LINKS`
+ *  says.
+ *
+ *  `undefined` is for one whose NAME reads like a routing/security/encryption edge,
+ *  but which on that type is a deployment / placement ref (structural) — not a path
+ *  the graph rules should follow. The canonical case: `subnet_id` on an
+ *  `aws_nat_gateway` is WHERE the NAT is deployed (it needs a public IP), not a
+ *  routing path for transit traffic — traffic routes TO the NAT via route tables.
+ *  Treating it as routing created a false chain (private DB → NAT → public subnet →
+ *  IGW).
+ *
+ *  What a route leads to can be the end of a way, for the same reason: a machine
+ *  that does the work of a NAT gateway has a public subnet too, and a peering has
+ *  more tables that lead to it, with the internet gateway of another network in
+ *  them. But a firewall lets in what comes from the internet, and what is attached
+ *  to a transit gateway is reached by it. So a way that goes on from there is one
+ *  that there may be. Nothing comes in by a NAT gateway, or by an endpoint for S3 or
+ *  DynamoDB: all route tables can have the same one.
+ *
+ *  From a subnet, a way goes on by its route table. By something else in the subnet
+ *  it may go on: a machine with an interface in another subnet, an endpoint. */
+const LINKS_BY_TYPE: ReadonlyMap<
   string,
-  ReadonlySet<string>
-> = new Map([['aws_nat_gateway', new Set(['subnet_id'])]])
+  ReadonlyMap<string, Link | undefined>
+> = new Map<string, ReadonlyMap<string, Link | undefined>>([
+  ['aws_nat_gateway', new Map([['subnet_id', undefined]])],
+  ['aws_route_table_association', SUBNET_OF_A_TABLE],
+  [
+    'aws_vpc_endpoint_route_table_association',
+    new Map(
+      links('routing', { vpc_endpoint_id: VPC_ENDPOINT }, { onward: 'never' }),
+    ),
+  ],
+  ['aws_db_subnet_group', SUBNETS_OF_A_GROUP],
+  ['aws_docdb_subnet_group', SUBNETS_OF_A_GROUP],
+  ['aws_route', TARGETS_OF_A_ROUTE],
+  ['aws_route_table', TARGETS_OF_A_ROUTE],
+  ['aws_default_route_table', TARGETS_OF_A_ROUTE],
+])
 
 /** What an attribute links to, by its name and the type of its resource.
  *  Undefined for one that is structural: the safe default, which the routing and
  *  security queries do not follow. */
 const linkOf = (via: string, resourceType: string): Link | undefined => {
   const last = lastPart(via)
-  return STRUCTURAL_REF_BY_TYPE.get(resourceType)?.has(last)
-    ? undefined
-    : LINKS.get(last)
+  const ofType = LINKS_BY_TYPE.get(resourceType)
+  return ofType?.has(last) ? ofType.get(last) : LINKS.get(last)
 }
 
 /** Whether an attribute names one resource: `subnet_id`, and not
@@ -175,10 +249,10 @@ export interface ReachResult {
  *
  * A typed attribute (`LINKS`) is read as an expression (`resourcesNamed`): what it
  * is for certain is an edge, and what it may be is one that only makes an answer
- * `conditional`. What it does not say is a value that is not known (`Open`). A
- * structural one is an edge to the first name right after a `${` in it
- * (`firstReference`): of the rules, only `.denyIfReachableAttr()` follows those.
- * See doc 10.
+ * `conditional`. What it does not say is a value that is not known (`Open`). One
+ * without a type is a `structural` edge (`depend`), and what it does not say is
+ * nothing here: `.denyIfReachableAttr()` follows those, and `.denyIfSharedWith()`
+ * for the other resource. See doc 10.
  */
 export interface ResourceGraph {
   /** Can `start` reach any resource of `targetType`? */
@@ -233,9 +307,22 @@ interface Open {
   readonly choice?: object
 }
 
+/** Real Terraform routes multi-value refs through lists (vpc_security_group_ids,
+ *  network_interface_ids). */
+function* valuesOf(
+  r: NormalizedResource,
+): Generator<[via: string, value: NormalizedValue]> {
+  yield* Object.entries(r.attributes)
+  for (const [via, list] of Object.entries(r.lists ?? {}))
+    if (list.kind === 'resolved')
+      for (const item of list.items) yield [via, item]
+    else yield [via, NOT_KNOWN]
+}
+
 /** What is looked for, and in which way. */
 interface Search {
   readonly key: string
+  readonly targetType: string
   /** Whether a resource is what is looked for: undefined if that is not known. */
   readonly found: (addr: string) => boolean | undefined
   /** Why that is not known. */
@@ -257,6 +344,13 @@ interface Answer {
 
 const instanceOf = (addr: string): string =>
   addr.slice(0, addr.lastIndexOf('\0'))
+
+const areApart = (one: string, other: string): boolean =>
+  instanceOf(one) !== instanceOf(other)
+
+/** The key of a type in a module instance. */
+const typeIn = (instance: string, type: string): string =>
+  `${instance}\0${type}`
 
 /** Why these values are not known: the first few reasons, each once. */
 const whyNot = (values: readonly Open[]): readonly string[] =>
@@ -298,74 +392,220 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
     return named
   }
 
-  /** The edges of one value: an attribute, or an item of a list. */
+  /** The instances of a block that a value names by their key, `aws_subnet.a["x"]`,
+   *  each with a place of its own. */
+  const instancesOf = new Map<string, string[]>()
+  /** What is said of the block is said of each instance: so a way goes from one to
+   *  the block, and back. The links of one block are one choice, so it does not go on
+   *  from there to another instance: these are two subnets. But for a rule that
+   *  follows each dependency they are one block. */
+  const instanceAt = (addr: string, key: string | undefined): string => {
+    if (key === undefined) return addr
+    const place = `${addr}[${/^\d+$/.test(key) ? key : `"${key}"`}]`
+    if (nodes.has(place)) return place
+    const choice = nodes.get(addr)!
+    nodes.set(place, choice)
+    put(instancesOf, addr, place)
+    const link = { from: place, to: addr, via: AN_INSTANCE_OF_IT }
+    sure.add({ ...link, edgeType: 'routing', choice })
+    sure.add({ ...link, edgeType: 'structural' })
+    return place
+  }
+
+  /** The database subnet group of each module instance that has a name: `null` if
+   *  more than one has it, as in two regions. */
+  const groupNamed = new Map<string, string | null>()
+  for (const [addr, instances] of nodes)
+    if (DB_SUBNET_GROUP.test(typeOf(addr) ?? ''))
+      for (const { attributes } of instances) {
+        if (attributes['name']?.kind !== 'literal') continue
+        const name = `${instanceOf(addr)}\0${attributes['name'].value}`
+        const had = groupNamed.get(name)
+        groupNamed.set(name, had === undefined || had === addr ? addr : null)
+      }
+
+  /** The places of a resource where a way ends: one for each route table or route
+   *  that leads to it, and one for each subnet that it is in. */
+  const ends = new Map<string, Set<string>>()
+  /** The resource of each of them. */
+  const allEnds = new Map<string, string>()
+  const endOf = (addr: string, beside: string): string => {
+    const end = `${beside}\0${addr}`
+    nodes.set(end, nodes.get(addr)!)
+    ends.set(addr, (ends.get(addr) ?? new Set()).add(end))
+    allEnds.set(end, addr)
+    return end
+  }
+
+  /** Those that can be in more than one subnet of a block, or of more than one route
+   *  table: with two values for it, or one for each element of a `dynamic` block. */
+  const inMany = new Set<string>()
+
+  /** Whether a resource is one, and not one for each of something. */
+  const isOne = (addr: string): boolean =>
+    (nodes.get(addr) ?? []).every(
+      (r) => r.instanceKey === undefined && !r.maybeNone,
+    )
+
+  /** Why it is not known where a way goes on to from a route table or a route. */
+  const leadsOn = new Map<string, string>()
+
+  /** The edges of a typed attribute to what it names. A link that limits a way is a
+   *  plain dependency too, without a limit. */
+  const join = (edges: Edges, link: Link, named: Omit<Edge, 'edgeType'>) => {
+    const { edgeType, oneWay, onward, onlyOut, isIn } = link
+    const edge: Edge = { ...named, edgeType }
+    const { from, to } = edge
+    const [name, there] = [cleanAddr(from), cleanAddr(to)]
+    if (onward) {
+      const end = endOf(to, from)
+      edges.add({ ...edge, to: end })
+      const because = `a route leads to ${there}, and what comes in by that is not known`
+      if (onward === 'maybe' && !onlyOut) {
+        possible.add({ from: end, to, via: edge.via, edgeType, because })
+        leadsOn.set(from, because)
+      }
+    } else if (isIn) {
+      edges.add({ ...edge, oneWay: true })
+      edges.add({ ...edge, from: endOf(from, to) })
+      const because = `${name} is in ${there} too, and what comes in by that is not known`
+      possible.add({ because, ...edge })
+    } else {
+      edges.add(oneWay ? { ...edge, oneWay } : edge)
+      if (!oneWay) return
+    }
+    edges.add({ ...named, edgeType: 'structural' })
+  }
+
+  /** The edge of a text that is the name of what a typed attribute links to: none
+   *  if nothing in the project has it. */
+  const joinNamed = (
+    edges: Edges,
+    link: Link,
+    edge: Omit<Edge, 'edgeType' | 'to'>,
+    text: string,
+  ): void => {
+    const { from, via, choice } = edge
+    const to = groupNamed.get(`${instanceOf(from)}\0${text}`)
+    if (to) join(edges, link, { ...edge, to })
+    if (to !== null) return
+    const because = `more than one group has the name "${text}"`
+    const why = reasonOf(cleanAddr(from), via, { ...NOT_KNOWN, because })
+    put(open, from, { from, via, link, because: why, choice })
+  }
+
+  /** The edges of a value of a typed attribute, or of an item of its list. A literal
+   *  is a name here: `byName` says which attributes have one. */
   const consider = (
+    link: Link,
+    r: NormalizedResource,
+    from: string,
+    via: string,
+    value: NormalizedValue,
+  ): void => {
+    if (value.kind === 'literal') {
+      joinNamed(sure, link, { from, via }, String(value.value))
+      return
+    }
+    const named = read(value.expr)
+    let unnamed = named.unnamed || named.attributeOf.size > 0
+    const because = reasonOf(cleanAddr(from), via, value)
+    const ofEach = isOfEachElement(via, value.expr)
+    const choice = namesOne(via) && !ofEach ? value : undefined
+    const keys = link.byKey ? instancesNamed(value.expr) : undefined
+    if (link.byKey && ofEach) inMany.add(from)
+    const add = (name: string, certain: boolean): void => {
+      const declared = placesOf(r.file, name, value).filter((a) => nodes.has(a))
+      if (declared.length === 0) unnamed = true
+      for (const addr of declared) {
+        const to = instanceAt(addr, keys?.get(name))
+        if (certain && !value.given) join(sure, link, { from, to, via })
+        else join(possible, link, { from, to, via, because, choice })
+      }
+    }
+    for (const name of named.sure) add(name, true)
+    for (const name of named.maybe) add(name, false)
+    for (const text of link.byName ? named.texts : [])
+      joinNamed(possible, link, { from, via, because, choice }, text)
+    if (unnamed) put(open, from, { from, via, link, because, choice })
+  }
+
+  /** The edges of a value of an attribute without a type: to the first name in it,
+   *  whatever that names and the text does with it, and to each resource that the
+   *  value is or may be. Nearly every resource has such a value that is not known,
+   *  and a policy or a description mentions many a resource: these say nothing. */
+  const depend = (
     r: NormalizedResource,
     from: string,
     via: string,
     value: Unresolved,
   ): void => {
-    const link = linkOf(via, r.type)
-    if (!link) {
-      const to = firstReference(value)
-      if (to !== undefined)
-        sure.add({
-          from,
-          to: scopeKey(r.file, to),
-          via,
-          edgeType: 'structural',
-        })
-      return
-    }
-    const { edgeType } = link
+    const edge = { from, via, edgeType: 'structural' } as const
+    const first = firstNameIn(value.expr)
+    const certain = new Set<string>()
+    // What a call gives can have the name of a resource of this module. It gets a
+    // place of its own, where two resources that are given the same meet.
+    const place = value.given ? `${instanceOf(from)}\0` : instanceOf(from)
+    if (first && !NO_THING.test(first.of))
+      certain.add(`${place}\0${first.name}`)
     const named = read(value.expr)
-    let unnamed = named.unnamed || named.attributeOf.size > 0
+    const perhaps = [...named.maybe].filter((n) => !named.mentioned.has(n))
+    if (value.given) perhaps.push(...named.sure)
+    else for (const name of named.sure) certain.add(scopeKey(r.file, name))
+    for (const to of certain) sure.add({ ...edge, to })
+    if (perhaps.length === 0) return
     const because = reasonOf(cleanAddr(from), via, value)
     const choice = namesOne(via) ? value : undefined
-    const add = (name: string, certain: boolean): void => {
-      const declared = placesOf(r.file, name, value).filter((a) => nodes.has(a))
-      if (declared.length === 0) unnamed = true
-      for (const to of declared)
-        if (certain && !value.given) sure.add({ from, to, via, edgeType })
-        else possible.add({ from, to, via, edgeType, because, choice })
-    }
-    for (const name of named.sure) add(name, true)
-    for (const name of named.maybe) add(name, false)
-    if (unnamed) put(open, from, { from, via, link, because, choice })
+    for (const name of perhaps)
+      for (const to of placesOf(r.file, name, value))
+        possible.add({ ...edge, to, because, choice })
   }
 
-  for (const [addr, instances] of nodes) {
+  for (const [from, instances] of [...nodes]) {
     // What is written once for all instances is one value.
     const had = new Set<string>()
-    const once = (r: NormalizedResource, via: string, v: NormalizedValue) => {
-      if (v.kind !== 'unresolved') return
-      const written = `${via}\0${v.given ?? ''}\0${v.expr}`
-      if (had.has(written)) return
-      had.add(written)
-      consider(r, addr, via, v)
-    }
     for (const r of instances) {
-      for (const [via, value] of Object.entries(r.attributes))
-        once(r, via, value)
-      // Real Terraform routes multi-value refs through lists
-      // (vpc_security_group_ids, network_interface_ids).
-      for (const [via, list] of Object.entries(r.lists ?? {}))
-        if (list.kind === 'resolved')
-          for (const item of list.items) once(r, via, item)
-        else once(r, via, NOT_KNOWN)
+      const lastText = new Map<Link, string>()
+      for (const [via, value] of valuesOf(r)) {
+        const link = linkOf(via, r.type)
+        // A text says nothing, but as a name.
+        if (value.kind === 'literal' && !link?.byName) continue
+        const text =
+          value.kind === 'literal'
+            ? String(value.value)
+            : `${value.given ?? ''}\0${value.expr}`
+        if (link?.byKey) {
+          if ((lastText.get(link) ?? text) !== text) inMany.add(from)
+          lastText.set(link, text)
+        }
+        const said = `${via}\0${text}`
+        if (had.has(said)) continue
+        had.add(said)
+        if (link) consider(link, r, from, via, value)
+        else if (value.kind === 'unresolved') depend(r, from, via, value)
+      }
     }
   }
 
   /** The subnets of which a route table association is certain: a subnet has one,
    *  so they take no other. */
-  const settled = new Set<string>()
-  for (const [addr, instances] of nodes)
-    if (
-      typeOf(addr) === ROUTE_TABLE_ASSOCIATION &&
-      instances.some((r) => !r.maybeNone)
-    )
-      for (const edge of sure.from(addr))
-        if (edge.via === 'subnet_id') settled.add(edge.to)
+  const withTable = new Set<string>()
+  for (const [addr, instances] of nodes) {
+    if (typeOf(addr) !== ROUTE_TABLE_ASSOCIATION) continue
+    if (instances.every((r) => r.maybeNone)) continue
+    for (const { via, to } of sure.from(addr))
+      // One association is of one subnet, also where it does not say which.
+      if (via === 'subnet_id' && !(isOne(addr) && instancesOf.has(to)))
+        withTable.add(to)
+  }
+  /** With each instance of a block that has one. */
+  const settled = new Set(
+    [...withTable].flatMap((addr) => [addr, ...(instancesOf.get(addr) ?? [])]),
+  )
+
+  const joins = new Map<string, boolean>()
+  linkInstances()
+  linkChoices()
 
   /** Whether an open value of another resource can be the resource at `addr`. */
   const canName = (value: Open, addr: string): boolean =>
@@ -383,7 +623,8 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
     const groups = new Map<string, Map<string, Open[]>>()
     for (const [addr, opens] of open)
       for (const value of near.seen.has(addr) ? opens : []) {
-        if (!follows(value.link.edgeType)) continue
+        const { edgeType, oneWay } = value.link
+        if (!follows(edgeType) || (oneWay && !follows('structural'))) continue
         if (areOneChoice(near.only.get(addr), value)) continue
         const here = groups.get(instanceOf(addr)) ?? new Map<string, Open[]>()
         groups.set(instanceOf(addr), here)
@@ -400,11 +641,148 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
       }
   }
 
-  function lookFor({ found, because, direction, follows }: Search): Answer {
+  /**
+   * Two instances of a block can have more in common than what is said of both, so
+   * there may be a way from the one to the other:
+   *
+   * - Two subnets can have one route table, but for one with an association of its
+   *   own: by an association for the block, or the main one.
+   * - One thing can join them (`joinsSeveral`). The block does not say so, nor the
+   *   thing: it names the block without a key, or names nothing.
+   */
+  function linkInstances(): void {
+    const unnamed = joinersByUnnamed()
+    for (const [block, places] of instancesOf) {
+      const link = (from: string, because: string) =>
+        possible.add({
+          from,
+          to: `${block}[*]`,
+          via: AN_INSTANCE_OF_IT,
+          edgeType: 'routing',
+          because,
+        })
+      const sameTable = `whether each ${cleanAddr(block)} has the same route table is not known`
+      if (SUBNET.test(typeOf(block) ?? ''))
+        for (const place of places)
+          if (!withTable.has(place)) link(place, sameTable)
+      const because = inSeveral(block, unnamed)
+      if (!because) continue
+      // With those that no value names by their key: the block itself.
+      for (const place of [...places, block]) link(place, because)
+    }
+  }
+
+  /** A value of a resource with `count` is one for each instance: it can be one side
+   *  of a conditional for the first and the other for the second. So it is a choice
+   *  only if nothing joins the instances. */
+  function linkChoices(): void {
+    for (const from of nodes.keys())
+      for (const edge of allEnds.has(from) ? [] : [...possible.from(from)])
+        if (
+          edge.choice &&
+          leadsBothWays(edge) &&
+          joinsSeveral(
+            from,
+            typeOf(edge.to) ?? '',
+            areApart(from, allEnds.get(edge.to) ?? edge.to),
+          )
+        )
+          possible.add({ ...edge, choice: undefined })
+  }
+
+  /** Why a way may go from one instance of a block to another by something that can
+   *  be in several of them: undefined if nothing can. */
+  function inSeveral(
+    block: string,
+    unnamed: ReadonlyMap<string, string>,
+  ): string | undefined {
+    const type = typeOf(block) ?? ''
+    const named = [sure, possible]
+      .flatMap((edges) => edges.to(block))
+      .filter((e) => leadsBothWays(e) && e.via !== AN_INSTANCE_OF_IT)
+      .find(
+        ({ from }) =>
+          !allEnds.has(from) && joinsSeveral(from, type, areApart(from, block)),
+      )
+    const by = named?.from ?? unnamed.get(typeIn(instanceOf(block), type))
+    return by === undefined
+      ? leadsOn.get(block)
+      : (leadsOn.get(by) ??
+          `${cleanAddr(by)} may be in more than one ${cleanAddr(block)}, and what comes in by that is not known`)
+  }
+
+  /** The first one that joins several of a type by a value that does not say which
+   *  ones, for each module instance and type of a block. What the call of a module
+   *  gives can be of each module that called it. */
+  function joinersByUnnamed(): Map<string, string> {
+    const types = new Set([...instancesOf.keys()].map((b) => typeOf(b) ?? ''))
+    const first = new Map<string, string>()
+    /** The modules of which all callers have one, for a type: a chain of calls can be
+     *  long, so no part of it is gone through twice. */
+    const called = new Set<string>()
+    for (const [from, values] of open)
+      for (const type of types) {
+        if (!values.some((v) => !v.link.oneWay && v.link.names.test(type)))
+          continue
+        const here = typeIn(instanceOf(from), type)
+        if (!first.has(here) && joinsSeveral(from, type, false))
+          first.set(here, from)
+        if (called.has(here) || !joinsSeveral(from, type, true)) continue
+        called.add(here)
+        for (const caller of callersOf(nodes.get(from)![0]!.file)) {
+          const key = typeIn(caller, type)
+          if (!first.has(key)) first.set(key, from)
+          if (called.has(key)) break
+          called.add(key)
+        }
+      }
+    return first
+  }
+
+  /** Whether a resource can join several of a type: one thing that is in all of them,
+   *  or one for each that leads to the same. A call of a module can be one for each
+   *  too, and does not say so: `apart` is for those of another module instance. */
+  function joinsSeveral(from: string, type: string, apart: boolean): boolean {
+    // An association is of one subnet and one table.
+    if (typeOf(from) === ROUTE_TABLE_ASSOCIATION) return false
+    if (inMany.has(from)) return true
+    if (isOne(from) && !apart) return false
+    const key = `${from}\0${type}`
+    const had = joins.get(key)
+    if (had !== undefined) return had
+    const does =
+      // Interfaces are of a machine, also of one that is not seen.
+      INTERFACE.test(typeOf(from) ?? '') ||
+      leadsOn.has(from) ||
+      goesBeyond(from, type)
+    joins.set(key, does)
+    return does
+  }
+
+  /** Whether a way goes on from a resource to more than those of a type, or may go on
+   *  by a value that is not known. */
+  function goesBeyond(addr: string, type: string): boolean {
+    for (const edges of [sure, possible])
+      for (const [edge, next] of edges.steps(addr, 'both'))
+        if (leadsBothWays(edge) && !allEnds.has(next) && typeOf(next) !== type)
+          return true
+    return (open.get(addr) ?? []).some(
+      ({ link }) =>
+        leadsBothWays(link) &&
+        link.onward !== 'never' &&
+        !link.onlyOut &&
+        !link.names.test(type),
+    )
+  }
+
+  function lookFor(search: Search): Answer {
+    const { targetType, found, because, direction, follows } = search
     const back = BACK[direction]
     const targets = new Map<string, undefined>()
     const others = new Map<string, undefined>()
-    for (const addr of nodes.keys()) {
+    // The ends first, so that the reason for an answer goes by a certain way where
+    // there is one.
+    for (const addr of new Set([...allEnds.keys(), ...nodes.keys()])) {
       const is = found(addr)
       if (is) targets.set(addr, undefined)
       else if (is === undefined) others.set(addr, undefined)
@@ -412,10 +790,14 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
     const starts = new Map<string, Way | undefined>([...targets, ...others])
     const near = walk(starts, [sure, possible], back, follows)
     // The values of a resource itself are edges from it, so none that a search
-    // which only goes back can take.
+    // which only goes back can take. One that is no way on can only be what is
+    // looked for.
     const own = new Map<string, readonly string[]>()
     for (const [addr, opens] of direction === 'reverse' ? [] : open) {
-      const values = opens.filter((value) => follows(value.link.edgeType))
+      const values = opens.filter(
+        ({ link: { edgeType, onward, names } }) =>
+          follows(edgeType) && (onward !== 'never' || names.test(targetType)),
+      )
       if (values.length === 0) continue
       own.set(addr, whyNot(values))
       const choice = values.length === 1 ? values[0]!.choice : undefined
@@ -425,7 +807,9 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
     const named = new Map<string, readonly string[]>()
     if (direction !== 'forward')
       for (const [addr, why] of namedByOthers(near, follows)) {
-        starts.set(addr, undefined)
+        // A block is one instance here, of which the key is not known: each one that
+        // it can be is a start as well.
+        starts.set(addr, { choice: nodes.get(addr)! })
         if (!named.has(addr)) named.set(addr, why)
       }
     return {
@@ -446,12 +830,22 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
     return had
   }
 
+  /** Where a walk came to a resource: to itself, or to one of its ends. If it came
+   *  to it from an end, what comes in by it does not matter. */
+  const cameTo = ({ seen }: Walk, addr: string): string | undefined => {
+    const places = ends.get(addr) ?? new Set<string>()
+    const by = seen.get(addr)?.[0]?.from
+    if (by !== undefined && places.has(by)) return by
+    return [addr, ...places].find((place) => seen.has(place))
+  }
+
   function ask(addr: string, search: Search): ReachResult {
     const { certain, possible, reasons } = answerTo(search)
-    if (certain.seen.has(addr)) return YES
-    if (!possible.seen.has(addr)) return NO
-    const path = pathToStart(possible, addr)
-    const last = path.reduce((at, e) => (e.from === at ? e.to : e.from), addr)
+    if (cameTo(certain, addr) !== undefined) return YES
+    const start = cameTo(possible, addr)
+    if (start === undefined) return NO
+    const path = pathToStart(possible, start)
+    const last = path.reduce((at, e) => (e.from === at ? e.to : e.from), start)
     return maybe([
       ...path.flatMap((edge) => edge.because ?? []),
       ...reasons(last),
@@ -460,7 +854,8 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
 
   function pathFrom(addr: string, search: Search): GraphEdge[] | null {
     const { certain } = answerTo(search)
-    return certain.seen.has(addr) ? pathToStart(certain, addr) : null
+    const start = cameTo(certain, addr)
+    return start === undefined ? null : pathToStart(certain, start)
   }
 
   const toType = (
@@ -469,6 +864,7 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
     edgeTypes?: readonly EdgeType[],
   ): Search => ({
     key: `${targetType}\0${direction}\0${edgeTypes?.join() ?? '*'}`,
+    targetType,
     found: (addr) => typeOf(addr) === targetType,
     direction,
     follows: (edgeType) => !edgeTypes || edgeTypes.includes(edgeType),
@@ -487,6 +883,7 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
       nodes.get(addr)?.map((r) => r.attributes[attr]) ?? []
     return {
       key: JSON.stringify([targetType, attr, values, direction]),
+      targetType,
       found: (addr) => {
         if (typeOf(addr) !== targetType) return false
         const all = new Set(
@@ -617,17 +1014,21 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
 
 const ROUTE_TABLE_ASSOCIATION = 'aws_route_table_association'
 
-/** The first `type.name` right after a `${` in a value: none if that is a variable,
- *  a local or a data source. It need not be a resource: `module.net` is one too. */
-function firstReference(value: Unresolved): string | undefined {
-  // Prefer resolvedRef (structured — covers var/local chains).
-  if (value.resolvedRef)
-    return `${value.resolvedRef.type}.${value.resolvedRef.name}`
-  const [, type, name] = RESOURCE_REF.exec(value.expr) ?? []
-  return type === undefined || /^(?:var|local|data)$/.test(type)
-    ? undefined
-    : `${type}.${name}`
-}
+/** Whether a value in a block is of an element that a `dynamic` one goes over:
+ *  `subnet_mapping.value.id`, and not `each.value.id`. The iterator can have any name,
+ *  so each other `.value` and `.key` counts: `aws_ssm_parameter.a.value` too. */
+const isOfEachElement = (via: string, text: string): boolean =>
+  via.includes('.') && /(?<!\beach\s*)\.\s*(?:key|value)\b/.test(text)
+
+/** The `via` of a link between a resource and one instance of it: no attribute. */
+const AN_INSTANCE_OF_IT = ''
+
+/** What is no thing that two resources can have in common: a value, and what is
+ *  other in each folder or instance. */
+const NO_THING = /^(?:var|local|data|terraform|path|count|each|self)$/
+
+const leadsBothWays = ({ edgeType, oneWay }: Edge | Link): boolean =>
+  edgeType === 'routing' && !oneWay
 
 const cleanAddr = (addr: string): string =>
   // A scope key is `<instance>\0<type.name>`, and a module instance itself
@@ -642,7 +1043,9 @@ export function formatPath(start: string, path: readonly GraphEdge[]): string {
   const parts: string[] = [cleanAddr(start)]
   let current = start
   for (const edge of path) {
-    if (edge.from === current) {
+    if (edge.via === AN_INSTANCE_OF_IT) {
+      current = edge.from === current ? edge.to : edge.from
+    } else if (edge.from === current) {
       parts.push(`(${edge.via}) →`)
       parts.push(cleanAddr(edge.to))
       current = edge.to

@@ -11,7 +11,6 @@ import {
   NormalizedResource,
   IngressRule,
   NormalizedValue,
-  ResolvedRef,
   Scalar,
   TagsInfo,
   PolicyInfo,
@@ -75,7 +74,7 @@ import {
 } from './expression'
 import { lineFinder, LineFinder } from './block-lines'
 import { objectKeys, templateKeyPrefix } from './object-keys'
-import { RESOURCE } from './resources-named'
+import { firstNameIn, RESOURCE } from './resources-named'
 import {
   GIVEN_BY_CALL,
   joinReasons,
@@ -277,30 +276,17 @@ const isInterpolated = (s: string): boolean => s.includes('${')
 const asObject = (o: unknown): Record<string, unknown> =>
   o && typeof o === 'object' ? (o as Record<string, unknown>) : {}
 
-/**
- * The FIRST `${type.name` in a text, wherever it is: `${aws_s3_bucket.main.id}` →
- * { type: 'aws_s3_bucket', name: 'main' }. An expression that only starts with a
- * resource reference is read as that one, and the others in it are not seen. So it
- * says what a value may be, and not what it is: for that, see `resourcesNamed`.
- * Undefined for a literal, a function call, or text whose first reference
- * is a `var`/`local`/`data` one.
- */
-const RESOURCE_REF_AT_BOTTOM = /\$\{\s*([a-z][a-z0-9_]*)\.([A-Za-z0-9_-]+)/
-const refAtBottom = (raw: unknown): ResolvedRef | undefined => {
-  if (typeof raw !== 'string') return undefined
-  const m = RESOURCE_REF_AT_BOTTOM.exec(raw)
-  if (!m || m[1] === undefined || m[2] === undefined) return undefined
-  const prefix = m[1]
-  // `var.`/`local.`/`data.` would indicate the chain didn't actually
-  // bottom out at a resource ref — leave those for further resolution.
-  if (prefix === 'var' || prefix === 'local' || prefix === 'data')
-    return undefined
-  return { type: prefix, name: m[2] }
+/** Whether the first name in a text is one that has no value in a scope: of a
+ *  resource, of a module, `path.module`. It says nothing of the rest of the text: for
+ *  what a value is, see `resourcesNamed`. */
+const startsOutsideScope = (text: string): boolean => {
+  const first = firstNameIn(text)
+  return first !== undefined && !/^(?:var|local|data)$/.test(first.of)
 }
 
 function toValue(raw: unknown): NormalizedValue {
   if (typeof raw === 'string' && isInterpolated(raw))
-    return { kind: 'unresolved', expr: raw, resolvedRef: refAtBottom(raw) }
+    return { kind: 'unresolved', expr: raw }
   if (
     typeof raw === 'string' ||
     typeof raw === 'number' ||
@@ -605,7 +591,7 @@ function tryEvalTernary(
   if (
     chosenByWrittenBool &&
     branchValue.kind === 'unresolved' &&
-    branchValue.resolvedRef
+    startsOutsideScope(branchValue.expr)
   )
     return branchValue
   return undefined

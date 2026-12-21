@@ -102,7 +102,6 @@ describe('normalize — an item of a list that a function gave', () => {
       {
         kind: 'unresolved',
         expr: '${aws_security_group.a.id}',
-        resolvedRef: { type: 'aws_security_group', name: 'a' },
       },
       { kind: 'literal', value: 'sg-1' },
       { kind: 'literal', value: 'sg-2' },
@@ -156,7 +155,6 @@ describe('normalize — a field of an element of a `dynamic` block', () => {
   it('is that of the resource that the element is', () => {
     expect(route(['${aws_internet_gateway.igw}'])).toMatchObject({
       expr: '${aws_internet_gateway.igw.id}',
-      resolvedRef: { type: 'aws_internet_gateway', name: 'igw' },
     })
     expect(route({ a: '${aws_internet_gateway.igw}' })).toMatchObject({
       expr: '${aws_internet_gateway.igw.id}',
