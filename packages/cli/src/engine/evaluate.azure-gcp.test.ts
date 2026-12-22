@@ -480,19 +480,22 @@ describe('a condition that the caller of a module wrote', () => {
 })
 
 describe('a comparison of two types in a list', () => {
-  // Terraform compares 3 with 3 here: the port is 22.
-  it('is not decided', async () => {
+  it.each([
+    // Terraform compares 3 with 3 here: the port is 22.
+    ['3', ['port 22 open to 0.0.0.0/0']],
+    ['"3"', NOT_KNOWN],
+  ])('goes by the `type` of the variable: %s', async (right, expected) => {
     const hcl = `
       variable "n" {
         type    = number
         default = "3"
       }
       locals {
-        ports = [var.n == 3 ? "22" : "443"]
+        ports = [var.n == ${right} ? "22" : "443"]
       }
     `
     expect(
       await verdicts(hcl + firewall(ANY, allow('ports = local.ports'))),
-    ).toEqual(NOT_KNOWN)
+    ).toEqual(expected)
   })
 })

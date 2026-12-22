@@ -103,6 +103,43 @@ describe('parseTf — module-following (followModules, doc 08)', () => {
     expect(sg?.file).toMatch(/modules[/]rds[/]main\.tf \(db\)$/)
   })
 
+  it('says that an override file of a call is not read as a part of it', async () => {
+    const read = async (files: Record<string, string>) => {
+      const r = await scan(
+        scratch({
+          'modules/m/main.tf': 'resource "aws_vpc" "v" {}\n',
+          [`${ENV}/main.tf`]: 'module "m" {\n  source = "../../modules/m"\n}\n',
+          ...files,
+        }),
+      )
+      if (!r.ok) throw new Error(JSON.stringify(r.error))
+      return {
+        skips: r.value.skips.map((s) => [path.basename(s.file), s.reason]),
+        resources: r.value.resources.length,
+      }
+    }
+    const its = (body: string) => ({
+      [`${ENV}/m_override.tf`]: `module "m" {\n${body}}\n`,
+    })
+    const skips = [
+      ['m_override.tf', 'what an override file says of the call is not merged'],
+    ]
+    expect(await read({})).toEqual({ skips: [], resources: 1 })
+    expect(await read(its('  on = true\n'))).toEqual({ skips, resources: 1 })
+    expect(await read(its('  count = 0\n'))).toEqual({ skips, resources: 1 })
+    // One with a `source` is read as a call too.
+    expect(await read(its('  source = "../../modules/m"\n'))).toEqual({
+      skips,
+      resources: 2,
+    })
+    // Terraform refuses one that overrides nothing: it is read as a call.
+    const alone = {
+      [`${ENV}/main.tf`]: '',
+      ...its('  source = "../../modules/m"\n'),
+    }
+    expect(await read(alone)).toEqual({ skips: [], resources: 1 })
+  })
+
   it('caller input overrides the module variable default', async () => {
     const dir = scratch({
       [`${ENV}/main.tf`]: caller(`module "db" {
@@ -475,7 +512,7 @@ module "db" {
   it('count = var.disabled (resolving to 0) disables the module silently', async () => {
     const dir = scratch({
       [`${ENV}/main.tf`]: caller(`variable "disabled" {
-  type    = bool
+  type    = number
   default = 0
 }
 

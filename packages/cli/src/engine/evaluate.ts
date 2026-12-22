@@ -1679,13 +1679,15 @@ function evalDenyPlaintextEnvSecrets(
  * absent passes (nothing set here). Anything else may be a constant pluvian
  * cannot read: could-not-evaluate, never a silent pass (2.5.0, the flip).
  * Repeated blocks put an attribute in `lists`: every item is judged.
- * The values of `.tfvars` files are left out (`without-files.ts`).
+ * It goes by what is written in the `.tf` files (`writtenInFiles`): not the values
+ * of `.tfvars` files, but also what is in a `dynamic` block that an expression
+ * switches off.
  */
 function evalDenyLiteral(
   c: DenyLiteral,
   r: NormalizedResource,
 ): ConditionOutcome {
-  const { attributes, lists } = r.withoutFiles ?? r
+  const { attributes, lists } = r.writtenInFiles ?? r
   const offending: string[] = []
   const unread: string[] = []
   // Lists, joined at the end: one can be too long for `push(...list)`.
@@ -2413,14 +2415,14 @@ function evalDenyLocalBackend(
  * provisioners) with a plaintext secret — a `connection.<key>` attribute
  * whose key matches the secret-name pattern (PASSWORD/SECRET/KEY/TOKEN/
   CREDENTIAL) AND whose value is a literal (not a `${ref}`). The safe pattern
- * is a reference (Secrets Manager / SSM / a runtime file read). The values of
- * `.tfvars` files are left out (`without-files.ts`).
+ * is a reference (Secrets Manager / SSM / a runtime file read). It goes by what
+ * is written in the `.tf` files, as `denyLiteral` does.
  */
 function evalDenyPlaintextConnectionSecret(
   _c: DenyPlaintextConnectionSecret,
   r: NormalizedResource,
 ): ConditionOutcome {
-  const { attributes } = r.withoutFiles ?? r
+  const { attributes } = r.writtenInFiles ?? r
   const hits: string[] = []
   const maybe: string[] = []
   for (const [attr, v] of Object.entries(attributes)) {
@@ -2617,6 +2619,66 @@ function evalDenyIfReachableAttr(
   return { kind: 'pass' }
 }
 
+/**
+ * What a condition asks for on the resource itself: it fails if that is left out.
+ * Only the detail of a violation goes by this (`whyNotThere`), so a new kind that
+ * is not listed changes no verdict.
+ */
+function askedFor(c: Condition): readonly string[] {
+  switch (c.kind) {
+    case 'mustBeTrue':
+    case 'mustBeFalse':
+    case 'mustBeSet':
+      return c.attrs
+    case 'mustEqual':
+    case 'mustBeAtLeast':
+    case 'mustBeAtMost':
+    case 'mustBeOneOf':
+    case 'listMustInclude':
+      return [c.attr]
+    case 'mustHaveBlock':
+      return [c.block]
+    default:
+      return []
+  }
+}
+
+/** The outermost block round a path that a `dynamic` block does not make, if no
+ *  other block of that path may be there, and why it makes none. */
+const blockNotMade = (
+  path: string,
+  r: NormalizedResource,
+  notMade: ReadonlyMap<string, string>,
+): { block: string; why: string } | undefined =>
+  path
+    .split('.')
+    .map((_, at, steps) => steps.slice(0, at + 1).join('.'))
+    .flatMap((block) => {
+      const why = notMade.get(block)
+      return why === undefined ||
+        hasBlock(block, r) ||
+        hasConditionalBlock(block, r)
+        ? []
+        : [{ block, why }]
+    })[0]
+
+/**
+ * Why what a condition asks for is not there, if a `dynamic` block would make it:
+ * without that, a violation next to `enabled = true` looks wrong.
+ */
+function whyNotThere(c: Condition, r: NormalizedResource): string {
+  if (r.notMade === undefined) return ''
+  const reasons = new Set<string>()
+  for (const path of askedFor(c)) {
+    const none = blockNotMade(path, r, r.notMade)
+    if (none)
+      reasons.add(
+        none.block === path ? none.why : `no ${none.block} block: ${none.why}`,
+      )
+  }
+  return reasons.size > 0 ? ` (${[...reasons].join('; ')})` : ''
+}
+
 /** Exhaustive dispatch: a new condition kind is a compile error (Layer 4). */
 function evalCondition(
   c: Condition,
@@ -2807,7 +2869,14 @@ export function evaluate(
         // Stryker restore all
         if (!inScope(condition, rule.target, resource)) continue
 
-        const outcome = evalCondition(condition, resource, ctx)
+        const judged = evalCondition(condition, resource, ctx)
+        const outcome =
+          judged.kind === 'violation'
+            ? {
+                ...judged,
+                detail: `${judged.detail}${whyNotThere(condition, resource)}`,
+              }
+            : judged
         record(
           rule,
           displayAddress(resource),

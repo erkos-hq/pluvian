@@ -63,6 +63,7 @@ import {
   readsOutside,
   TEXTS,
 } from './outside'
+import { asVariable, bindGiven } from './variables'
 import { CALLER, Later, withoutGiven } from './without-given'
 
 /**
@@ -624,6 +625,9 @@ function marksOf(
  * with what it is bound to in the caller's scope without what the caller was
  * given (`without-given.ts`), for later: the same binding, in a scope that
  * differs. The bound value is as it was: the marks are for what reads them.
+ *
+ * Each is bound as one of the type of the module's variable, with what the call
+ * leaves open about it (`bindGiven`).
  */
 export function bindCallArguments(
   moduleScope: Scope,
@@ -639,15 +643,20 @@ export function bindCallArguments(
   // given, which `withoutGiven` makes first.
   if (given) moduleScope.set(CALLER, callerScope)
   for (const [name, value] of args) {
-    moduleScope.set(`var.${name}`, argumentOf(c, value))
+    bindGiven(moduleScope, name, argumentOf(c, value), value, callerScope)
     // Only each.* differs between the two scopes, so an argument that never
     // names it is judged without copying the caller's scope.
     const scope = mentionsEach(value) ? c.callScope() : callerScope
     moduleScope.set(argumentVerdict(name), isUnwritten(value, scope))
     if (fromOutside.args.has(name))
       moduleScope.set(argumentFromOutside(name), true)
-    if (markOf && given.args.has(name))
-      moduleScope.set(argumentGiven(name), markOf(name, value))
+    if (markOf && given.args.has(name)) {
+      const mark = markOf(name, value)
+      moduleScope.set(
+        argumentGiven(name),
+        new Later(() => asVariable(moduleScope, name, mark.value)),
+      )
+    }
   }
   // An `unkeyed` element has no each.*: binding a synthetic key would hand the
   // child a literal no rule objects to — a silent pass instead of

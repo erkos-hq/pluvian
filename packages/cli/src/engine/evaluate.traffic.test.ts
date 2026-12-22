@@ -282,24 +282,40 @@ describe('what an element of a `dynamic` block does not say', () => {
       'length(local.rules) != 0 ? [1] : []',
       'length(var.none) == 0 ? [1] : []',
       'length(var.none) > 0 ? [] : [1]',
+      '(var.on ? [1] : [])',
+      'var.off ? [] : var.on ? [1] : []',
+      'var.on ? (var.on ? [1] : []) : []',
+      'var.on ? var.open : []',
+      'var.on ? concat(var.none, var.open) : []',
+      'var.on ? tomap({ a = 1 }) : {}',
+      'var.on ? [var.unknown[0]] : []',
+      'toset([var.unknown])',
       // A list that is known is no condition.
       'toset(["a"])',
       'concat(var.none, ["a"])',
       'toset(["${var.unknown}-a"])',
     ])
       expect(await seen(there)).toEqual([there, ALL])
-    // A default can be set to something else: one that is off is not a pass.
-    for (const maybe of [
+    // One that is known to be off is no block, as Terraform makes none.
+    for (const off of [
       'var.off ? [1] : []',
       'var.on ? [] : [1]',
-      'var.unknown == "x" ? [1] : []',
-      'var.unknown ? [] : [1]',
-      'var.unknown != null ? [] : [1]',
-      'var.on ? var.unknown : []',
+      '(var.off ? [1] : [])',
+      'var.on ? var.none : [1]',
       'var.off ? [1] : var.off ? [1] : []',
       'var.tcp == null ? [1] : []',
       'length(var.none) > 0 ? [1] : []',
       'length(var.open) == 0 ? [1] : []',
+      'var.off ? var.unknown : {}',
+      'var.on ? [\n # "a"\n ] : []',
+      'var.on ? [\n # a, b\n ] : []',
+    ])
+      expect(await seen(off)).toEqual([off, []])
+    for (const maybe of [
+      'var.unknown == "x" ? [1] : []',
+      'var.unknown ? [] : [1]',
+      'var.unknown != null ? [] : [1]',
+      'var.on ? var.unknown : []',
       'var.unknown != null ? [1] : []',
       'length(var.unknown) > 0 ? [1] : []',
       // With `nullable = false` a variable has its default, not the `null`.
@@ -310,8 +326,6 @@ describe('what an element of a `dynamic` block does not say', () => {
       'var.on ? [for x in var.none : x] : []',
       'var.on ? { for x in var.none : x => x } : {}',
       'var.on ? toset([for x in var.none : x]) : []',
-      'var.on ? [\n # "a"\n ] : []',
-      'var.on ? [\n # a, b\n ] : []',
       'var.on ? { a = [1], b = [] }["b"] : []',
       'var.on ? [[] /* [ */][0 /* ] */] : []',
       'var.on ? compact([""]) : []',
@@ -353,25 +367,35 @@ describe('what an element of a `dynamic` block does not say', () => {
         condition,
         await verdicts(each(`${condition} ? [1] : []`, block('"-1"'))),
       ]).toEqual([condition, ALL])
+    // A `deny` that is there closes the port before the `allow` opens it.
+    for (const on of ['var.on ? var.open : []', '(var.on ? [1] : [])'])
+      expect([
+        on,
+        await verdicts(aclDynamic(on, { no: 10 }, allowAll)),
+      ]).toEqual([on, []])
     // A bracket in a text is no end of the list.
     const bracket = 'var.on ? ["x${"]"}"] : []'
     expect(await verdicts(each(bracket, block('"-1"')))).toEqual(ALL)
     // Each of these is false, or not known, though its first part is true.
-    for (const condition of [
-      'var.tcp == "tcp" && var.tcp != "tcp"',
-      'var.tcp != "udp" && var.tcp != "tcp"',
-      'var.tcp == "${var.unknown}"',
-      'var.tcp == "%{if var.unknown}tcp%{endif}"',
-      'var.on && var.off',
-      'var.three != 3',
-      'local.name != "tcp"',
-    ]) {
+    for (const [condition, isKnown] of [
+      ['var.tcp == "tcp" && var.tcp != "tcp"', true],
+      ['var.tcp != "udp" && var.tcp != "tcp"', true],
+      ['var.tcp == "${var.unknown}"', false],
+      ['var.tcp == "%{if var.unknown}tcp%{endif}"', false],
+      ['var.on && var.off', true],
+      ['var.three != 3', true],
+      ['local.name != "tcp"', false],
+    ] as const) {
       const forEach = `${condition} ? [1] : []`
       expect([
         forEach,
         await verdicts(each(forEach, block('"-1"'))),
         await verdicts(aclDynamic(forEach, { no: 10 }, allowAll)),
-      ]).toEqual([forEach, UNKNOWN_ENTRY, UNKNOWN_ORDER])
+      ]).toEqual([
+        forEach,
+        isKnown ? [] : UNKNOWN_ENTRY,
+        isKnown ? ALL : UNKNOWN_ORDER,
+      ])
     }
   })
 })
@@ -926,12 +950,14 @@ describe('an entry for all traffic in a network ACL', () => {
       return resource?.ingress?.map((r) => (r.maybe ? 'maybe' : 'allows'))
     }
     const denies = '${var.on ? "deny" : "allow"}'
-    // A number and its text are not compared: `three` is one with a `type`.
+    // `three` is a number by its `type`, which is not compared with a text.
     const typed = '${var.three == 3 ? "deny" : "allow"}'
+    const text = '${var.three == "3" ? "deny" : "allow"}'
     for (const [action, element, inModule, inRoot] of [
       ['each.value', denies, ['maybe'], []],
       ['each.value.action', { action: denies }, ['maybe'], []],
-      ['each.value.action', { action: typed }, ['maybe'], ['maybe']],
+      ['each.value.action', { action: typed }, ['maybe'], []],
+      ['each.value.action', { action: text }, ['maybe'], ['maybe']],
       ['each.value.action', { action: 'allow' }, ['allows'], ['allows']],
     ] as const)
       expect([
