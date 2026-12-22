@@ -1815,3 +1815,12 @@ REST update verbs — the rulesets API is PUT-based.
 - **AVOID:** to write a figure from memory. Two in the text for this change were not those of the last build, and both
   looked right.
 - **KEEP:** the command behind a figure, so that it can be run on the last build before the text is handed over.
+
+## 2026-12-21 — testing — a random test needs a second way to get the answer
+
+- **KEEP:** a generator that works out what each random expression really is, beside the expression itself, and asks the
+  reader only what it cannot get wrong: a value with a secret in it may not pass. It found three kinds of silent pass in a
+  reader that 141 written forms had passed, since the forms came from the same person as the reader.
+- **KEEP:** run it also without what the reader may not have (here which resources have a `count`): that found a fourth kind,
+  which the run with everything known could not reach.
+- **AVOID:** a generator whose random numbers come round again: the first one gave the same few cases a million times.

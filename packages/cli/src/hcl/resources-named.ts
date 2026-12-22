@@ -8,15 +8,19 @@
  */
 import type { CodeMask } from './code-mask'
 import {
+  argumentsOf,
   conditionalIn,
+  entriesOf,
   expressionIn,
+  forIn,
+  IN_NAME,
   inBrackets,
   inParentheses,
+  jsonIn,
   matchBracket,
+  NAME,
   partOf,
-  partsOf,
   quotedText,
-  topLevel,
 } from './expression'
 
 export interface ResourcesNamed {
@@ -93,16 +97,6 @@ function inText(text: string, variables: Variables, level: number): Named {
   return perhaps(text)
 }
 
-/** A list or a map that is one value has the text of its JSON. */
-function jsonIn(text: string): unknown {
-  if (!/^[[{]/.test(text)) return undefined
-  try {
-    return JSON.parse(text)
-  } catch {
-    return undefined
-  }
-}
-
 function inJson(value: unknown, level: number): Named {
   if (typeof value === 'string') return inText(value, new Map(), level)
   if (value === null) return NOTHING
@@ -111,9 +105,6 @@ function inJson(value: unknown, level: number): Named {
   return allOf(Object.values(value).map((v) => inJson(v, level + 1)))
 }
 
-/** A letter, a digit, `_` or `-`: what a name is made of. */
-const IN_NAME = String.raw`[\p{ID_Continue}-]`
-const NAME = String.raw`[\p{ID_Start}_]${IN_NAME}*`
 /** The type and the name of a resource, as a pattern: with the flag `u`. A type
  *  has the name of its provider. */
 export const RESOURCE = String.raw`[a-z][a-z\d]*_[a-z\d_]*\.${NAME}`
@@ -460,7 +451,7 @@ function listOrMap(
   const all =
     inFor(inner, variables, level) ??
     allOf(
-      entriesOf(inner, ofMap)
+      (ofMap ? entriesOf(inner).map(({ gives }) => gives) : argumentsOf(inner))
         .map((entry) => inExpression(entry, variables, level + 1))
         .map(anEntry),
     )
@@ -469,32 +460,6 @@ function listOrMap(
 
 const anEntry = (n: Named): Named => (isNothing(n) ? EMPTY : n)
 
-/** The parts between the commas, without what is after the last one. */
-const argumentsOf = (e: CodeMask): CodeMask[] =>
-  partsOf(e, ',').filter((part) => part.code !== '')
-
-/** What the entries of a list or a map are, without the keys of a map. */
-function entriesOf(e: CodeMask, ofMap: boolean): CodeMask[] {
-  if (!ofMap) return argumentsOf(e)
-  const top = topLevel(e.mask)
-  const entries: CodeMask[] = []
-  let from = 0
-  for (let at = 0; at <= top.length; at++) {
-    if (at < top.length && top[at] !== ',' && top[at] !== '\n') continue
-    const entry = partOf(e, from, at)
-    from = at + 1
-    if (entry.code === '') continue
-    const sign = topLevel(entry.mask).search(/[=:]/)
-    entries.push(sign === -1 ? entry : partOf(entry, sign + 1))
-  }
-  return entries
-}
-
-const FOR = new RegExp(
-  String.raw`^for\s+(?:(${NAME})\s*,\s*)?(${NAME})\s+in(?!${IN_NAME})`,
-  'u',
-)
-
 /** What the `for` expression in the brackets of a list or a map gives, or
  *  undefined if it is none. */
 function inFor(
@@ -502,36 +467,18 @@ function inFor(
   variables: Variables,
   level: number,
 ): Named | undefined {
-  const start = FOR.exec(e.mask)
-  if (!start) return undefined
-  const [head, key, value] = start
-  const top = topLevel(e.mask)
-  const colon = top.indexOf(':', head.length)
+  const parts = forIn(e)
+  if (!parts) return undefined
   // With a conditional there may be nothing to go over.
-  if (colon === -1 || e.mask.slice(0, colon).includes('?'))
-    return perhaps(e.code)
-  const over = inExpression(partOf(e, head.length, colon), variables, level + 1)
-  const filter = top.slice(colon).search(/\sif\s/)
-  const arrow = top.indexOf('=>', colon)
-  const given = partOf(
-    e,
-    arrow === -1 ? colon + 1 : arrow + 2,
-    filter === -1 ? undefined : colon + filter,
-  )
-  const inside = new Map(variables).set(value!, over)
-  if (key !== undefined) inside.set(key, UNNAMED)
-  // `x...` puts all that has one key in a list.
-  const each = anEntry(
-    inExpression(
-      given.mask.endsWith('...') ? partOf(given, 0, -3) : given,
-      inside,
-      level + 1,
-    ),
-  )
+  if (parts.over.mask.includes('?')) return perhaps(e.code)
+  const over = inExpression(parts.over, variables, level + 1)
+  const inside = new Map(variables).set(parts.value, over)
+  if (parts.key !== undefined) inside.set(parts.key, UNNAMED)
+  const each = anEntry(inExpression(parts.gives, inside, level + 1))
   // It has an entry if there is one to go over: a resource, and for each of those
   // that it gives. A list that a resource has in an attribute may be empty.
   const isOfAll =
     over.attributeOf.size === 0 &&
     [...each.sure].every((name) => over.sure.has(name))
-  return filter === -1 && isOfAll ? each : weakened(each)
+  return !parts.filter && isOfAll ? each : weakened(each)
 }

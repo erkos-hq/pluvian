@@ -495,6 +495,28 @@ describe('check (end-to-end)', () => {
     }
   })
 
+  it('finds a secret in the value of an output, also in a larger value', async () => {
+    const r = await check(fixture('output-values'), '0.0.1')
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const at = (f: { resource: string; file: string }) =>
+      `${f.resource} @ ${f.file.replace(/^.*\(|\)$|^terraform\//g, '')}`
+    expect(r.value.violations.map(at).sort()).toEqual([
+      'output.by_index @ main.tf',
+      'output.given @ given_a_password',
+      'output.of_each @ main.tf',
+      'output.without_its_mark @ main.tf',
+    ])
+    expect(r.value.couldNotEvaluate.map(at).sort()).toEqual([
+      'output.access @ main.tf',
+      'output.in_a_list @ given_a_password',
+      'output.perhaps @ main.tf',
+      'output.the_whole_of_it @ main.tf',
+    ])
+    // Four of the root, and both of the module that is given another value.
+    expect(r.value.passed).toBe(6)
+  })
+
   it('governs data sources: AMI data source must pin owners incl. "self"', async () => {
     // The "wildcard" AMI (no owners) and "third_party" (owners omit self) are
     // supply-chain risks → flagged. The "pinned" one (self + amazon) passes.

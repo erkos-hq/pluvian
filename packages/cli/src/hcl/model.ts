@@ -1,4 +1,5 @@
 import { AnyResource } from '../vocabulary'
+import type { Shown } from './shown'
 
 /**
  * pluvian's own resource model. The engine only ever sees this — never the
@@ -303,6 +304,8 @@ export interface NormalizedOutput {
   readonly line: number
   /** The output's `value` expression (a literal or an unresolved ref). */
   readonly value: NormalizedValue
+  /** The attributes of resources that the value shows. */
+  readonly shows: readonly Shown[]
   /** `sensitive = true|false` (false when absent), or 'unresolved' for a var. */
   readonly sensitive: boolean | 'unresolved'
 }

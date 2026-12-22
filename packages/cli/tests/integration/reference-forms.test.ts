@@ -153,13 +153,11 @@ interface Said {
   readonly all: ReadonlySet<string>
 }
 
-/** What a report says of resources. */
+/** What a report says of resources and outputs. */
 function saidIn({ violations, couldNotEvaluate }: CheckReport): Said {
   type Finding = { ruleId: string; resource: string; file: string }
   const said = (findings: readonly Finding[]): string[] =>
-    findings
-      .filter((f) => !f.resource.startsWith('output.'))
-      .map((f) => `${f.ruleId} ${f.resource} ${f.file}`)
+    findings.map((f) => `${f.ruleId} ${f.resource} ${f.file}`)
   return {
     violations: said(violations),
     all: new Set(said([...violations, ...couldNotEvaluate])),

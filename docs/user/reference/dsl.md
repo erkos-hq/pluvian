@@ -292,7 +292,7 @@ Write the names as Terraform has them: `azurerm`, not `azure`; `google`, not `gc
 | ------------------------------------- | --------------------------------------------------------------------- |
 | `.denyInsensitiveVariable()`          | A secret-named `variable` lacks `sensitive = true` (one marked `ephemeral = true` passes). |
 | `.denyPlaintextLocalSecret()`         | A secret-named `local` holds a literal (not a reference).             |
-| `.denyInsensitiveSecretOutput(attr…)` | An output referencing a secret-bearing attr lacks `sensitive = true`. |
+| `.denyInsensitiveSecretOutput(attr…)` | An output shows a secret-bearing attr (also of each instance, `[*]`, or in `nonsensitive()`) and lacks `sensitive = true`. Could-not-evaluate where a larger value has the attr, or the whole of its resource. |
 
 ### Data residency
 

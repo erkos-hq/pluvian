@@ -3,6 +3,7 @@ import { evaluate } from './evaluate'
 import { rule, Rule } from '../spec/rule'
 import { normalizeOutputs } from '../hcl/normalize'
 import { NormalizedOutput } from '../hcl/model'
+import { shownIn } from '../hcl/shown'
 
 const valid = (b: ReturnType<typeof rule>): Rule =>
   (b.validate(0) as { ok: true; value: Rule }).value
@@ -29,13 +30,17 @@ const dataSourceSecretRule = valid(
 
 const out = (
   o: Partial<NormalizedOutput> & { name: string },
-): NormalizedOutput => ({
-  name: o.name,
-  file: o.file ?? 'main.tf',
-  line: o.line ?? 1,
-  value: o.value ?? { kind: 'literal', value: 'plain' },
-  sensitive: o.sensitive ?? false,
-})
+): NormalizedOutput => {
+  const value = o.value ?? { kind: 'literal', value: 'plain' }
+  return {
+    name: o.name,
+    file: o.file ?? 'main.tf',
+    line: o.line ?? 1,
+    value,
+    shows: value.kind === 'unresolved' ? shownIn(value.expr) : [],
+    sensitive: o.sensitive ?? false,
+  }
+}
 
 describe('evaluate (denyInsensitiveSecretOutput)', () => {
   it('flags a sole secret ref in an insensitive output', () => {

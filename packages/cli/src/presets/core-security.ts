@@ -154,8 +154,13 @@ export const coreSecurity = pack([
   rule()
     .allResources()
     .denyInsensitiveSecretOutput(
+      'aws_db_instance.password',
       'aws_db_instance.master_password',
+      'aws_rds_cluster.master_password',
+      'aws_iam_access_key.secret',
       'aws_secretsmanager_secret_version.secret_string',
+      'data.aws_secretsmanager_secret_version.secret_string',
+      // Not `data.aws_ssm_parameter.value`: most of those hold the ID of an image.
     )
     .message('Secret outputs must set sensitive = true')
     .rationale('Common control: do not expose secrets — PCI 3.5, GDPR Art. 32'),
