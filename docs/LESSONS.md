@@ -1824,3 +1824,12 @@ REST update verbs — the rulesets API is PUT-based.
 - **KEEP:** run it also without what the reader may not have (here which resources have a `count`): that found a fourth kind,
   which the run with everything known could not reach.
 - **AVOID:** a generator whose random numbers come round again: the first one gave the same few cases a million times.
+
+## 2026-12-22 — release — check the published package from a folder outside the repository
+
+- **AVOID:** to take the `violating-project` and `clean-project` fixtures as the whole check of a published version. Their
+  specs import the DSL from `packages/cli/src`, so `npx @erkos/pluvian@x.y.z` runs the published engine with the
+  repository's DSL. A DSL that is missing from the package, or broken in it, would not show.
+- **KEEP:** copy the fixtures out of the repository, let their specs import `@erkos/pluvian`, and compare the whole
+  report with that of the local build, not only the counts. The fixtures of the release itself belong to it, on the
+  version before as well: they show that the fix is in the package.

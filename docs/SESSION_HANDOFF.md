@@ -800,8 +800,43 @@ The reasons for each choice, and what each gate round found, are in `docs/DECISI
 - Four moderate Dependabot alerts (`minimatch`, development packages only, since 2026-12-02) stay as decided then.
 
 **Next resume step (STOP after each step for its gate and PR; each starts with a design that the user answers before any code):**
-1. [Opus] The first follow-up in the maintainer's private notes (the note that says START HERE), then the one that it names after it.
+1. ~~[Opus] The first follow-up in the maintainer's private notes (the note that says START HERE)~~ (done — #209, #210, #211 and #213, released in 2.10.0, 2026-12-22), then the one that it names after it.
 2. [Opus] The preset rules get ids of their own (N+24's step 4).
 3. [Opus] The other follow-ups that the maintainer's private notes hold, and N+13's steps 2 to 6, unchanged.
+
+Start with `npm run context` from `packages/cli/`.
+
+## Session N+27 — 2026-12-22 — a reference or a secret inside something larger is found, and 2.10.0 released
+
+**Goal:** the first step of N+26's list: one follow-up, with a design that the user answered before any code, built as four pull requests and released once.
+
+**Shipped (all in 2.10.0):**
+- **#209 (`ab95470`), the graph rules:** `.denyIfReachable()`, `.denyIfSharedWith()` and `.denyIfReachableAttr()` read a value as an expression, so `element(aws_subnet.public[*].id, 0)` is followed as `aws_subnet.public[0].id` is. A value that is not known is could-not-evaluate, and the finding names it. Code: `packages/cli/src/hcl/resources-named.ts`, `src/engine/graph-walk.ts`, `src/engine/graph.ts`. Fixture `graph-values`.
+- **#210 (`90e286c`), the association rules:** `.mustHaveAssociated()` and `.denyIfAssociated()` read values in the same way, and lists too. Code: `src/engine/associations.ts`, and `src/engine/reasons.ts` for the words that both kinds of rule use. Fixture `association-values`.
+- **#211 (`2720c0c`), databases:** an `aws_db_instance` is followed to the subnets of its subnet group. The instances of one `aws_subnet` block are subnets of their own (`instanceAt`). A way through a NAT machine, a peering or another machine is could-not-evaluate (`onward`, `isIn`). The rule `no-aws-managed-kms` of `dataProtection`, which could never fail, is removed. Fixture `database-subnets`.
+- **#213 (`d6bb21d`), outputs:** `.denyInsensitiveSecretOutput()` finds a secret in a larger value. `coreSecurity` knows four more secret attributes. Code: `shownIn` in `src/hcl/shown.ts`, `secretShown` in `src/engine/evaluate.ts`. Fixture `output-values`.
+- **#214 (`e02760b`), tag `v2.10.0`, run 50961520021:** all seven jobs passed at the first attempt, and npm (as `latest`), the VS Code Marketplace and Open VSX serve 2.10.0. Checked on the published package: the violating and clean fixtures and the four new ones, each with the same report as the local build; three of the four new ones have no violation on 2.9.2; the re-run on a pin both ways, `update`, the refusal with `PLUVIAN_NO_REEXEC=1`, and the provenance.
+- **Dogfood:** 453 violations and 2,364 could-not-evaluate (455 and 2,305 on 2.9.2). 59 findings moved, and none became a violation. The baseline is recorded on `d6bb21d`.
+
+The reasons for each choice, and what each gate round found, are in `docs/DECISIONS.md` (the entries of 2026-12-21).
+
+**Gotchas:**
+- The 26 repositories are published modules, which write plain references. They say little about what a change to these rules costs a project. So `docs/DECISIONS.md` also gives the cost in other folders of public Terraform (586 for #209, 498 for #210, 1,098 for #211 and #213).
+- `dataProtection` has one rule less, so the rules without an `.id()` after it have new numbers, and a `# pluvian:ignore rule-13` can waive another rule. Any rule that is added to a preset or taken out does the same, until the preset rules have ids of their own (step 3 below).
+- `npm run check-docs` compares with the index of Git: stage the edits to the READMEs first, or it says STALE.
+
+**Deferred / open:**
+- The check in VS Code of 2.9.1, 2.9.2 and 2.10.0: N+20's steps, with `erkos.pluvian-vscode@2.10.0`. The workflow's smoke test ran the bundled engine.
+- #212 (Renovate, development packages of the CLI) is open and was not looked at.
+- `docs/launch/launch-post.md` has the figures of 2.10.0. If the posts are already published, take that change back (asked, not answered yet).
+- No Terraform binary was used: OpenTofu was run.
+- Four moderate Dependabot alerts (`minimatch`, development packages only, since 2026-12-02) stay as decided then.
+- The OPEN items of `docs/ROADMAP.md` that name 2.10.0.
+
+**Next resume step (STOP after each step for its gate and PR; each starts with a design that the user answers before any code):**
+1. [Opus] Ask the user which comes first: the follow-up that the maintainer's private notes name after the one that is done, or the `dynamic` block of which only the last element counts (`docs/ROADMAP.md`, "A `dynamic` block's elements: the last one won").
+2. [Opus] The other one of the two.
+3. [Opus] The preset rules get ids of their own (N+24's step 4).
+4. [Opus] The other follow-ups that the maintainer's private notes hold, and N+13's steps 2 to 6, unchanged.
 
 Start with `npm run context` from `packages/cli/`.
