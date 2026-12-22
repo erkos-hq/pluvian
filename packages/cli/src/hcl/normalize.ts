@@ -75,6 +75,7 @@ import {
 import { lineFinder, LineFinder } from './block-lines'
 import { objectKeys, templateKeyPrefix } from './object-keys'
 import { firstNameIn, RESOURCE } from './resources-named'
+import { INSTANCES, shownIn, type Shown } from './shown'
 import {
   GIVEN_BY_CALL,
   joinReasons,
@@ -1033,11 +1034,24 @@ export function resolveListExpr(
 
 export { RESERVED_UNKNOWN_VARIABLE }
 
-/** Add the address of each block of `{ <type>: { <name>: … } }`. */
-function addAddresses(to: Set<string>, prefix: string, byType: unknown): void {
+/** Add the address of each block of `{ <type>: { <name>: … } }`, and to `instances`
+ *  that of each with a `for_each` or a `count`. */
+function addAddresses(
+  to: Set<string>,
+  prefix: string,
+  byType: unknown,
+  instances?: Map<string, 'key' | 'index'>,
+): void {
   for (const [type, byName] of Object.entries(asObject(byType)))
-    for (const name of Object.keys(asObject(byName)))
-      to.add(`${prefix}${type}.${name}`)
+    for (const [name, blocks] of Object.entries(asObject(byName))) {
+      const address = `${prefix}${type}.${name}`
+      to.add(address)
+      for (const block of Array.isArray(blocks) ? blocks : [blocks]) {
+        const { for_each, count } = asObject(block)
+        if (for_each !== undefined) instances?.set(address, 'key')
+        else if (count !== undefined) instances?.set(address, 'index')
+      }
+    }
 }
 
 /**
@@ -1053,9 +1067,11 @@ export function buildScope(roots: Hcl2JsonRoot[]): Scope {
   scope.set(DECLARED, declarations)
   const names = new Set<string>()
   scope.set(NAMES, names)
+  const instances = new Map<string, 'key' | 'index'>()
+  scope.set(INSTANCES, instances)
   for (const root of roots) {
-    addAddresses(declarations, '', root.resource)
-    addAddresses(declarations, 'data.', root.data)
+    addAddresses(declarations, '', root.resource, instances)
+    addAddresses(declarations, 'data.', root.data, instances)
     for (const name of Object.keys(root.module ?? {}))
       names.add(`module.${name}`)
     for (const blocks of Object.values(asObject(root.check)))
@@ -5275,7 +5291,8 @@ export function normalize(
 /**
  * Normalize top-level `output` blocks. hcl2json: `output: { <name>: [{ value,
  * sensitive? }] }`. `value` is kept as a NormalizedValue (a literal or an
- * unresolved ref, expr preserved for secret-attr matching). `sensitive` is a
+ * unresolved ref), and `shows` says which attributes of resources it shows
+ * (`outputShows`), which the secret rule reads. `sensitive` is a
  * literal `true`/`false` (absent → false), or `'unresolved'` when it is a
  * var/local ref. Outputs are a separate surface from resources; the engine's
  * `denyInsensitiveSecretOutput` pass governs them.
@@ -5320,6 +5337,22 @@ export function collectUngoverned(
   return out
 }
 
+/** What the value of an output shows: what it is where that is worked out, such as
+ *  the branch of a conditional, and otherwise all that it is made of. */
+function outputShows(
+  raw: unknown,
+  value: NormalizedValue,
+  scope: Scope,
+): readonly Shown[] {
+  // What a function gives can have a text in it that is not worked out.
+  if (value.kind === 'literal')
+    return Array.isArray(value.value) ? shownIn(value.value, scope) : []
+  // The names in a text that the call of the module gave are the caller's.
+  return isGiven(raw, value.expr, scope)
+    ? shownIn(value.expr)
+    : shownIn(value.expr, scope)
+}
+
 export function normalizeOutputs(
   parsed: Hcl2JsonRoot,
   file: string,
@@ -5331,8 +5364,8 @@ export function normalizeOutputs(
   for (const [name, blocks] of Object.entries(parsed.output ?? {})) {
     const block = asObject(Array.isArray(blocks) ? blocks[0] : undefined)
     // Resolve through scope so a sole var/local ref to a secret bottoms out
-    // at the resource-ref expr (the engine's secret matcher sees the real
-    // attr, not the indirection). Compound / resource refs keep their expr.
+    // at the resource-ref expr; `outputShows` then reads what is left, with
+    // the locals and variables that it still names.
     const value = resolveValue(block.value, scope)
     // bool literal → true/false; a ref → unresolved; absent → false.
     let sensitive: boolean | 'unresolved' = false
@@ -5347,6 +5380,7 @@ export function normalizeOutputs(
       file,
       line: lineOf('output', [name]),
       value,
+      shows: outputShows(block.value, value, scope),
       sensitive,
     })
   }

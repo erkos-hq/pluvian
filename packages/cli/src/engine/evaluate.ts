@@ -29,6 +29,7 @@ import { associationsOf, type Associations } from './associations'
 import { buildGraph, formatPath, scopeKey, ResourceGraph } from './graph'
 import { canBe, expressionIn, mayBeWritten } from '../hcl/expression'
 import { toBool, toNumber } from '../hcl/scalar'
+import type { Shown } from '../hcl/shown'
 import { traceRoot } from '../hcl/trace'
 import { joinReasons } from '../hcl/why-unknown'
 import { copiedReason } from './copies'
@@ -1926,38 +1927,14 @@ function evalDenyProvisioner(
   }
 }
 
-const escRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
 /**
- * Build, for a `type.attr` secret descriptor (name wildcarded), two regexes
- * matching a `${<type>.<anyName>.<attr>}` reference: a SOLE-ref (whole-expr)
- * matcher and a PARTIAL (contains) matcher. A sole secret ref in an
- * insensitive output is a definite leak; a secret ref embedded in a compound
- * expression (`"prefix-${...}"`) degrades to could-not-evaluate.
- */
-function secretMatchers(secretAttr: string): {
-  sole: RegExp
-  partial: RegExp
-} {
-  // Split on the LAST dot so multi-segment data-source types work: a
-  // `data.aws_ssm_parameter.value` descriptor splits into type
-  // `data.aws_ssm_parameter` + attr `value`, matching
-  // `${data.aws_ssm_parameter.<name>.value}`. (Splitting on the first dot
-  // would make type=`data`, attr=`aws_ssm_parameter.value` → never match.)
-  const dot = secretAttr.lastIndexOf('.')
-  const type = dot === -1 ? secretAttr : secretAttr.slice(0, dot)
-  const attr = dot === -1 ? '' : secretAttr.slice(dot + 1)
-  const head = `\\$\\{\\s*${escRe(type)}\\.[A-Za-z0-9_-]+\\.${escRe(attr)}\\s*\\}`
-  return { sole: new RegExp(`^${head}$`), partial: new RegExp(head) }
-}
-
-/**
- * Evaluate a `denyInsensitiveSecretOutput` condition against one output.
- *  - `sensitive = true` → pass (protected).
- *  - `sensitive` is an unresolvable var → could-not-evaluate (can't tell if
- *    the output is protected).
- *  - else (unprotected): a `value` that is a SOLE secret ref → violation; a
- *    compound expr CONTAINING a secret ref → could-not-evaluate; otherwise pass.
+ * Evaluate a `denyInsensitiveSecretOutput` condition against one output, which
+ * is protected if it has `sensitive = true`. If that is not known, nor is the
+ * outcome. An output that is not protected:
+ *  - is a violation if its value is a secret attribute, of one instance or of
+ *    each, also in a `nonsensitive()`: Terraform lets only that form through;
+ *  - could not be evaluated if a larger value has the attribute in it, or the
+ *    whole of its resource: `sha256()` may hide it, and `try()` does not.
  */
 function evalInsensitiveSecretOutput(
   c: DenyInsensitiveSecretOutput,
@@ -1970,30 +1947,50 @@ function evalInsensitiveSecretOutput(
       reason:
         'sensitive flag is an unresolvable reference — cannot determine if the output is protected',
     }
-  // Unprotected (sensitive false / absent) — check the value for secret refs.
-  if (o.value.kind !== 'unresolved') return { kind: 'pass' } // literal — no ref
-  const expr = o.value.expr
-  const soleHit: string[] = []
-  const partialHit: string[] = []
-  for (const sa of c.secretAttrs) {
-    const { sole, partial } = secretMatchers(sa)
-    if (sole.test(expr)) {
-      soleHit.push(sa)
-    } else if (partial.test(expr)) {
-      partialHit.push(sa)
-    }
-  }
-  if (soleHit.length > 0)
+  /** The secrets that the value shows in one of these ways, in one text. */
+  const shown = (...ways: SecretShown[]): string =>
+    c.secretAttrs
+      .filter((secret) => ways.includes(secretShown(secret, o)))
+      .join(', ')
+  if (shown('plain', 'unmarked') !== '')
     return {
       kind: 'violation',
-      detail: `output references a secret attribute without sensitive = true: ${soleHit.join(', ')}`,
+      detail:
+        shown('plain') !== ''
+          ? `output references a secret attribute without sensitive = true: ${shown('plain')}`
+          : `output shows a secret attribute, whose mark nonsensitive() takes away: ${shown('unmarked')}`,
     }
-  if (partialHit.length > 0)
+  if (shown('part') !== '')
     return {
       kind: 'cannotEvaluate',
-      reason: `output value contains a secret reference in a compound expression — cannot prove it is safe: ${partialHit.join(', ')}`,
+      reason: `output value contains a secret reference in a compound expression — cannot prove it is safe: ${shown('part')}`,
+    }
+  if (shown('whole') !== '')
+    return {
+      kind: 'cannotEvaluate',
+      reason: `output value contains a whole resource, with its secret attribute — cannot prove it is safe: ${shown('whole')}`,
     }
   return { kind: 'pass' }
+}
+
+type SecretShown = Shown['how'] | 'whole' | undefined
+
+/** How an output shows a secret (`type.attribute`, of a resource of any name): the
+ *  most certain way, if there is more than one. */
+function secretShown(secret: string, o: NormalizedOutput): SecretShown {
+  // The type of a data source has a dot too: `data.aws_ssm_parameter.value`.
+  const dot = secret.lastIndexOf('.')
+  const ofType = o.shows.filter((s) => s.type === secret.slice(0, dot))
+  const ways: SecretShown[] = ofType.map(({ attribute, how }) =>
+    attribute === undefined
+      ? 'whole'
+      : attribute === secret.slice(dot + 1)
+        ? how
+        : undefined,
+  )
+  return (['plain', 'unmarked', 'part', 'whole'] as const).find((way) =>
+    ways.includes(way),
+  )
 }
 
 /**

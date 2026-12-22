@@ -1631,6 +1631,23 @@ How to read them on `main`:
   ["${aws_iam_user.b.name}"])[0]` links `a` (a violation) and passes `b`
   (`refAtBottom` takes the first quoted-template ref) — the rule must
   override `refAtBottom` too.
+- ✅ **A secret in a larger value of an output passed** — DONE in 2.10.0 (`shownIn`,
+  `src/hcl/shown.ts`). A silent false pass of `.denyInsensitiveSecretOutput()`: only
+  `${type.name.attr}` itself was a violation, and only `"p: ${x}"`, `[x]` and `{ p = x }` were
+  could-not-evaluate. So `aws_db_instance.a[0].password`, `[*]`, a function, a conditional,
+  `nonsensitive(x)` and the whole of the resource passed, and so did a local in a larger value.
+  Now the value is read as an expression, with the locals that it names: the attribute of one
+  instance or of each is a violation, also in a `nonsensitive()`, which has its own detail since
+  Terraform lets that form through; a larger value with the attribute in it, or the whole of its
+  resource, is could-not-evaluate; `issensitive()`, `length()` of a resource and a condition about
+  it show nothing. Which resources have a `for_each` or a `count` says what a step picks
+  (`INSTANCES`): `local.all.a` is the instance `a` of a resource with a `for_each`; in a text that
+  the call of a module gives, where that is not known, `var.dbs.a.password` is
+  could-not-evaluate. In the same
+  change `coreSecurity` names four more attributes that hold a secret:
+  `aws_db_instance.password`, `aws_rds_cluster.master_password`, `aws_iam_access_key.secret` and
+  `data.aws_secretsmanager_secret_version.secret_string` (not
+  `data.aws_ssm_parameter.value`, which most often holds the ID of an image).
 - **`count` that does not resolve, plus a literal index, links every
   instance** — OPEN, a **silent false pass** (pre-existing, found by both 7c
   gates round 3). `aws_s3_bucket.data { count = var.n }` with an SSE on

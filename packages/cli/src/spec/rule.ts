@@ -134,9 +134,9 @@ export type Condition =
   // types (e.g. `local-exec`/`remote-exec`), which run arbitrary commands on
   // apply/destroy — a supply-chain / exfiltration surface.
   | { readonly kind: 'denyProvisioner'; readonly names: string[] }
-  // Output-surface: an output whose `value` references a secret-bearing
+  // Output-surface: an output whose `value` shows a secret-bearing
   // attribute (a full `type.attr` string, name wildcarded — e.g.
-  // `aws_db_instance.master_password`) must set `sensitive = true`, else it
+  // `aws_db_instance.password`) must set `sensitive = true`, else it
   // leaks the secret in state / CI logs. Applies to `output` blocks, evaluated
   // in the outputs pass (not against resources).
   | {
@@ -628,15 +628,19 @@ export class RuleBuilder {
   }
 
   /**
-   * Flag an output whose `value` references a secret-bearing attribute but
-   * does not set `sensitive = true` — the secret would leak in state / CI logs.
-   * Each `secretAttr` is a full `type.attr` string with the resource NAME
-   * wildcarded (e.g. `aws_db_instance.master_password`,
-   * `aws_secretsmanager_secret_version.secret_string`). Applies to `output`
+   * Flag an output whose `value` shows a secret-bearing attribute but does not
+   * set `sensitive = true` — the secret would leak in state / CI logs. Each
+   * `secretAttr` is a full `type.attr` string with the resource NAME
+   * wildcarded (e.g. `aws_db_instance.password`,
+   * `data.aws_secretsmanager_secret_version.secret_string`). Applies to `output`
    * blocks; use with `.allResources()` (output rules target every output).
-   * A `sensitive = true` output passes; an output referencing no secret passes;
-   * a `sensitive` flag that is itself an unresolvable var degrades to
-   * could-not-evaluate rather than a guess.
+   * The attribute of one instance or of each (`[0]`, `[*]`), through a local, or
+   * in a `nonsensitive()`, is a violation. A larger value that has it (`try()`, a
+   * conditional, a list, a text) or has the whole of its resource is
+   * could-not-evaluate. A `sensitive = true` output passes, and so does one that
+   * shows no secret (`issensitive()`, `length(aws_db_instance.a)`); a `sensitive`
+   * flag that is itself an unresolvable var degrades to could-not-evaluate
+   * rather than a guess.
    */
   denyInsensitiveSecretOutput(...secretAttrs: (string & {})[]): this {
     this._conditions.push({ kind: 'denyInsensitiveSecretOutput', secretAttrs })

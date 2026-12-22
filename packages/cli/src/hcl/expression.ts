@@ -102,6 +102,90 @@ export function partsOf(e: CodeMask, sign: '&&' | '||' | ','): CodeMask[] {
   return [...parts, partOf(e, from)]
 }
 
+/** The parts between the commas, without what is after the last one. */
+export const argumentsOf = (e: CodeMask): CodeMask[] =>
+  partsOf(e, ',').filter((part) => part.code !== '')
+
+/** The entries that are written in the brackets of a map. */
+export function entriesOf(
+  e: CodeMask,
+): { readonly key: CodeMask | undefined; readonly gives: CodeMask }[] {
+  const top = topLevel(e.mask)
+  const entries: { key: CodeMask | undefined; gives: CodeMask }[] = []
+  let from = 0
+  for (let at = 0; at <= top.length; at++) {
+    if (at < top.length && top[at] !== ',' && top[at] !== '\n') continue
+    const entry = partOf(e, from, at)
+    from = at + 1
+    if (entry.code === '') continue
+    const sign = topLevel(entry.mask).search(/[=:]/)
+    entries.push(
+      sign === -1
+        ? { key: undefined, gives: entry }
+        : { key: partOf(entry, 0, sign), gives: partOf(entry, sign + 1) },
+    )
+  }
+  return entries
+}
+
+/** The parts of a `for`, that is in the brackets of a list or a map. */
+export interface ForParts {
+  /** The names of its variables. */
+  readonly key: string | undefined
+  readonly value: string
+  readonly over: CodeMask
+  /** What is before the `=>`, in a map. */
+  readonly givesKey: CodeMask | undefined
+  /** Without the `...` that puts all that has one key in a list. */
+  readonly gives: CodeMask
+  readonly filter: CodeMask | undefined
+}
+
+/** A letter, a digit, `_` or `-`: what a name is made of. */
+export const IN_NAME = String.raw`[\p{ID_Continue}-]`
+export const NAME = String.raw`[\p{ID_Start}_]${IN_NAME}*`
+
+const FOR = new RegExp(
+  String.raw`^for\s+(?:(${NAME})\s*,\s*)?(${NAME})\s+in(?!${IN_NAME})`,
+  'u',
+)
+
+/** The parts of the `for` that is all of an expression, if it is one. */
+export function forIn(e: CodeMask): ForParts | undefined {
+  const start = FOR.exec(e.mask)
+  if (!start) return undefined
+  const [head, key, value] = start
+  const top = topLevel(e.mask)
+  const colon = colonOf(top, head.length)
+  if (colon === -1) return undefined
+  const at = top.slice(colon).search(/\sif\s/)
+  const end = at === -1 ? undefined : colon + at
+  const arrow = top.indexOf('=>', colon)
+  const gives = partOf(e, arrow === -1 ? colon + 1 : arrow + 2, end)
+  return {
+    key,
+    value: value!,
+    over: partOf(e, head.length, colon),
+    givesKey: arrow === -1 ? undefined : partOf(e, colon + 1, arrow),
+    gives: gives.mask.endsWith('...') ? partOf(gives, 0, -3) : gives,
+    filter: end === undefined ? undefined : partOf(e, end + 4),
+  }
+}
+
+/** The `:` from `from` on that is not one of a conditional, nor of the name of a
+ *  function: `provider::aws::f`. */
+function colonOf(top: string, from: number): number {
+  let open = 0
+  for (let at = from; at < top.length; at++) {
+    if (top[at] === '?') open++
+    else if (top[at] !== ':') continue
+    else if (top[at + 1] === ':') at++
+    else if (open === 0) return at
+    else open--
+  }
+  return -1
+}
+
 /** The parts of `<condition> ? <yes> : <no>`, if an expression is that. */
 export function conditionalIn(
   e: CodeMask,
@@ -125,7 +209,7 @@ export function conditionalIn(
 }
 
 /** Where the quoted text ends that starts at `open`. */
-function endOfText(mask: string, open: number): number {
+export function endOfText(mask: string, open: number): number {
   const end = mask.indexOf('"', open + 1)
   return end === -1 ? mask.length : end
 }
@@ -193,6 +277,17 @@ export function withTexts(
 export function mayHaveConditional(text: string): boolean {
   const open = text.indexOf('${')
   return open !== -1 && text.lastIndexOf('?') > open
+}
+
+/** A list or a map that is one value has the text of its JSON
+ *  (`NormalizedValue`): that list or map, or undefined for another text. */
+export function jsonIn(text: string): unknown {
+  if (!/^[[{]/.test(text)) return undefined
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
 }
 
 /** What is in the `${…}`, if a text is one and nothing more. */
