@@ -1,6 +1,6 @@
 {
   "name": "@erkos/pluvian",
-  "version": "2.9.2",
+  "version": "2.10.0",
   "description": "Prose as Code — governance for AI-generated Terraform (AWS, Azure, GCP).",
   "license": "MIT",
   "keywords": [
