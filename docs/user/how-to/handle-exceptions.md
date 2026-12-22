@@ -37,7 +37,7 @@ It suppresses findings on that whole block.
 
 The `reason` is free text after the colon. Use it to record _why_ the exception exists (a ticket ref, a risk-acceptance note) — it shows up in code review.
 
-A `<ruleId>` is the id the spec gives the rule with `.id('…')`, or `rule-<N>` (the rule's place in the spec) for a rule without one; `--format json` shows each finding's `ruleId`. A place changes when rules are added or reordered, so give a rule of your own an `.id()` before you waive it (see [add a custom rule](./add-a-custom-rule.md)). A module pluvian did not read is reported under `pluvian.module-following`, which works here too (after 2.5.0).
+A `<ruleId>` is the id the spec gives the rule with `.id('…')`, or `rule-<N>` (the rule's place in the spec) for a rule without one; `--format json` shows each finding's `ruleId`. A place changes when rules are added, removed or reordered, so give a rule of your own an `.id()` before you waive it (see [add a custom rule](./add-a-custom-rule.md)). A module pluvian did not read is reported under `pluvian.module-following`, which works here too (after 2.5.0).
 
 **Not inside the block.** An own-line directive applies to the next top-level block below it. Written inside a block — above a nested block such as `ingress`, or above an attribute — it does not cover that block: it waives the _next_ block in the file and leaves the intended one flagged. So does one left behind above a block you deleted or commented out: remove it with the block. (Of such comments further away, only the first reaches the next block.)
 

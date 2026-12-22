@@ -11,11 +11,11 @@ The `"version"` in `pluvian.json` decides which pluvian checks your project. Unt
 2. In the project's folder, run `update` of the version that you picked:
 
    ```bash
-   npx @erkos/pluvian@2.9.2 update
+   npx @erkos/pluvian@2.10.0 update
    ```
 
    ```
-     updated  "pluvian.json": 2.5.8 → 2.9.2
+     updated  "pluvian.json": 2.5.8 → 2.10.0
    ```
 
    Write the whole version, and not `@2`: npm can start an older 2.x that is in its cache or installed in your project.
@@ -26,7 +26,7 @@ The `"version"` in `pluvian.json` decides which pluvian checks your project. Unt
    npx @erkos/pluvian@2 check
    ```
 
-   If the new version has more rules in a pack that you use, the rules after that pack have new numbers. Do your ignore comments name rules by a number, such as `rule-60`? Then check that each is still for the rule that you meant ([why](./use-the-cis-presets.md#add-a-pack-later)).
+   If the new version has more or fewer rules in a pack that you use, the rules after that pack have new numbers. Do your ignore comments name rules by a number, such as `rule-60`? Then check that each is still for the rule that you meant ([why](./use-the-cis-presets.md#add-a-pack-later)).
 
 4. Is pluvian in your `package.json` too? If it names an older version, such as `2.5.8` or `^2.5.8`, `update` prints the `npm i -D` command that raises it. A range such as `2.x` is for you to check. Also update the [VS Code extension](./use-the-extension.md#editor-and-ci-use-the-same-engine).
 

@@ -1,12 +1,12 @@
 {
-  "engine": "bfb3e7c",
+  "engine": "d6bb21d",
   "repos": [
     {
       "repo": "terraform-aws-modules/terraform-aws-vpc",
       "sha": "de96717ffa9ef9315ea14687055c0d53f85db5c6",
       "roots": 14,
       "terraformFiles": 77,
-      "ms": 1901,
+      "ms": 1910,
       "passed": 19977,
       "secretAttributes": 0,
       "violations": 3,
@@ -44,7 +44,7 @@
       "sha": "65413ddedcd584e8e7601bc72792a827ec773c23",
       "roots": 13,
       "terraformFiles": 105,
-      "ms": 1281,
+      "ms": 1252,
       "passed": 8648,
       "secretAttributes": 0,
       "violations": 58,
@@ -88,14 +88,20 @@
       "sha": "175da043429cbbe41c512f976105719f6d0e538c",
       "roots": 13,
       "terraformFiles": 104,
-      "ms": 779,
-      "passed": 9952,
+      "ms": 793,
+      "passed": 9913,
       "secretAttributes": 0,
       "violations": 33,
-      "couldNotEvaluate": 59,
+      "couldNotEvaluate": 98,
       "byRule": {
         "An IAM Access Analyzer must be declared in the project": {
           "w": 1
+        },
+        "DB security groups should not be shared with load balancers": {
+          "c": 17
+        },
+        "Database instances must not be in a public subnet (reachable to an Internet Gateway)": {
+          "c": 22
         },
         "IAM roles must not have inline policies — use managed policies": {
           "w": 1
@@ -122,7 +128,7 @@
       "sha": "652c0648a304e04bb53b5411874f519ace3585b6",
       "roots": 10,
       "terraformFiles": 52,
-      "ms": 293,
+      "ms": 298,
       "passed": 2952,
       "secretAttributes": 0,
       "violations": 17,
@@ -165,7 +171,7 @@
       "sha": "58d8e895915f5573767081142d063b7caf7a2b47",
       "roots": 2,
       "terraformFiles": 441,
-      "ms": 55,
+      "ms": 57,
       "passed": 304,
       "secretAttributes": 0,
       "violations": 8,
@@ -193,7 +199,7 @@
       "sha": "b14e67d712ffe778cee3e6861b39e6a9c0502fe7",
       "roots": 16,
       "terraformFiles": 99,
-      "ms": 750,
+      "ms": 751,
       "passed": 5297,
       "secretAttributes": 0,
       "violations": 42,
@@ -224,7 +230,7 @@
       "sha": "25c846a384bc66d16cc801d2f851431deb38de5d",
       "roots": 7,
       "terraformFiles": 87,
-      "ms": 790,
+      "ms": 784,
       "passed": 5845,
       "secretAttributes": 0,
       "violations": 40,
@@ -268,11 +274,11 @@
       "sha": "a3aef1392880f02f6b52bbd553c4d12f565541db",
       "roots": 18,
       "terraformFiles": 103,
-      "ms": 1497,
+      "ms": 1549,
       "passed": 18539,
       "secretAttributes": 1,
-      "violations": 84,
-      "couldNotEvaluate": 614,
+      "violations": 82,
+      "couldNotEvaluate": 616,
       "byRule": {
         "An IAM Access Analyzer must be declared in the project": {
           "w": 1
@@ -284,7 +290,7 @@
           "v": 1
         },
         "ECR repositories must have a lifecycle policy": {
-          "w": 2
+          "c": 2
         },
         "ECR repositories must scan images on push": {
           "v": 3
@@ -317,7 +323,7 @@
       "sha": "6c6e48c10d450d01cf6715346e926df0b858efc2",
       "roots": 4,
       "terraformFiles": 28,
-      "ms": 145,
+      "ms": 147,
       "passed": 594,
       "secretAttributes": 0,
       "violations": 10,
@@ -351,7 +357,7 @@
       "sha": "f3d3da1c801816563080065c5f37f212c8dee444",
       "roots": 2,
       "terraformFiles": 12,
-      "ms": 47,
+      "ms": 50,
       "passed": 258,
       "secretAttributes": 10,
       "violations": 11,
@@ -379,7 +385,7 @@
       "sha": "41a277b73b9d375a2856886ab8469fd3f8b6d0ef",
       "roots": 9,
       "terraformFiles": 56,
-      "ms": 205,
+      "ms": 212,
       "passed": 2086,
       "secretAttributes": 26,
       "violations": 33,
@@ -419,14 +425,20 @@
       "sha": "0ea40fa3592093c588fffec1cada3ada9b99bce9",
       "roots": 3,
       "terraformFiles": 14,
-      "ms": 63,
-      "passed": 451,
+      "ms": 67,
+      "passed": 445,
       "secretAttributes": 3,
       "violations": 9,
-      "couldNotEvaluate": 42,
+      "couldNotEvaluate": 48,
       "byRule": {
         "An IAM Access Analyzer must be declared in the project": {
           "w": 1
+        },
+        "DB security groups should not be shared with load balancers": {
+          "c": 3
+        },
+        "Database instances must not be in a public subnet (reachable to an Internet Gateway)": {
+          "c": 3
         },
         "Database ports must not be open to the internet": {
           "c": 9
@@ -459,7 +471,7 @@
       "sha": "3cd8ecd3efc9f84420af61c526a1e3c74ab968d3",
       "roots": 3,
       "terraformFiles": 17,
-      "ms": 75,
+      "ms": 76,
       "passed": 531,
       "secretAttributes": 3,
       "violations": 4,
@@ -487,7 +499,7 @@
       "sha": "964072d4b16d33f7effade85d558c7e4cbd5ea4f",
       "roots": 2,
       "terraformFiles": 13,
-      "ms": 51,
+      "ms": 52,
       "passed": 319,
       "secretAttributes": 0,
       "violations": 3,
@@ -509,7 +521,7 @@
       "sha": "58ffc7c71a36871dc955ded13816fd29ac798791",
       "roots": 10,
       "terraformFiles": 56,
-      "ms": 624,
+      "ms": 622,
       "passed": 3372,
       "secretAttributes": 0,
       "violations": 19,
@@ -538,7 +550,7 @@
       "sha": "4f6c09d9d7538d09ebc621fe22a7a57b262f2b5b",
       "roots": 12,
       "terraformFiles": 51,
-      "ms": 418,
+      "ms": 411,
       "passed": 1474,
       "secretAttributes": 12,
       "violations": 1,
@@ -566,7 +578,7 @@
       "sha": "5efe881fd526da76a2d262bde1c475a1b5826ca8",
       "roots": 3,
       "terraformFiles": 23,
-      "ms": 78,
+      "ms": 83,
       "passed": 247,
       "secretAttributes": 0,
       "violations": 0,
@@ -582,7 +594,7 @@
       "sha": "67c7a1064ce5b1192b358238f2149fb538fc5e06",
       "roots": 7,
       "terraformFiles": 35,
-      "ms": 231,
+      "ms": 240,
       "passed": 638,
       "secretAttributes": 0,
       "violations": 0,
@@ -604,11 +616,11 @@
       "sha": "fe57914a9301ceba61bf28e284933f470c174018",
       "roots": 3,
       "terraformFiles": 20,
-      "ms": 150,
-      "passed": 853,
+      "ms": 155,
+      "passed": 841,
       "secretAttributes": 0,
       "violations": 38,
-      "couldNotEvaluate": 8,
+      "couldNotEvaluate": 20,
       "byRule": {
         "SSH/RDP must not be open to the internet": {
           "c": 7
@@ -631,6 +643,9 @@
         "Storage accounts must not allow public nested items": {
           "v": 7
         },
+        "Virtual machine is reachable to a public IP address": {
+          "c": 12
+        },
         "pluvian.module-following": {
           "c": 1
         }
@@ -641,7 +656,7 @@
       "sha": "5b11fc68e2c1708928cd2abc05c12ba65a6c4026",
       "roots": 46,
       "terraformFiles": 536,
-      "ms": 177,
+      "ms": 179,
       "passed": 1536,
       "secretAttributes": 0,
       "violations": 4,
@@ -672,7 +687,7 @@
       "sha": "5e5788a6e2a85e9a7d82866e39c1e2527d909f74",
       "roots": 21,
       "terraformFiles": 111,
-      "ms": 118,
+      "ms": 119,
       "passed": 838,
       "secretAttributes": 4,
       "violations": 18,
@@ -712,7 +727,7 @@
       "sha": "91352bed3014ddbfb323d979b6413a90e7253acf",
       "roots": 35,
       "terraformFiles": 255,
-      "ms": 262,
+      "ms": 260,
       "passed": 1738,
       "secretAttributes": 0,
       "violations": 9,
@@ -777,7 +792,7 @@
       "sha": "9b9eacfa2b4f849b5ef183cf5124b1e72aa72363",
       "roots": 46,
       "terraformFiles": 185,
-      "ms": 116,
+      "ms": 126,
       "passed": 957,
       "secretAttributes": 0,
       "violations": 2,
@@ -808,7 +823,7 @@
       "sha": "a166b8d06f38170903b99a701f0ea788916dfa4c",
       "roots": 17,
       "terraformFiles": 93,
-      "ms": 70,
+      "ms": 71,
       "passed": 227,
       "secretAttributes": 2,
       "violations": 2,
@@ -839,7 +854,7 @@
       "sha": "4930e0a36cdfbaebb897d247055da159d93b0a07",
       "roots": 25,
       "terraformFiles": 282,
-      "ms": 355,
+      "ms": 354,
       "passed": 3380,
       "secretAttributes": 0,
       "violations": 5,

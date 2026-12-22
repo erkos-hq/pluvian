@@ -27,7 +27,7 @@ Use-case recipes for spec authors and security reviewers:
 
 ## Reference
 
-- **[Rule catalog](./reference/rules/all-rules.md)** — every shipped rule (145 across 8 presets), what it checks, its rationale, and framework mapping. Auto-generated from source; never drifts.
+- **[Rule catalog](./reference/rules/all-rules.md)** — every shipped rule (144 across 8 presets), what it checks, its rationale, and framework mapping. Auto-generated from source; never drifts.
 - [Resource → rules index](./reference/rules/resource-index.md) — the per-resource view: which rules apply to each governed type.
 - [DSL reference](./reference/dsl.md) — the `.pluvian/spec.ts` language: every condition, scope knob, and effect.
 - Per-preset pages: [`core-security`](./reference/rules/core-security.md) · [`cis-aws`](./reference/rules/cis-aws.md) · [`cis-azure`](./reference/rules/cis-azure.md) · [`cis-gcp`](./reference/rules/cis-gcp.md) · [`pci-dss`](./reference/rules/pci-dss.md) · [`soc2`](./reference/rules/soc2.md) · [`nist-800-53`](./reference/rules/nist-800-53.md) · [`data-protection`](./reference/rules/data-protection.md)

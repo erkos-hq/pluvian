@@ -9,6 +9,127 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.10.0
+
+Rules that follow a reference from one resource to another now find it inside something larger, such as
+`element(aws_subnet.public[*].id, 0)`. A database is followed to the subnets of its subnet group. And the rule on
+secret outputs finds a secret however the output is written. Up to 2.9.2 most of these passed, and the report did not
+say so.
+
+Read **Before you upgrade** if your spec uses `coreSecurity`, `cisAws`, `cisAzure` or `dataProtection`, or one of these
+methods: `.denyIfReachable()`, `.denyIfSharedWith()`, `.denyIfReachableAttr()`, `.mustHaveAssociated()`,
+`.denyIfAssociated()` and `.denyInsensitiveSecretOutput()`.
+
+**The version in `pluvian.json` decides which pluvian the CLI runs.** To get this, raise it to `2.10.0`.
+
+### Fixed — a reference inside something larger was not followed
+
+```hcl
+resource "aws_instance" "web" {
+  subnet_id = element(aws_subnet.public[*].id, 0)
+}
+```
+
+2.9.2 passed this instance under `.denyIfReachable(AwsResource.InternetGateway)`. Now it is a violation, as it is with
+`aws_subnet.public[0].id`. The value is read as an expression, for each rule that follows references:
+
+| The value                                                                                                                | What the rule does                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `one(…)`, `element(…)`, `try(aws_subnet.a.id, null)`, or `each.value.id` with `for_each = aws_subnet.a`                  | It follows the reference, as the plain one.                                                         |
+| `var.on ? aws_subnet.a.id : aws_subnet.b.id`                                                                             | It follows both. Could-not-evaluate if one of them, or each, would be a violation, and else a pass. |
+| `module.net.subnet_id`, `data.aws_subnet.a.id`, a variable without a value, or a function that pluvian does not work out | Could-not-evaluate.                                                                                 |
+
+- **`.denyIfReachable()`, `.denyIfSharedWith()` and `.denyIfReachableAttr()`** also look at the values of the resources
+  on the way. With `security_groups = var.sgs`, a load balancer may share the group of a database. So the database is
+  could-not-evaluate, and 2.9.2 passed it.
+- **`.mustHaveAssociated()` and `.denyIfAssociated()`** read lists too (`roles = [aws_iam_role.a.name]`). A repository
+  whose lifecycle policy says `repository = each.value.name`, with `for_each = aws_ecr_repository.all`, was reported as
+  one without a policy. It passes now.
+- **A finding names the value that is missing,** and the resource that has it:
+  `security_groups of aws_lb.front: var.sgs has no value in the project`.
+
+The [DSL reference](https://github.com/erkos-hq/pluvian/blob/main/docs/user/reference/dsl.md#cross-resource-association)
+has the details.
+
+### Fixed — a database is in the subnets of its subnet group
+
+An `aws_db_instance` names no subnet. It names a subnet group, and pluvian did not follow that. So the rule of `cisAws`
+that a database must not be in a public subnet could not fail for one. Now it goes on to each subnet of the group,
+which the database can name by a reference or by its `name`:
+
+```text
+✗ aws_db_instance.orders  (terraform/main.tf:31)
+    Database instances must not be in a public subnet (reachable to an Internet Gateway)
+    reachable to aws_internet_gateway via: aws_db_instance.orders (db_subnet_group_name) → aws_db_subnet_group.public (subnet_ids) → aws_subnet.all["public"] ←(subnet_id) aws_route_table_association.public (route_table_id) → aws_route_table.public (route.gateway_id) → aws_internet_gateway.main
+```
+
+- **One `aws_subnet` block can have a public and a private subnet.** With `for_each = { public = …, private = … }`,
+  `aws_subnet.all["private"]` counted as public by the route table of `aws_subnet.all["public"]`. Now they are two
+  subnets, where the key is a plain text or a number.
+
+### Changed — a way through another machine is could-not-evaluate
+
+A private subnet often sends its traffic out by a NAT machine in a public subnet, or by a peering. 2.9.2 followed that
+way back to the internet gateway, and reported what is in the private subnet as public. pluvian cannot tell from the
+files whether that machine lets traffic in, as a firewall can. So the finding is could-not-evaluate now:
+`a route leads to aws_instance.nat, and what comes in by that is not known`. The same goes for a way through another
+machine in the same subnet that has a second interface. A NAT gateway lets nothing in, so a way ends there.
+
+### Fixed — a secret in an output, however it is written
+
+`.denyInsensitiveSecretOutput()` found a secret only where it was the whole value of the output. Without
+`sensitive = true`, these are findings now:
+
+| The value of the output                                                                       | The finding                                                              |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `aws_db_instance.a[0].password`, `aws_db_instance.a[*].password`                              | A violation.                                                             |
+| `nonsensitive(aws_db_instance.a.password)`                                                    | A violation. Terraform takes this one, and shows the secret in the plan. |
+| `sha256(aws_db_instance.a.password)`, or the secret in a conditional, a list, a map or a text | Could-not-evaluate.                                                      |
+| `aws_db_instance.a`, the whole resource                                                       | Could-not-evaluate.                                                      |
+
+`issensitive(…)`, the number of the instances and any other attribute pass.
+
+### Changed — `coreSecurity` knows four more secret attributes
+
+Its rule on secret outputs now also looks for `aws_db_instance.password`, `aws_rds_cluster.master_password`,
+`aws_iam_access_key.secret` and `data.aws_secretsmanager_secret_version.secret_string`. The password of an
+`aws_db_instance` is `password`. The rule asked for `master_password` there, so it had never found one.
+
+### Removed — the rule `no-aws-managed-kms` of `dataProtection`
+
+It asked for `key_manager` on an `aws_kms_key`, which has no such argument. So it could never fail. The method that it
+used, `.denyIfReachableAttr()`, stays.
+
+### Also fixed
+
+- `.denyIfReachableAttr()` with a number, such as `.denyIfReachableAttr(…, 7)`, never matched. It does now.
+- Two resources whose names differ only after a letter outside ASCII, such as `réseau_a` and `réseau_b`, were one for
+  the rules that follow references.
+
+### Before you upgrade
+
+Run the check once with the new version before you raise the pin in CI.
+
+- **A build that passes can fail.** These can be new violations: a database in a public subnet, a resource whose
+  reference was inside something larger, and an output that shows a secret.
+- **There are more could-not-evaluate findings.** They change the exit code only for a rule with
+  `.onCouldNotEvaluate()`. With `Effect.Block`, such a rule now fails for each database whose subnets a variable or a
+  module gives, and for each output that has a secret in a larger value until it sets `sensitive = true`.
+- **A build that fails can pass.** A violation can become could-not-evaluate, also a right one. One
+  `aws_s3_bucket_versioning` with `bucket = data.aws_s3_bucket.x.id` can be that of any bucket. So
+  `.mustHaveAssociated()` no longer reports the buckets without a versioning as violations, and says for each that it
+  cannot tell. The same goes for `.denyIfReachable()` and a resource behind a NAT machine or a peering. To fail the
+  build there too, use `.onCouldNotEvaluate(Effect.Block)`.
+- **Rules after `...dataProtection` in your spec have new numbers,** as the pack has one rule less: `rule-14` is
+  `rule-13` now. This is about rules without an `.id()`. A comment `# pluvian:ignore rule-13` then waives **another
+  rule** than the one that you meant, and the finding that you had waived is back. Look for `pluvian:ignore rule-` in
+  your Terraform files, and correct the numbers. The JSON and SARIF reports name these rules by the same numbers.
+  `init --profile regulated` writes a spec with a rule after this pack.
+- **On the 26 public repositories that we test each release on, there is no new violation.** 57 checks that passed are
+  could-not-evaluate now: 45 on databases and 12 on Azure machines, whose subnets, groups or interfaces come from a
+  variable or a module. So are 2 violations, on two ECR repositories that an example never creates.
+- **The JSON report has no new field.** Some reasons of could-not-evaluate findings have new words.
+
 ## 2.9.2
 
 ### Fixed — a reference was compared as text
