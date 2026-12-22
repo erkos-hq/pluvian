@@ -25,12 +25,13 @@ pluvian reads HCL statically — no `terraform plan`, no cloud, no state. A rule
 - **A registry/remote module.** A `module {}` whose source pluvian can't read locally (`terraform-aws-modules/...`) surfaces its internals as could-not-evaluate under the stable rule id `pluvian.module-following` — never a silent `0 checks`.
 - **A rule for one environment or for some regions, on a resource whose environment or region is not known.** Since 2.9.0 the finding says `environment is not known` or `region is not known`, and the line below it says what the rule would report if it applies ([details](./scope-to-environment.md#when-the-environment-is-not-known)).
 - **A local module whose `source` does not say which folder is used.** The same rule id reports a path with a variable in it (`source = "./${var.name}"`) and a path into a `.terraform` folder, where `terraform init` writes. Write the path of a folder of your project instead.
+- **A module call that an override file changes.** Terraform merges the `module` block of an `override.tf` or `*_override.tf` file into the call. pluvian does not, so the same rule id reports it. Write the argument in the call itself.
 
 ## Where the value of a variable comes from
 
 pluvian takes the value that a plain `terraform plan` in that folder would take. For each path under `"terraform"` in `pluvian.json`, it looks in these places. If two of them set the same variable, the later one in this list wins:
 
-1. the `default` of the variable;
+1. the `default` of the variable. An override file (`override.tf`, `*_override.tf`) can replace it;
 2. `terraform.tfvars`;
 3. `terraform.tfvars.json`;
 4. every `*.auto.tfvars` and `*.auto.tfvars.json`, in alphabetical order, capital letters first.

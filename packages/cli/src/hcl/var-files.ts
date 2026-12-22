@@ -10,9 +10,8 @@ import * as path from 'path'
 import { parse as hcl2json } from '@cdktf/hcl2json'
 import type { Hcl2JsonRoot, Scope } from './normalize'
 import { checkName } from './paths'
-import { toBool, toNumber } from './scalar'
 import { readVarsJson } from './tf-json'
-import { RESERVED_UNKNOWN_VARIABLE } from './unwritten'
+import { bindVariable, declaredVariables } from './variables'
 
 /** The files of `dir`, in Terraform's order: a later one wins. */
 export function findVarFiles(dir: string): string[] {
@@ -58,18 +57,6 @@ export async function readVarFile(
 }
 
 /**
- * A value as one of the variable's type, where that is a simple one: Terraform
- * converts it, and compares it as such. What it would refuse stays as it is.
- */
-function converted(value: unknown, type: unknown): unknown {
-  const to = String(type).replace(/^\$\{|\}$/g, '')
-  if (to === 'number') return toNumber(value)
-  if (to === 'bool') return toBool(value)
-  const isPlain = typeof value === 'number' || typeof value === 'boolean'
-  return to === 'string' && isPlain ? String(value) : value
-}
-
-/**
  * Puts the values in the root's scope, for the variables that it declares. Says
  * whether there are any.
  */
@@ -79,16 +66,13 @@ export function bindVarFiles(
   values: ReadonlyMap<string, unknown>,
 ): boolean {
   let any = false
-  const declared = new Map(
-    roots.flatMap((root) => Object.entries(root.variable ?? {})),
-  )
+  const declared = declaredVariables(roots)
   for (const [name, value] of values) {
-    const blocks = declared.get(name)
-    if (!blocks || name === RESERVED_UNKNOWN_VARIABLE) continue
-    const { type, nullable } = (blocks[0] ?? {}) as Record<string, unknown>
+    const said = declared.get(name)
+    if (!said) continue
     // Terraform takes the default then.
-    if (value === null && nullable === false) continue
-    scope.set(`var.${name}`, converted(value, type))
+    if (value === null && said.get('nullable') === false) continue
+    bindVariable(scope, name, value)
     any = true
   }
   return any

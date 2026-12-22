@@ -43,6 +43,13 @@ export interface Corpus {
 const readJson = <T>(file: string): T =>
   JSON.parse(fs.readFileSync(file, 'utf8')) as T
 
+/**
+ * A case with 2,000 brackets in each other, for which the parser has not enough
+ * stack. Its runtime may then never finish the next text (ROADMAP), so it is the
+ * last one.
+ */
+const TOO_DEEP = 'gate22/cases/g22p/p11-ternary-huge-paren-branch'
+
 export function loadCorpus(dir: string = FIXTURES): Corpus {
   const { imports, specs } = readJson<Pick<Corpus, 'imports' | 'specs'>>(
     path.join(dir, 'specs.json'),
@@ -52,6 +59,7 @@ export function loadCorpus(dir: string = FIXTURES): Corpus {
     .filter((f) => f.startsWith('cases-') && f.endsWith('.json'))
     .sort()
     .flatMap((f) => readJson<CorpusCase[]>(path.join(dir, f)))
+    .sort((a, b) => Number(a.id === TOO_DEEP) - Number(b.id === TOO_DEEP))
   return { imports, specs, cases }
 }
 

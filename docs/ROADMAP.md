@@ -1294,8 +1294,9 @@ own-the-WASM future mitigation.
     OpenTofu also reads `.tofu` and `.tofu.json`, and takes `main.tofu` instead
     of `main.tf` where both are there. A root with nothing else is an error
     since 2.5.1; beside a `.tf` file, and in a module that is called, they go
-    unseen. Fix: decide whether pluvian covers OpenTofu; if so, read them by the
-    same rule.
+    unseen. (Whether a condition in the `.tf` files gives a `dynamic` block is not
+    known there; a port that it opens is reported.) Fix: decide whether pluvian
+    covers OpenTofu; if so, read them by the same rule.
   - **A module that only a test file (`*.tftest.hcl`) calls is not read**, nor a
     provider used only there — OPEN.
   - **A variable that no file of the module declares** counts as a root variable
@@ -1487,16 +1488,18 @@ own-the-WASM future mitigation.
 - **Override files are not merged** — OPEN, pre-existing (found by step
   8e2's security gate; the `terraform` settings rules know them since 2.5.1,
   and a `data "aws_iam_policy_document"` and an `output` are merged since 2.5.1:
-  `overridden` and `buildModuleOutputPolicies`, `normalize.ts`). A `locals` block in
-  an override file is not merged either: a local that it gives other values is read
-  as in the file that it overrides. That can be a **silent false pass**.
-  Terraform merges a block in `override.tf` or
+  `overridden` and `buildModuleOutputPolicies`, `normalize.ts`; and variables and
+  locals since 2.11.0: `overridesLast`, `parse.ts`). That can be a **silent false
+  pass**. Terraform merges a block in `override.tf` or
   `*_override.tf` into the block with the same address; pluvian checks the
   override block as a resource of its own, and the original without the
   override's attributes. A weak value set only in the override is still
   flagged, on the override's entry, but the original reads as if the
   attribute were left out (under `.couldNotEvaluateWhenLeftOut`, its reason
-  says so). An override that changes a network rule is could-not-evaluate in all
+  says so). A call of a module is read without what an override file says of it,
+  and `pluvian.module-following` says that this is not merged (could-not-evaluate;
+  since 2.11.0 also if the override has a `source`, which is read as a call of its
+  own too). An override that changes a network rule is could-not-evaluate in all
   three clouds, for what it leaves out (Azure and GCP since 2.5.1). Still a
   **silent false pass**: an override that only gives a Google firewall other
   `source_ranges`, as it has no `allow` block. Since 2.5.2 an `aws_iam_role` too:
@@ -1754,10 +1757,11 @@ How to read them on `main`:
   the detail names the reference). A field that an element leaves out or gives
   as `null` is not known, if the rule reads it. What is left:
   - **Some forms that are known are could-not-evaluate** — OPEN, LOW,
-    precision. A `for` expression, a conditional (`var.on ? var.rules : []`),
-    `each.value.rules`, and in most cases `toset()`, `tolist()` or `flatten()`
-    over objects are not worked out, as for the `for_each` of a `dynamic`
-    block. Fix: model them in `collectionOf`.
+    precision. A `for` expression, a conditional that gives something (`var.on ?
+    var.rules : []`), `each.value.rules`, and in most cases `toset()`, `tolist()`
+    or `flatten()` over objects are not worked out. (A conditional that gives
+    nothing is no rule and no route since 2.11.0: `listGiven`.) Fix: model them in
+    `collectionOf`.
   - **A `null` in a field that is not used is could-not-evaluate** — OPEN, LOW,
     precision. Terraform's docs ask for `null` in the fields of such a list that
     are not used, and a rule that reads one could not be evaluated (`[]` is read
@@ -1920,7 +1924,9 @@ How to read them on `main`:
   (ingress, tags, NACL, ECS env, `dynamic` content) treat the module's own
   identical sole ref (`${var.admin_port}`) as the call's: could-not-evaluate.
   Fix: thread `own` through those extractors for the resource's own text.
-- **An optional `dynamic` block is judged as if it were there** — OPEN, a
+- **An optional `dynamic` block is judged as if it were there** — PARTLY DONE in
+  2.11.0 (`givesSome`, `normalize.ts`): where the condition is known, the block is
+  there or it is not. Still OPEN where it is not known, a
   **silent false pass** (pre-existing on `main`; found by the 7c security
   gate round 6). `dynamic "server_side_encryption" { for_each =
   var.enable_sse ? [1] : [] … enabled = true }` passes
@@ -2094,16 +2100,18 @@ How to read them on `main`:
     file like `prod.tfvars` is only read by Terraform when a command names it.
     A way to name such a file in `pluvian.json`, for each root, would close it.
     So a role's `inline_policy` whose name or policy defaults to `""` is none
-    (2.5.2), even where such a file sets it; a `null` default is not known.
-  - **A value is converted to `string`, `number` or `bool` only** — OPEN, LOW.
-    In `list(number)`, `map(string)` or an `object`, the parts stay as they are
-    written, and an attribute with an `optional(…, default)` that is left out is
-    not known. A default that is written in another type than the variable's is
-    not converted at all (older), and nor is an argument of a module call. So with
-    `type = bool` and the default `"true"`, `var.a == true` is false for pluvian;
-    and a number 0 or 1 that a conditional makes into `"0"` or `"1"` is no bool, so a
-    1 that turns something on passes. A very large or very small number in a text
-    is not written as Terraform writes it (older).
+    (2.5.2), even where such a file sets it; a `null` default is not known. And a
+    port in a `dynamic` block that is off by default passes (2.11.0), even where a
+    command switches it on.
+  - **A value is converted to `string`, `number` or `bool` only** — OPEN, LOW. In
+    `list(number)`, `map(string)` or an `object`, the parts stay as they are
+    written, and an attribute with an `optional(…, default)` that is left out is not
+    known. (A default and an argument of a module call are converted as well since
+    2.11.0.) So with `map(bool)` and `{ a = "true" }`, a module that is given
+    `each.value` and compares it with `true` is could-not-evaluate; and a number 0
+    or 1 that a conditional makes into `"0"` or `"1"` is no bool where no `type`
+    says so, so a 1 that turns something on passes. A very large or very small
+    number in a text is not written as Terraform writes it (older).
   - **A secret in such a file is never a violation** — by design: the rules on
     hardcoded secrets go by the `.tf` files. pluvian cannot see whether a
     `.tfvars` file is committed; a secret scanner can.
@@ -2229,15 +2237,14 @@ How to read them on `main`:
     module calls.
   - **A `dynamic` block that is there can be could-not-evaluate** — OPEN,
     precision: a violation that was right is lost. `hasElement` reads
-    `<condition> ? [1] : []` where `holds` knows the condition. Not read: the
-    same in a local, in parentheses or in another conditional, `var.on ?
-    var.rules : []`, `!= null` or `length(…) > 0` joined with another condition,
-    a `for`, functions such as `compact`, `keys` and `setunion`, and in a module a
-    switch that its caller gives as a comparison or another condition (`open =
-    var.env != "prod"`, `open = !var.closed`). In 677
-    directories of public repos, no such block was one that `main` flagged. Fix:
-    follow a local and a variable in `hasElement`, and read `!= null` and
-    `length(…)` in `settleCondition`.
+    `<condition> ? [1] : []` where `holds` knows the condition, and since 2.11.0 the
+    same in parentheses or in another conditional, and `var.on ? var.rules : []`. Not
+    read: the same in a local, `!= null` or `length(…) > 0` joined with another
+    condition, a `for`, functions such as `compact`, `keys` and `setunion`, and in a
+    module a switch that its caller gives as a comparison or another condition (`open
+    = var.env != "prod"`, `open = !var.closed`). In 677 directories of public repos,
+    no such block was one that `main` flagged. Fix: follow a local and a variable in
+    `hasElement`, and read `!= null` and `length(…)` in `settleCondition`.
   - **Very many separate `deny` rules are slow** — OPEN, LOW, performance only.
     Each `aws_network_acl_rule` that allows is compared with each that denies:
     1,000 of both with numbers of their own take up to 1 s, 5,000 up to 15 s. AWS
@@ -2258,18 +2265,19 @@ How to read them on `main`:
     in it. Fix: read the entries of a list that is in the project.
   - **A value pluvian reads wrongly can close a port** — OPEN, LOW (found by the
     security gate). In a network ACL a wrong number or action of a `deny` entry
-    now makes a pass, where it made no difference before. Three known ways are
-    values that were read wrongly before: a variable's default replaced in an
-    override file that comes first by name (`a_override.tf`), `iterator = each` in
-    a resource with its own `for_each`, and a number or an action that is chosen
-    by comparing a variable with its default as it is written, where its `type`
-    makes something else of that (`var.n == "3"` for a `number` with `default =
-    "3"`, which is false). Two more come through modules: see "New in 2.5.1" in
+    now makes a pass, where it made no difference before. One known way is a
+    value that was read wrongly before: `iterator = each` in a resource with its
+    own `for_each`, or `iterator = local` or `var`. (Two others are fixed in 2.11.0:
+    a default that an override file replaces, and one that the `type` of its
+    variable makes something else of, but for a number that is written another way,
+    such as `"1e3"`, or has more than 15 digits: see "Two values of different types
+    are compared as written".) Two more come through modules: see "New in 2.5.1" in
     "Compound module-call arguments in the caller's scope". The same ways make a
     pass of any rule in all three clouds whose protocol is read as `icmp` and is
     `tcp`, and of an Azure or GCP rule whose direction, access, ports or sources
-    are read wrongly. Also: a `for_each` over an object whose fields all come from
-    `optional(…, default)` counts as empty.
+    are read wrongly. Also: the `for_each` of a resource or of a module call over an
+    object whose fields all come from `optional(…, default)` counts as empty (that of
+    a `dynamic` block is not known since 2.11.0).
   - **A very large set of rules fills the memory** — OPEN, LOW (found by the
     security gate; AWS before 2.5.1 too). Each element of a `dynamic` block gets a
     rule for each of its ports, so a file of 47 KB with 6,000 elements and 6,000
@@ -2590,15 +2598,13 @@ How to read them on `main`:
 - **A `dynamic "clone"` that is surely not there can make an instance
   could-not-evaluate** — OPEN, LOW, precision. With `for_each = var.source ==
   null ? [] : [var.source]` and no source, a public instance is
-  could-not-evaluate, not a violation: for attributes and blocks, the normalizer
-  (`expandDynamicInto`) takes such a `for_each` as not known. Fix: an answer for
-  "surely has no element", which `hasElement` (used for firewall rules) does not
-  give, and a `holds` that accepts a `null` that is certain.
-- **An override file does not change a variable's type** — OPEN, LOW
-  (7c security gate round 11). `buildScope` reads each `variable` block's
-  `type` as found; Terraform merges `*_override.tf` files, so an override
-  that changes the type changes the conversion. Fix: merge override blocks
-  before reading types (and defaults).
+  could-not-evaluate, not a violation: a `null` counts as not known (`holds`,
+  `normalize.ts`). Since 2.11.0 pluvian can say that there is surely no element
+  (`givesSome`). Fix: a `holds` that accepts a `null` that is certain.
+- ✅ **An override file does not change a variable's type** — DONE in 2.11.0
+  (`declaredVariables`, `variables.ts`; 7c security gate round 11). What an override
+  file says of a variable, its type or its default, replaces what the other files
+  say.
 - **A module `for_each` does not evaluate its keys** — OPEN, precision
   (7c quality gate round 11). A resource's keys go through `evaluatedKeys`
   (round 9), a module call's do not: two keys that evaluate alike are two
@@ -2706,7 +2712,9 @@ How to read them on `main`:
   save). Fix: reload the module after a stack overflow, or parse in a
   worker. Round 25 (security gate, LOW-2): 2000 nested parentheses are
   enough, and the later parse's crash leaves the check's promise unsettled
-  (a hang, not an error). Which install crashes moves between the branch
+  (a hang, not an error). The gate corpus has one such case, which runs last
+  since 2.11.0 (`TOO_DEEP`, `corpus-lib.ts`): with one small change to the engine,
+  each run stopped there. Which install crashes moves between the branch
   and `main` (both hcl2json 0.21.0): it depends on the stack, not on
   pluvian's code.
 - **`mustBeSet` counts a conditional that chooses `null` as set; other
@@ -3012,7 +3020,9 @@ How to read them on `main`:
   `password = u.value.pw` passes `denyLiteral` (a violation without the
   `iterator`), and `denyIngress` is could-not-evaluate. With `iterator = each` in
   a resource that has a `for_each` of its own, `each.value` gets the resource's
-  element, so an open port can pass (found by the `.tf.json` gates). With the default
+  element, so an open port can pass (found by the `.tf.json` gates). The same with
+  `iterator = local` or `var`, where a local or a variable has the name `value` or
+  `key`. With the default
   iterator, a part of the element read by index (`user.value["pw"]`), a
   template of it (`"${user.value.pw}!"`, `"S3cret-${user.key}"`) and a
   branch naming it (`var.c ? user.value : var.pw`) read as references too,
@@ -3191,18 +3201,26 @@ How to read them on `main`:
   value. Conditions with `&&`, `||`, `!` and parentheses are read part by part.
   Left, as precision: `<` and `>`, a function, a text on the left side, and
   `null` (read in a `for_each` only).
-- **Two values of different types are compared as written** — OPEN, a **silent
-  false pass**, LOW (pre-existing; see the numbers and texts of step 7c above).
-  `var.on == "true"` is true in Terraform for a `string` variable with `default
-  = true`, and `var.p == "22"` where a module is given `var.c ? 22 : "x"`: the
-  `type`, or the other branch, makes a text of the value. pluvian says false. In
-  a condition with `&&`, `||`, `!` or parentheses, and in a `for_each`, this is
-  could-not-evaluate since 2.5.1 (`comparable`, `canBeText`). One comparison
-  by itself is left as it was: not deciding it would lose violations that are
-  right (10 of the corpus). Where the `type` makes the two sides differ
-  (`string`, `default = 3`, compared with `3`), both kinds say true: pluvian does
-  not read the `type` there. In a joined condition this is new, as that was
-  could-not-evaluate before 2.5.1. Fix: step 7c's typed values.
+- **Two values of different types are compared as written** — PARTLY DONE in 2.11.0
+  (`variables.ts`): a default, a value of a `.tfvars` file and an argument of a
+  module are read as one of the variable's `type`. So `var.on == "true"` is true for
+  a `string` with `default = true`, and `var.n == 3` is false for a `string` with
+  `default = 3`. And `var.p == "22"` is could-not-evaluate where a module is given
+  `var.c ? 22 : "x"`, as the other branch makes a text of the value, or a part of a
+  list or a map, which is read as it is written (`isSameAsText`). Still OPEN, a
+  **silent false pass**, LOW: the same compared with `22` is true for pluvian and
+  false for Terraform, so what `var.p != 22` turns on passes (until 2.11.0 not if
+  the 22 was a default in quotes, by accident); and a number that JavaScript cannot
+  hold in full (more than 15 digits), or that is written another way (`"1e3"`). Not
+  known for no reason: two branches of one type (`var.c ? 22 : 80`), compared with
+  `"22"`. In a condition with `&&`, `||`, `!` or parentheses, and in the `for_each`
+  of a `dynamic` block, two types are could-not-evaluate since 2.5.1 (`comparable`,
+  `canBeText`). In such a `for_each`, so is a variable with such a number, or one
+  that a call gives a conditional or `each.value`, if that can be of another type
+  (`comparesUnlike`); but a port or a policy statement that is open by what pluvian
+  reads is reported. One comparison by itself is else left as it was: not deciding
+  it would lose violations that are right (10 of the corpus). Fix: step 7c's typed
+  values.
 - **A secret beside a reference passes `denyPlaintextConnectionSecret`** — OPEN,
   a **silent false pass**, LOW (pre-existing; found by the security gate of the
   item above). Each value pluvian does not know counts as safe, since

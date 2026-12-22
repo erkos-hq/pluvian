@@ -6,7 +6,7 @@ import { EngineError } from '../result/errors'
 import { traceLabel, tracePath, traceRootDir, traceRootPath } from './trace'
 import { bindCallArguments, callFromOutside } from './call-args'
 import { ROOT_SCOPE } from './unwritten'
-import { ALL_READ } from './why-unknown'
+import { ALL_READ, NOT_ALL_READ } from './why-unknown'
 import { SharedTexts, TEXTS } from './outside'
 import { Blocks, LineFinder, linesOf, readBlocks } from './block-lines'
 import { DataFolder, isInData, linkInto, wrongFile } from './data-folder'
@@ -421,6 +421,9 @@ const MODULE_META = new Set([
   'lifecycle',
 ])
 
+/** Why a `module` block of an override file is not followed as Terraform does. */
+const NOT_MERGED = 'what an override file says of the call is not merged'
+
 /** A call of a module that can be followed (doc 08 v1: local sources only). */
 interface LocalCall {
   readonly folder: ModuleFolder
@@ -565,7 +568,12 @@ async function followModules(
   const ungoverned: UngovernedResource[] = []
   const moduleOutputPolicies = new Map<string, PolicyInfo>()
 
-  for (const { file, parsed, lineOf, directives } of callerFiles) {
+  const called = new Set(
+    callerFiles
+      .filter(({ override }) => !override)
+      .flatMap(({ parsed }) => Object.keys(parsed.module ?? {})),
+  )
+  for (const { file, parsed, lineOf, directives, override } of callerFiles) {
     const fileRel = toPosix(path.relative(projectRoot, file))
     // Inline ignore directives in this caller file (a directive on a module
     // block suppresses findings on the module's resources via the block line).
@@ -582,6 +590,13 @@ async function followModules(
           line,
           reason,
         })
+
+        // Terraform merges what an override file says into the call. Here the
+        // call is read without it, and one with a `source` as a call of its own.
+        if (override && called.has(label)) {
+          skips.push(note(NOT_MERGED))
+          if (source === undefined) continue
+        }
 
         // Capture the call metadata for the module-version-pinning surface
         // (#19) — BEFORE any skip, so registry modules (which are skipped
@@ -657,6 +672,8 @@ async function followModules(
 
         const parsedModule = await parseDir(moduleDir, installed.data)
         if (!parsedModule.ok) return parsedModule
+        const inOrder = overridesLast(parsedModule.value)
+        const allRead = !hasTofuFiles(moduleDir)
         const providers = providersIn(parsedModule.value)
         const args = Object.entries(block).filter(
           ([name]) => !MODULE_META.has(name),
@@ -669,13 +686,15 @@ async function followModules(
         for (const el of elements) {
           const moduleScope = derived(callerScope, (from) => {
             // Module scope: its own defaults/locals, then caller inputs win.
-            const own = buildScope(parsedModule.value.map((f) => f.parsed))
+            const own = buildScope(inOrder.map((f) => f.parsed))
             // Arguments are the CALLER's text: their each.* is THIS element and
             // they resolve in the caller's scope, never an enclosing call's
             // element (E1). The element itself is threaded in as each.* when
             // keyed; never when unkeyed (`call-args.ts`).
             const element = from === callerScope ? el : written(el)
             bindCallArguments(own, args, element, from, fromOutside)
+            // What is not read of the caller can be in what it gives.
+            if (!allRead || from.has(NOT_ALL_READ)) own.set(NOT_ALL_READ, true)
             return own
           })
           // Provider defaults for this module dir, merged with the inherited
@@ -782,21 +801,18 @@ async function followModules(
           // parent's). Threaded to normalize so a consuming resource's
           // `policy = data.aws_iam_policy_document.x.json` resolves.
           const childDataPolicies = buildDataPolicies(
-            overridesLast(parsedModule.value),
+            inOrder,
             moduleScope,
             grandchildPolicies,
           )
-          const childGcpPolicies = buildGcpPolicies(
-            overridesLast(parsedModule.value),
-            moduleScope,
-          )
+          const childGcpPolicies = buildGcpPolicies(inOrder, moduleScope)
 
           // Index the child's `output`s (keyed `<label>.<output>`) so a PARENT
           // resource's `policy = module.<label>.<output>` resolves. Resolves a
           // data-source ref, JSON, and a passthrough (`output x =
           // module.inner.y`) via the grandchild index above.
           for (const [k, v] of buildModuleOutputPolicies(
-            overridesLast(parsedModule.value),
+            inOrder,
             childDataPolicies,
             label,
             grandchildPolicies,
@@ -910,19 +926,20 @@ export async function parseTf(
 
   // Build the cross-file var/local scope, then normalize direct resources.
   const roots = parsedFiles.value.map((p) => p.parsed)
+  const declared = overridesLast(parsedFiles.value).map((p) => p.parsed)
   // What each text names, shared by every scope of this root (`outside.ts`).
   const texts = new SharedTexts()
   const allRead = !hasTofuFiles(dir)
   const rootScope = (): Scope => {
-    const scope = buildScope(roots)
+    const scope = buildScope(declared)
       // A root variable with no default is set outside the `.tf` files
       // (`unwritten.ts`).
       .set(ROOT_SCOPE, true)
       .set(TEXTS, texts)
-    return allRead ? scope.set(ALL_READ, true) : scope
+    return scope.set(allRead ? ALL_READ : NOT_ALL_READ, true)
   }
   const scope = rootScope()
-  if (bindVarFiles(scope, roots, values.value))
+  if (bindVarFiles(scope, declared, values.value))
     setWithoutFiles(scope, rootScope())
   // Provider default_tags/default_labels declared in this root dir — every
   // direct resource inherits them, and they're threaded into followed modules

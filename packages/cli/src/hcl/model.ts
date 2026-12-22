@@ -244,20 +244,27 @@ export interface NormalizedResource {
    * access control list spells its members in its own way (`engine/entities.ts`).
    */
   readonly grants?: Readonly<Record<string, readonly NormalizedValue[]>>
-  /** Both as they are without the values of `.tfvars` files, where the root has
-   *  such files: for the rules on hardcoded secrets (`without-files.ts`). */
-  readonly withoutFiles?: Pick<NormalizedResource, 'attributes' | 'lists'>
+  /** Both as they are written in the `.tf` files, for the rules on hardcoded
+   *  secrets: without the values of `.tfvars` files (`without-files.ts`), and
+   *  with what is in a `dynamic` block that an expression, such as
+   *  `var.on ? [1] : []`, switches off. Only where the root has such files, or the
+   *  resource such a block. */
+  readonly writtenInFiles?: Pick<NormalizedResource, 'attributes' | 'lists'>
   /** Dotted paths of every nested block declared (even empty ones), for
    *  `mustHaveBlock` / `denyBlockPresence`. */
   readonly blocks?: string[]
   /** Dotted paths of nested blocks whose presence is CONDITIONALLY unknown —
    *  a `dynamic "<name>" { for_each = … }` whose `for_each` cannot be
-   *  statically resolved (e.g. `var.x != null ? [var.x] : []`). The block MAY
-   *  or may not be created at apply time, so `mustHaveBlock` /
+   *  statically resolved (e.g. `var.x ? [1] : []`, for an `x` with no value).
+   *  The block MAY or may not be created at apply time, so `mustHaveBlock` /
    *  `denyBlockPresence` degrade to could-not-evaluate rather than a definite
    *  verdict. Distinct from `blocks` (definite presence) and absence (no
    *  entry in either list). */
   readonly conditionalBlocks?: string[]
+  /** Dotted paths of `dynamic` blocks that are known to make no block, each with
+   *  why (`var.on is false`): what a violation says of a block that a rule asks
+   *  for. Another block with the same path can be there all the same. */
+  readonly notMade?: ReadonlyMap<string, string>
   /**
    * What says which environment the resource is in, used for rule scoping
    * (`.environment(X)`): the environment that `pluvian.json` gives the root,

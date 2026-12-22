@@ -82,6 +82,8 @@ Grouped by what they check. The first argument is often a typed enum (`Port`, `A
 
 `denyIngress` reads the cloud-neutral `ingress` field — one rule covers AWS SGs, AWS NACLs, GCP firewalls, and Azure NSGs.
 
+A rule in a `dynamic` block that is switched off opens nothing: see [same-resource blocks](#same-resource-blocks).
+
 #### What counts as the internet
 
 A source that holds more public addresses than a `/8` of IPv4, or than a `/16` of IPv6. So `0.0.0.0/0` and `::/0` count, and so do `0.0.0.0/1`, `8.0.0.0/5` and `2000::/3`: such a range does not even fix the first number of the address, and hardly any organisation has that many addresses. Up to 2.8.1, only `0.0.0.0/0` and `::/0` counted.
@@ -243,7 +245,13 @@ A value on another resource can matter as well. A route table association with `
 | `.mustHaveBlock(block)`     | The nested block is absent.  |
 | `.denyBlockPresence(block)` | The nested block is present. |
 
-A `dynamic` block whose `for_each` is unresolvable degrades to could-not-evaluate (presence unknown), never a definite verdict.
+A `dynamic` block counts if its `for_each` gives something. pluvian works out a list or a map, and a condition such as `var.access_logs ? [1] : []` where it knows the variable ([where it looks](../how-to/understand-could-not-evaluate.md#where-the-value-of-a-variable-comes-from)). If it cannot tell whether the block is there, both methods are could-not-evaluate.
+
+A block that is switched off is not there for a rule on an attribute in it either. With `default = false` for `var.access_logs`, a load balancer has no access logs, whatever the block says. So `.mustBeTrue(AwsAttribute.AccessLogsEnabled)` is a violation, and the finding says why: `no access_logs block: var.access_logs is false`. If you always switch it on, set the variable in a `terraform.tfvars` file.
+
+It is the same for a port in an `ingress`, `egress` or similar block, for a `statement` of an IAM policy document (a `binding` in a Google one), and for an `inline_policy` of a role. With `for_each = var.open ? [1] : []` and `default = false`, the block opens nothing, so the rule passes. pluvian does not see a value that a command sets (`-var`, `-var-file`, `TF_VAR_…`). If you switch such a block on that way, put the value in a `terraform.tfvars` file, so that the rule reads the block.
+
+A hardcoded secret is different. For `.denyLiteral()` and `.denyPlaintextConnectionSecret()`, one in a block that is switched off is still a violation: it is in the file.
 
 ### IAM policies
 

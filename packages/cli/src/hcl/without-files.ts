@@ -4,7 +4,7 @@
  *
  * The rules on hardcoded secrets go by the `.tf` files. Most `.tfvars` files are
  * not committed, and pluvian cannot see which are. So these rules judge a
- * resource as it is without them (`NormalizedResource.withoutFiles`). What is only
+ * resource as it is without them (`NormalizedResource.writtenInFiles`). What is only
  * there because of such a file, as an element of a `for_each`, is not known.
  */
 import type { Scope } from './normalize'

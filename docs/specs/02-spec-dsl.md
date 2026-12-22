@@ -527,7 +527,8 @@ builds the engine:
 > when the `for_each` resolves (via scope) to a concrete list/map, the
 > block is iterated into concrete ingress rules with `<iterator>.value`
 > references substituted; when it cannot be resolved, the block is "could
-> not evaluate" rather than a silent pass, as there may be none (2.5.1); (c) the standalone
+> not evaluate" rather than a silent pass, as there may be none (2.5.1), and one
+> that is known to be switched off is no block (2.11.0); (c) the standalone
 > `aws_vpc_security_group_ingress_rule` resource, treated as a decomposed
 > form of security-group ingress; and (d) **`var`/`local` resolution** —
 > a value that is a sole `${var.x}` / `${local.y}` reference is resolved

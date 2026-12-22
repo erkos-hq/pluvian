@@ -1,9 +1,11 @@
 /**
  * Why a value is not known, in words for the finding that could not be
- * evaluated. They name the references in its expression and never show the
- * text of it: that can be a secret, and the logs of CI are often public. So a
- * name in an expression is only shown if something with that name is declared,
- * or if it is `each.key`, `each.value` or `count.index`.
+ * evaluated, and why a `dynamic` block makes no block, for a violation. They name
+ * the references in an expression and never show the text of it: that can be a
+ * secret, and the logs of CI are often public. So a name in an expression is only
+ * shown if something with that name is declared, or if it is `each.key`,
+ * `each.value` or `count.index`. The one text that is shown is a condition with
+ * nothing in it but such names, signs and empty values (`sayCondition`).
  *
  * In a module, a text can be the caller's, who has other variables of the same
  * names (`isOwn`). Of such a text, only its names are said.
@@ -26,6 +28,11 @@ export const NAMES = 'pluvian:names'
  * there is a name that it did not find a wrong one.
  */
 export const ALL_READ = 'pluvian:all-read'
+
+/** Scope key: set for a folder with files that OpenTofu reads and pluvian does not
+ *  (`hasTofuFiles`), and for each module that it calls. They can give a variable or
+ *  a local another value, and a module gets its values from there. */
+export const NOT_ALL_READ = 'pluvian:not-all-read'
 
 /** What was worked out for each text of a folder: a thousand resources can share
  *  one that is long, or that names other long ones. */
@@ -187,17 +194,50 @@ function* namesIn(text: string): Generator<string> {
 
 const MAX_NAMES = 3
 
-function sayExpression(text: string, scope: Scope): string {
+/** The names in the code of a text that a reason can show, as one text. */
+function namesShown(text: string, scope: Scope): string | undefined {
   const names = new Set<string>()
   if (text.length <= MAX_TEXT)
     for (const name of namesIn(text))
       if (/^(?:each\.(?:key|value)|count\.index)$/.test(name)) names.add(name)
       else if (declares(scope, name)) names.add(name)
-  if (names.size === 0) return NOT_WORKED_OUT
+  if (names.size === 0) return undefined
   const shown = [...names].slice(0, MAX_NAMES).map(short)
   if (names.size > MAX_NAMES) shown.push(`${names.size - MAX_NAMES} more`)
   const last = shown.pop()
-  return `${NOT_WORKED_OUT}, with ${shown.length > 0 ? `${shown.join(', ')} and ` : ''}${last}`
+  return `${shown.length > 0 ? `${shown.join(', ')} and ` : ''}${last}`
+}
+
+function sayExpression(text: string, scope: Scope): string {
+  const names = namesShown(text, scope)
+  return names ? `${NOT_WORKED_OUT}, with ${names}` : NOT_WORKED_OUT
+}
+
+/** The longest condition that a reason shows as it is written. */
+const LONGEST_CONDITION = 80
+
+/** What has no secret in it: the names, the signs and the empty values. */
+const PLAIN_CODE =
+  /(?<![\w.-])(?:var|local)\.[\w-]+|(?<![\w.-])(?:null|true|false|length|0)(?![\w.-])|""|[()!=<>&|\s]/g
+
+/**
+ * That a condition is known to hold, or not to: `var.on is false`. A text or a
+ * number in it can be a secret, and so can a name that is not declared. Then only
+ * the other names are said.
+ */
+export function sayCondition(
+  code: string,
+  answer: boolean,
+  scope: Scope,
+): string {
+  const isShort = code.length <= LONGEST_CONDITION
+  if (isShort && code.replace(PLAIN_CODE, '') === '') {
+    const names = [...code.matchAll(ANY_NAME)].map(([, name = '']) => name)
+    if (names.every((name) => declares(scope, name)))
+      return `${code.replace(/\s+/g, ' ')} is ${answer}`
+  }
+  const names = namesShown(`\${${code}}`, scope)
+  return `its condition${names ? ` on ${names}` : ''} is ${answer}`
 }
 
 /** A longer row of locals is not followed to its end: many values can share it. */

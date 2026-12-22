@@ -124,6 +124,15 @@ describe('the committed corpus', () => {
     expect(hollow.map((c) => c.id)).toEqual([])
   })
 
+  // The parser runs out of stack on it, and may then never finish the next text.
+  it('has a text that is nested too deep for the parser at the end', () => {
+    const deep = corpus.cases.filter((c) =>
+      Object.values(c.files).some((text) => /[([{]{1000}/.test(text)),
+    )
+    expect(deep).toHaveLength(1)
+    expect(corpus.cases.at(-1)).toBe(deep[0])
+  })
+
   // Specs are TypeScript that CI executes. A tripwire for review, not a sandbox.
   it('has specs that only declare rules', () => {
     for (const [id, spec] of Object.entries(corpus.specs)) {

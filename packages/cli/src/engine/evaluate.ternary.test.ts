@@ -160,10 +160,12 @@ describe('evaluate — conservative ternary eval (#16)', () => {
       yes: [{ default: 'true' }],
       no: [{ default: 'false' }],
       zero: [{ default: '0' }],
+      given: [{ default: '${var.no}' }],
     }
     const LOCALS = [
       {
         aText: '${var.no}',
+        given: '${var.given}',
         both: '${var.env != "dev" && var.env != "test"}',
         chosen: '${var.off && var.on ? false : true}',
         alias: '${local.both}',
@@ -198,6 +200,9 @@ describe('evaluate — conservative ternary eval (#16)', () => {
       ['var.env == "dev" || var.env == "prod"', true],
       ['var.env == "dev" || var.env == "test"', false],
       ['var.env == "a && b" || var.on', true],
+      // A number by its `type`.
+      ['(var.three == 3)', true],
+      ['local.converted', true],
       ['var.on&&var.n==3', true],
       ['!var.on', false],
       ['!var.off && var.on', true],
@@ -260,13 +265,11 @@ describe('evaluate — conservative ternary eval (#16)', () => {
       '!var.on == var.off',
       'var.on /* && var.off',
       'var.n > 2',
-      // The `type` of a variable, or the other branch of a conditional, makes
-      // `3` and `"3"` one value.
+      // The other branch of a conditional can make `3` and `"3"` one value.
       'var.n == "3" && var.on',
       '!(var.n != "3")',
       'var.off || var.on == "true"',
-      '(var.three == 3)',
-      'local.converted',
+      '(var.three == "3")',
       'var.on == var.on',
       'local.chosen',
       'local.self',
@@ -289,9 +292,17 @@ describe('evaluate — conservative ternary eval (#16)', () => {
           condition,
           expected,
         ])
-      // In a module, `var.no` can be what its caller wrote.
-      for (const condition of ['var.no', 'local.aText', '!var.zero'])
-        expect([condition, held(condition)]).toEqual([condition, 'unknown'])
+      // In a module too, but not a text with an expression that its caller wrote:
+      // `var.no` is another variable there.
+      for (const [condition, expected] of [
+        ['var.yes', true],
+        ['local.aText', false],
+        ['!var.zero', true],
+        ['var.given', 'unknown'],
+        ['local.given', 'unknown'],
+        ['!var.given', 'unknown'],
+      ] as const)
+        expect([condition, held(condition)]).toEqual([condition, expected])
     })
   })
 
