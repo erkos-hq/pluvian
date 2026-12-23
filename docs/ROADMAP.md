@@ -6,7 +6,7 @@
 
 ## Status at a glance
 
-*(refreshed 2026-12-21 — 2.10.0)*
+*(refreshed 2026-12-23 — 2.11.0)*
 
 *Some open items below are marked **2.6.0**: that was the plan for the version that
 evaluates `count` and `for_each`. It did not ship as 2.6.0 and has no number yet.*
@@ -15,12 +15,12 @@ evaluates `count` and `for_each`. It did not ship as 2.6.0 and has no number yet
 `cisGcp`, `pciDss`, `soc2`, `nist80053`, `dataProtection`) · **~1,100
 resource/data types** (1,106 measured 2026-12-04; the "~3,200" printed here
 until then was wrong — the README and resource index now generate it)
-recognized across AWS, Azure, and GCP · **6,090 unit + 1,024 integration
-tests** · **dogfood, measured 2026-12-21 on 2.10.0** (`coreSecurity` + the
+recognized across AWS, Azure, and GCP · **6,800 unit + 1,035 integration
+tests** · **dogfood, measured 2026-12-23 on 2.11.0** (`coreSecurity` + the
 cloud's CIS preset): 453 violations on 26 public Terraform repos pinned to a
 commit (344 roots), the same ones as on 2.5.0 (classified 2026-12-08) but for
 two — 256 real, 192 on resources the root never creates, 3 debatable, 2 false
-positives; 2,364 could-not-evaluate (2,305 on 2.9.2, 2,866 on 2.5.0)
+positives; 2,364 could-not-evaluate (the same as on 2.10.0; 2,866 on 2.5.0)
 (the "0 false positives across 35+ repos" printed here until then was not
 reproducible: DECISIONS 2026-12-03 and 2026-12-08) · 3 output formats
 (terminal, JSON, SARIF 2.1.0) · a working **graph layer** for multi-hop
