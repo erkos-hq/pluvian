@@ -162,6 +162,11 @@ of a typed attribute (the table `LINKS`) is read as an expression
   `each.value` are no such name (`NO_THING`): they are not one thing that both have.
 - **`each.value` is the resource that `for_each` names**, if it names one and
   nothing more. It is written so right after parsing (`hcl/references.ts`).
+- **A block that may not be there** (2.11.0). Each value is read with the outermost
+  block round it that may not be there (`maybe` on `Held`, `engine/values.ts`). What it
+  names for certain is then an edge that there may be, and the finding names the block.
+  The same reference in a block that is there is certain. For `denyIfReachableAttr`, a
+  value that it looks for in such a block is one that is not known.
 - **What the call of a module gives** (`given` on a value) has the names of a module
   that called this one, and does not say of which. So its edges are ones that there
   may be: to the resource of that name here, and in each caller. A reference that
@@ -389,7 +394,7 @@ function evalDenyIfReachable(c, r, ctx): ConditionOutcome {
   if (result.reachable)
     return { kind: 'violation', detail: `reachable to ${c.targetType}` }
   if (result.conditional)
-    return { kind: 'cannotEvaluate', reason: `path to ${c.targetType} is partially unresolvable` }
+    return { kind: 'cannotEvaluate', reason: `whether there is a path to ${c.targetType} is not known` }
   return { kind: 'pass' }
 }
 ```

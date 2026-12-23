@@ -948,7 +948,7 @@ resource "aws_iam_role_policy" "q" { role = var.u ? "a" : null }`)
       'resource "aws_iam_role_policy" "p" { role = var.u ? "a" : null }\n'
     const q = 'resource "aws_iam_role_policy" "q" { role = var.u }\n'
     expect(await reasonFor(p + q)).toBe(
-      'a resource of type aws_iam_role_policy may name this one in its role, in a value that pluvian does not work out',
+      'a resource of type aws_iam_role_policy may name this one in its role — cannot tell for certain',
     )
     expect(await reasonFor(q)).toBe(
       'literal-name association via role is matched only by aws_iam_role_policy in another module instance or root — cannot tell whether it names this resource',

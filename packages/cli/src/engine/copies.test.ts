@@ -70,6 +70,7 @@ describe('mustBeFalse on an attribute a copy can take from its source', () => {
   it.each([
     ['one that may be a clone', [], ['clone']],
     ['a clone with another block unknown', ['clone'], ['settings.backup']],
+    ['a clone with a second settings block unknown', ['clone'], ['settings']],
   ])(
     'flags %s, with an ip_configuration that leaves it out',
     (_, blocks, conditionalBlocks) => {

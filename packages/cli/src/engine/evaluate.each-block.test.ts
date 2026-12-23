@@ -15,6 +15,7 @@ import {
   AwsResource,
   AzureAttribute,
   AzureResource,
+  Block,
   GcpAttribute,
   GcpResource,
   Port,
@@ -71,6 +72,7 @@ async function says(
 }
 
 const VARIABLES = `
+variable "none" {}
 variable "on" { default = true }
 variable "unknown" {}
 variable "secret" {}
@@ -369,6 +371,123 @@ describe('a list in each block', () => {
     expect(await verdict(asked, ...blocks)).toBe(is)
   })
 
+  /** One that may not be there. */
+  const maybe = (actions: string) =>
+    dynamic('permissions', MAYBE, `actions = ${actions}`)
+
+  it.each<[string, Verdict, string[]]>([
+    ['the only one, has it', 'unknown', [maybe('["*"]')]],
+    ['the 1st has it', 'unknown', [maybe('["*"]'), permissions('["r"]')]],
+    ['the 2nd has it', 'unknown', [permissions('["r"]'), maybe('["*"]')]],
+    ['another has it', 'violation', [permissions('["*"]'), maybe('["r"]')]],
+    ['both have it', 'violation', [maybe('["*"]'), permissions('["*"]')]],
+    ['no one has it', 'pass', [permissions('["r"]'), maybe('["w"]')]],
+    ['it is not known', 'unknown', [permissions('["r"]'), maybe('var.none')]],
+  ])('may not be there, for listContains: %s, %s', async (_, is, blocks) => {
+    const asked = role().listContains(AzureAttribute.RoleActions, '*')
+    expect(await verdict(asked, ...blocks)).toBe(is)
+  })
+
+  it.each<[string, Verdict, string[]]>([
+    ['the only one, has all', 'unknown', [maybe('["r", "w"]')]],
+    ['it has the rest', 'unknown', [permissions('["r"]'), maybe('["w"]')]],
+    ['another has all', 'pass', [maybe('["r"]'), permissions('["w", "r"]')]],
+    ['one is in none', 'violation', [permissions('["r"]'), maybe('["r"]')]],
+    ['it is not known', 'unknown', [permissions('["r"]'), maybe('var.none')]],
+    [
+      'it is not known, and another has all',
+      'pass',
+      [permissions('["r", "w"]'), maybe('var.none')],
+    ],
+  ])('may not be there, for listMustInclude: %s, %s', async (_, is, blocks) => {
+    const asked = role().listMustInclude(AzureAttribute.RoleActions, 'r', 'w')
+    expect(await verdict(asked, ...blocks)).toBe(is)
+  })
+
+  it('is named by the values that are not there for sure', async () => {
+    const said = async (asked: RuleBuilder, ...blocks: string[]) => {
+      const tf = resource('azurerm_role_definition', blocks.join(''))
+      const { violations, couldNotEvaluate } = await reportOf(tf, asked)
+      const { reason, detail } = { ...violations[0], ...couldNotEvaluate[0] }
+      return reason ? `${reason}: ${detail}` : detail
+    }
+    const deny = role().listContains(AzureAttribute.RoleActions, '*')
+    const must = role().listMustInclude(AzureAttribute.RoleActions, 'r', 'w')
+    const other = (actions: string) =>
+      dynamic('permissions', 'var.none', `actions = ${actions}`)
+    const notKnown = 'permissions.actions has an unresolved element'
+    const maybeNot =
+      'permissions block is a dynamic block with an unresolvable for_each — presence unknown'
+    const why = 'an expression that pluvian does not work out, with var.unknown'
+    const none = 'var.none has no value in the project'
+    // Only the block that has it, and that is asked for.
+    expect(await said(deny, maybe('["*"]'), other('["r"]'))).toBe(
+      `${maybeNot}: ${why}`,
+    )
+    expect(
+      await said(must, permissions('["r"]'), maybe('["w"]'), other('["r"]')),
+    ).toBe(`${maybeNot}: ${why}`)
+    // What no block has is missing, not what one may have.
+    expect(await said(must, maybe('["r"]'))).toBe(
+      'permissions.actions must include w',
+    )
+    // A value that is not known comes first: it can be anything.
+    for (const asked of [deny, must])
+      expect(
+        await said(asked, maybe('["*", "r", "w"]'), other('[var.none]')),
+      ).toBe(`${notKnown}: ${none}`)
+    expect(await said(deny, permissions('var.none'))).toBe(
+      `permissions.actions is an unresolved reference: ${none}`,
+    )
+    expect(await said(deny, permissions('["r", var.none]'))).toBe(
+      `${notKnown}: ${none}`,
+    )
+  })
+
+  it('is not one that is an item of a list', async () => {
+    const asked = role().listContains(AzureAttribute.RoleActions, '*')
+    expect(await verdict(asked, permissions('[tolist(["*"])]'))).toBe('pass')
+  })
+
+  it('may be in an item that is a reference', async () => {
+    const deny = cluster().listContains('one.names' as never, 'b')
+    const must = cluster().listMustInclude('one.names' as never, 'b')
+    const asks = (asked: RuleBuilder, names: string) =>
+      says(
+        resource('aws_ecs_cluster', `one = [{ names = ${names} }, var.none]`),
+        asked,
+      )
+    expect(await asks(deny, '["a"]')).toBe('unknown')
+    expect(await asks(deny, '["b"]')).toBe('violation')
+    expect(await asks(must, '["a"]')).toBe('unknown')
+    expect(await asks(must, '["b"]')).toBe('pass')
+  })
+
+  it('can be one value in each block, also in one alone', async () => {
+    const value = (v: string) => written('setting', `value = ${v}`)
+    const settings = (asked: RuleBuilder, ...blocks: string[]) =>
+      says(resource('aws_ecs_cluster', blocks.join('')), asked)
+    const must = cluster().listMustInclude(AwsAttribute.EcsSettingValue, 'on')
+    const deny = cluster().listContains(AwsAttribute.EcsSettingValue, 'on')
+    expect(await settings(must, value('"on"'))).toBe('pass')
+    expect(await settings(must, value('"on"'), value('"off"'))).toBe('pass')
+    expect(await settings(must, value('"off"'))).toBe('violation')
+    expect(await settings(deny, value('"on"'))).toBe('violation')
+    expect(await settings(deny, value('"on"'), value('"off"'))).toBe(
+      'violation',
+    )
+    expect(await settings(deny, value('"off"'))).toBe('pass')
+    // At the top too.
+    const name = 'name = "on"\n'
+    const has = cluster().listContains('name' as never, 'on')
+    const includes = cluster().listMustInclude('name' as never, 'on')
+    for (const blocks of [[], [value('1'), value('2')]]) {
+      expect(await settings(has, name, ...blocks)).toBe('violation')
+      expect(await settings(includes, name, ...blocks)).toBe('pass')
+      expect(await settings(includes, ...blocks)).toBe('violation')
+    }
+  })
+
   it('counts together with the others for listMustInclude', async () => {
     const asked = role().listMustInclude(AzureAttribute.RoleActions, 'r', 'w')
     const r = permissions('["r"]')
@@ -495,6 +614,21 @@ resource "aws_instance" "i" {
     .resource(AwsResource.Instance)
     .denyIfReachable(AwsResource.InternetGateway)
   const IGW = 'aws_internet_gateway.g.id'
+  /** A database subnet group in a public subnet, and a security group in use. */
+  const PUBLIC_GROUP = `${NET}
+resource "aws_route_table" "a" {
+  route {
+    gateway_id = ${IGW}
+  }
+}
+resource "aws_db_subnet_group" "n" {
+  subnet_ids = [aws_subnet.s.id]
+}
+resource "aws_security_group" "s" {}
+resource "aws_instance" "m" {
+  vpc_security_group_ids = [aws_security_group.s.id]
+}
+`
   const OTHER = 'aws_vpc_peering_connection.p.id'
   const each = (forEach: string) =>
     dynamic('route', forEach, 'gateway_id = route.value')
@@ -516,6 +650,20 @@ resource "aws_instance" "i" {
     expect(await verdict(each(`[${OTHER}, ${OTHER}]`))).toBe('pass')
   })
 
+  it('may not be there, and then the way over it may not be', async () => {
+    const maybe = (to: string) => dynamic('route', MAYBE, `gateway_id = ${to}`)
+    const sure = (to: string) => written('route', `gateway_id = ${to}`)
+    expect(await verdict(maybe(IGW))).toBe('unknown')
+    expect(await verdict(sure(OTHER), maybe(IGW))).toBe('unknown')
+    expect(await verdict(maybe(IGW), sure(IGW))).toBe('violation')
+    expect(await verdict(maybe(IGW), each(`[${IGW}]`))).toBe('violation')
+    expect(await verdict(maybe(OTHER))).toBe('pass')
+    const tf = NET + resource('aws_route_table', maybe(IGW))
+    expect((await reportOf(tf, asked)).couldNotEvaluate[0]?.reason).toBe(
+      'whether there is a path to aws_internet_gateway is not known',
+    )
+  })
+
   it('is asked for by denyIfReachableAttr', async () => {
     const encrypted = rule()
       .resource(AwsResource.LaunchTemplate)
@@ -535,6 +683,459 @@ resource "aws_instance" "i" {
     expect(await says2(d('["enabled", var.unknown]'))).toBe('unknown')
     expect(await says2(d('[var.unknown, "disabled"]'))).toBe('violation')
     expect(await says2(d('["enabled", "enabled"]'))).toBe('pass')
+    const maybe = (value: string) =>
+      dynamic('setting', MAYBE, `value = "${value}"`)
+    expect(await says2(maybe('disabled'))).toBe('unknown')
+    expect(await says2(maybe('disabled') + d('["enabled"]'))).toBe('unknown')
+    expect(await says2(maybe('disabled') + d('["disabled"]'))).toBe('violation')
+    expect(await says2(maybe('enabled'))).toBe('pass')
+    // The block that has it is the one that is named.
+    const other = dynamic('setting', 'var.none', 'value = "enabled"')
+    const tf = named(other + maybe('disabled'))
+    const [found] = (await reportOf(tf, encrypted)).couldNotEvaluate
+    expect(found?.reason).toBe(
+      'whether there is a path to a aws_ecs_cluster with setting.value in [disabled] is not known',
+    )
+    expect(found?.detail).toBe(
+      'whether aws_ecs_cluster.a has this setting block is not known: an expression that pluvian does not work out, with var.unknown',
+    )
+  })
+
+  it('may not be there, and then the use of another resource may not be', async () => {
+    const encrypted = rule()
+      .resource(AwsResource.LaunchTemplate)
+      .denyIfReachableAttr(
+        AwsResource.EcsCluster,
+        AwsAttribute.EcsSettingValue,
+        'disabled',
+      )
+    const uses = (blocks: string) =>
+      reportOf(
+        resource('aws_ecs_cluster', written('setting', 'value = "disabled"')) +
+          resource('aws_launch_template', blocks),
+        encrypted,
+      )
+    const names = 'text = "x-${aws_ecs_cluster.a.id}"'
+    const chosen = 'text = var.none ? aws_ecs_cluster.a.id : "z"'
+    expect(
+      (await uses(dynamic('one', MAYBE, chosen))).couldNotEvaluate,
+    ).toHaveLength(1)
+    expect((await uses(written('one', names))).violations).toHaveLength(1)
+    const item = 'two = [{ x = 1 }, aws_ecs_cluster.a]'
+    expect((await uses(written('one', item))).violations).toHaveLength(1)
+    expect((await uses(dynamic('one', MAYBE, item))).violations).toEqual([])
+    const { violations, couldNotEvaluate } = await uses(
+      dynamic('one', MAYBE, names),
+    )
+    expect(violations).toEqual([])
+    expect(couldNotEvaluate[0]?.detail).toBe(
+      'whether aws_launch_template.a has this one block is not known: an expression that pluvian does not work out, with var.unknown',
+    )
+  })
+
+  it('is no less certain at the top, beside a block that may not be there', async () => {
+    const asks = (type: AwsResource, body: string, asked: RuleBuilder) =>
+      says(`${PUBLIC_GROUP}${resource(type, body)}`, asked)
+    const group = 'db_subnet_group_name = aws_db_subnet_group.n.name\n'
+    const db = rule()
+      .resource(AwsResource.DbInstance)
+      .denyIfReachable(AwsResource.InternetGateway)
+    const lb = rule()
+      .resource(AwsResource.Lb)
+      .denyIfSharedWith(AwsResource.SecurityGroup, AwsResource.Instance)
+    const groups = 'security_groups = [aws_security_group.s.id]\n'
+    for (const blocks of [
+      dynamic('one', MAYBE, 'x = 1'),
+      written('one', 'x = 1') + written('one', 'x = 2'),
+    ]) {
+      expect(await asks(AwsResource.DbInstance, group + blocks, db)).toBe(
+        'violation',
+      )
+      expect(await asks(AwsResource.Lb, groups + blocks, lb)).toBe('violation')
+    }
+  })
+
+  it.each([
+    ['a route that a condition chooses', `var.none ? ${IGW} : null`],
+    ['a route of which nothing is known', 'var.none'],
+  ])('may be %s, in a block that may not be there', async (_, to) => {
+    expect(await verdict(dynamic('route', MAYBE, `gateway_id = ${to}`))).toBe(
+      'unknown',
+    )
+  })
+
+  it('is one of two at most, also in a block that may not be there', async () => {
+    const tf = (subnet: string) => `${NET}
+      ${resource('aws_route_table', written('route', `gateway_id = ${IGW}`))}
+      resource "aws_subnet" "private" {}
+      resource "aws_instance" "db" {
+        subnet_id = aws_subnet.private.id
+      }
+      ${resource('aws_instance', dynamic('network_interfaces', MAYBE, `subnet_id = ${subnet}`))}`
+    const reached = async (subnet: string) => {
+      const { violations, couldNotEvaluate } = await reportOf(tf(subnet), asked)
+      const of = (found: readonly { resource: string }[]) =>
+        found.map((f) => f.resource)
+      return [of(violations), of(couldNotEvaluate)]
+    }
+    const [i, a] = ['aws_instance.i', 'aws_instance.a']
+    expect(await reached('aws_subnet.s.id')).toEqual([[i], [a]])
+    // In the one or in the other: no way from the private one to the public one.
+    expect(
+      await reached('var.none ? aws_subnet.private.id : aws_subnet.s.id'),
+    ).toEqual([[i], [a]])
+  })
+
+  it('may be the name of a group, in a block that may not be there', async () => {
+    const reach = rule()
+      .resource(AwsResource.DbInstance)
+      .denyIfReachable(AwsResource.InternetGateway)
+    const of = (blocks: string) =>
+      reportOf(
+        `${NET}${resource('aws_route_table', written('route', `gateway_id = ${IGW}`))}
+        resource "aws_db_subnet_group" "n" {
+          name       = "main"
+          subnet_ids = [aws_subnet.s.id]
+        }
+        ${resource('aws_db_instance', blocks)}`,
+        reach,
+      )
+    const names = 'db_subnet_group_name = "main"'
+    expect((await of(written('one', names))).violations).toHaveLength(1)
+    const { violations, couldNotEvaluate } = await of(
+      dynamic('one', MAYBE, names),
+    )
+    expect(violations).toEqual([])
+    expect(couldNotEvaluate[0]?.detail).toContain(
+      'whether aws_db_instance.a has this one block is not known: ',
+    )
+  })
+
+  it('may not be shared, for denyIfSharedWith', async () => {
+    const db = rule()
+      .resource(AwsResource.DbInstance)
+      .denyIfSharedWith(AwsResource.SecurityGroup, AwsResource.EcsService)
+    const service = (blocks: string) =>
+      `resource "aws_security_group" "s" {}
+      resource "aws_db_instance" "d" {
+        vpc_security_group_ids = [aws_security_group.s.id]
+      }
+      ${resource('aws_ecs_service', blocks)}`
+    const has = 'security_groups = [aws_security_group.s.id]'
+    const sure = written('network_configuration', has)
+    const maybe = dynamic('network_configuration', MAYBE, has)
+    expect(await says(service(sure), db)).toBe('violation')
+    expect(await says(service(maybe), db)).toBe('unknown')
+    expect(await says(service(maybe + sure), db)).toBe('violation')
+    expect(await says(service(''), db)).toBe('pass')
+    const [found] = (await reportOf(service(maybe), db)).couldNotEvaluate
+    expect(found?.reason).toBe(
+      'whether it shares a aws_security_group with a aws_ecs_service is not known',
+    )
+    const NET_CONFIG = 'network_configuration'
+    const said = async (blocks: string) => {
+      const { violations, couldNotEvaluate } = await reportOf(
+        service(blocks),
+        db,
+      )
+      return (violations[0] ?? couldNotEvaluate[0])?.detail
+    }
+    const isMaybe = (block: string, name: string) =>
+      `whether aws_ecs_service.a has this ${block} block is not known: ` +
+      (name === 'unknown'
+        ? 'an expression that pluvian does not work out, with var.unknown'
+        : `var.${name} has no value in the project`)
+    const inner = dynamic(NET_CONFIG, 'var.none', has)
+    // The outermost one that may not be there is named.
+    expect(await said(dynamic('one', MAYBE, inner))).toBe(
+      isMaybe('one', 'unknown'),
+    )
+    expect(await said(dynamic('one', MAYBE, sure))).toBe(
+      isMaybe('one', 'unknown'),
+    )
+    expect(await said(written('one', inner))).toBe(
+      isMaybe(`one.${NET_CONFIG}`, 'none'),
+    )
+    expect(
+      await said(written('one', sure) + dynamic('two', MAYBE, '')),
+    ).toContain(`(one.${NET_CONFIG}.security_groups)`)
+    // An item of a list of blocks that is not worked out.
+    const item = `${NET_CONFIG} = [{ x = 1 }, merge({ ${has} }, var.none)]`
+    expect(await said(item)).toContain(`${NET_CONFIG} of aws_ecs_service.a: `)
+  })
+
+  it('may be no association', async () => {
+    const key = () => rule().resource(AwsResource.KmsKey)
+    const via = [AwsResource.EcsCluster, AwsAttribute.EcsSettingValue] as const
+    const must = key().mustHaveAssociated(...via)
+    const deny = key().denyIfAssociated(...via)
+    const of = (blocks: string) =>
+      `resource "aws_kms_key" "k" {}\n${resource('aws_ecs_cluster', blocks)}`
+    const maybe = dynamic('setting', MAYBE, 'value = aws_kms_key.k.id')
+    const sure = written('setting', 'value = aws_kms_key.k.id')
+    const other = written('setting', 'value = "x"')
+    for (const [blocks, ifMust, ifDeny] of [
+      [sure, 'pass', 'violation'],
+      [maybe, 'unknown', 'unknown'],
+      [maybe + other, 'unknown', 'unknown'],
+      [maybe + sure, 'pass', 'violation'],
+      [other, 'violation', 'pass'],
+    ] as const) {
+      expect(await says(of(blocks), must)).toBe(ifMust)
+      expect(await says(of(blocks), deny)).toBe(ifDeny)
+    }
+    const why =
+      'is not known: an expression that pluvian does not work out, with var.unknown'
+    const detail = async (blocks: string, asked = must) =>
+      (await reportOf(of(blocks), asked)).couldNotEvaluate[0]?.detail
+    expect(await detail(maybe)).toBe(
+      `whether aws_ecs_cluster.a has this setting block ${why}`,
+    )
+    // By its name, and in a block in one that may not be there.
+    const label = dynamic('setting', MAYBE, 'value = "k"')
+    expect(await detail(label)).toBe(
+      `whether aws_ecs_cluster.a has this setting block ${why}`,
+    )
+    expect(
+      await says(of(label + written('setting', 'value = "k"')), must),
+    ).toBe('pass')
+    const inTwo = key().mustHaveAssociated(
+      AwsResource.EcsCluster,
+      'one.two.value' as never,
+    )
+    const two = (forEach: string) =>
+      dynamic('two', forEach, 'value = aws_kms_key.k.id')
+    expect(await detail(dynamic('one', MAYBE, two('var.none')), inTwo)).toBe(
+      `whether aws_ecs_cluster.a has this one block ${why}`,
+    )
+    expect(await detail(written('one', two(MAYBE)), inTwo)).toBe(
+      `whether aws_ecs_cluster.a has this one.two block ${why}`,
+    )
+    const item =
+      'setting = [{ value = "x" }, merge({ value = aws_kms_key.k.id }, {})]'
+    expect(await says(of(item), must)).toBe('unknown')
+    // Not certain, whether the block is there or not.
+    for (const value of [
+      'var.none ? aws_kms_key.k.id : null',
+      'var.none ? "k" : "z"',
+      'var.none',
+    ])
+      for (const asked of [must, deny]) {
+        const tf = of(dynamic('setting', MAYBE, `value = ${value}`))
+        expect([value, await says(tf, asked)]).toEqual([value, 'unknown'])
+      }
+    // It names the resource, but not in which attribute.
+    const elsewhere = '{ other = aws_kms_key.k.id }'
+    for (const named of [
+      'aws_kms_key.k',
+      `var.unknown ? ${elsewhere} : ${elsewhere}`,
+      'var.unknown ? { value = aws_kms_key.k.id } : { value = "x" }',
+    ])
+      for (const asked of [must, deny]) {
+        const tf = of(`setting = [{ value = "x" }, ${named}]`)
+        expect([named, await says(tf, asked)]).toEqual([named, 'unknown'])
+      }
+  })
+
+  it('may be given by the call of a module, in a block that may not be there', async () => {
+    const given = (block: string) => ({
+      'm/main.tf': `variable "unknown" {}\nvariable "id" {}\n${resource('aws_ecs_cluster', block)}`,
+    })
+    const tf = (id: string) =>
+      `${resource('aws_kms_key', 'enable_key_rotation = false')}module "m" {\n  source = "./m"\n  id = ${id}\n}\n`
+    const key = () => rule().resource(AwsResource.KmsKey)
+    const via = [AwsResource.EcsCluster, AwsAttribute.EcsSettingValue] as const
+    const value = given(dynamic('setting', MAYBE, 'value = var.id'))
+    for (const asked of [
+      key().mustHaveAssociated(...via),
+      key().denyIfAssociated(...via),
+    ])
+      expect(await says(tf('aws_kms_key.a.id'), asked, value)).toBe('unknown')
+    const uses = cluster().denyIfReachableAttr(
+      AwsResource.KmsKey,
+      AwsAttribute.EnableKeyRotation,
+      'false',
+    )
+    const text = given(dynamic('one', MAYBE, 'text = var.id'))
+    expect(await says(tf('aws_kms_key.a.id'), uses, text)).toBe('unknown')
+    expect(await says(tf('"x"'), uses, text)).toBe('pass')
+  })
+
+  describe('may be given whole by the call of a module: not one of this module', () => {
+    const thing = `resource "aws_security_group" "s" {}
+      resource "aws_kms_key" "s" {
+        enable_key_rotation = `
+    const report = (extra: string, block: string, asked: RuleBuilder) =>
+      reportOf(
+        `${thing}true\n}\nmodule "m" {\n  source = "./m"\n  extra  = ${extra}\n}\n`,
+        asked,
+        {
+          'm/main.tf': `variable "extra" {}
+            variable "own" {}
+            ${thing}false\n}
+            resource "aws_db_instance" "d" {
+              vpc_security_group_ids = [aws_security_group.s.id]
+            }
+            ${resource('aws_ecs_cluster', block)}`,
+        },
+      )
+    const shared = rule()
+      .resource(AwsResource.DbInstance)
+      .denyIfSharedWith(AwsResource.SecurityGroup, AwsResource.EcsCluster)
+    const rotates = cluster().denyIfReachableAttr(
+      AwsResource.KmsKey,
+      AwsAttribute.EnableKeyRotation,
+      'false',
+    )
+    const key = () => rule().resource(AwsResource.KmsKey)
+    const must = (via: string) =>
+      key().mustHaveAssociated(AwsResource.EcsCluster, via as never)
+    const deny = key().denyIfAssociated(
+      AwsResource.EcsCluster,
+      'one.v' as never,
+    )
+    const isSet = cluster().mustBeSet('one.v' as never)
+    const KEY = 'aws_kms_key.s'
+    const either = `var.unknown ? { v = ${KEY}.id } : { v = ${KEY}.id }`
+    const given = 'one = [{ x = 1 }, var.extra]'
+    const maybe = (content: string) =>
+      dynamic('two', 'var.own ? [1] : []', content)
+
+    // The key of the root and that of the module are two.
+    it.each<[string, RuleBuilder, string, string, number]>([
+      ['a shared group', shared, 'aws_security_group.s', given, 1],
+      ['a key in use', rotates, KEY, given, 1],
+      ['an association that must be', must('one.v'), either, given, 2],
+      ['an association that must not be', deny, either, given, 2],
+      [
+        'between others',
+        rotates,
+        KEY,
+        'one = [{ x = 1 }, var.extra, var.own]',
+        1,
+      ],
+      ['in a block', rotates, KEY, written('two', given), 1],
+      ['in one that may not be there', must('two.one.v'), KEY, maybe(given), 2],
+      ['for mustBeSet', isSet, KEY, 'one = [{ v = "a" }, var.extra]', 1],
+    ])('%s', async (_, asked, extra, block, unknown) => {
+      const { violations, couldNotEvaluate } = await report(extra, block, asked)
+      expect([violations.length, couldNotEvaluate.length]).toEqual([0, unknown])
+    })
+
+    it('beside one that the module names itself, which counts', async () => {
+      const block = `one = [{ x = 1 }, ${KEY}, var.extra]`
+      expect((await report(KEY, block, rotates)).violations).toHaveLength(1)
+    })
+  })
+
+  it('may name one of another module, in a block that may not be there', async () => {
+    const asked = rule()
+      .resource(AwsResource.KmsKey)
+      .mustHaveAssociated(AwsResource.EcsCluster, AwsAttribute.EcsSettingValue)
+    const of = (block: string) =>
+      says(
+        'resource "aws_kms_key" "k" {}\nmodule "m" {\n  source = "./m"\n}\n',
+        asked,
+        {
+          'm/main.tf': `variable "unknown" {}\n${resource('aws_ecs_cluster', block)}`,
+        },
+      )
+    expect(await of(dynamic('setting', MAYBE, 'value = "k"'))).toBe('unknown')
+    expect(await of(dynamic('setting', MAYBE, 'value = "x"'))).toBe('violation')
+  })
+})
+
+describe('whether a block in a block is there', () => {
+  const instance = () => rule().resource(GcpResource.ComputeInstance)
+  const deny = instance().denyBlockPresence(Block.NetworkInterfaceAccessConfig)
+  const must = instance().mustHaveBlock(Block.NetworkInterfaceAccessConfig)
+  const NIC = 'network_interface'
+  const access = written('access_config', '')
+  const maybeAccess = dynamic('access_config', MAYBE, '')
+
+  it.each<[string, Verdict, Verdict, string]>([
+    ['in one that is', 'violation', 'pass', written(NIC, access)],
+    ['in one that may be', 'unknown', 'unknown', dynamic(NIC, MAYBE, access)],
+    ['in one that is made', 'violation', 'pass', dynamic(NIC, '[1]', access)],
+    ['in none', 'pass', 'violation', dynamic(NIC, MAYBE, 'network = "n"')],
+    [
+      'in the 1st of two, where it may be',
+      'unknown',
+      'unknown',
+      written(NIC, maybeAccess) + written(NIC, 'network = "n"'),
+    ],
+    [
+      'in the 2nd of two, where it may be',
+      'unknown',
+      'unknown',
+      written(NIC, 'network = "n"') + written(NIC, maybeAccess),
+    ],
+    [
+      'in one that is, and in one that may be',
+      'violation',
+      'pass',
+      dynamic(NIC, MAYBE, access) + written(NIC, access),
+    ],
+    [
+      'made in one that may be',
+      'unknown',
+      'unknown',
+      dynamic(NIC, MAYBE, dynamic('access_config', '[1]', '')),
+    ],
+    [
+      'in an item that is a reference',
+      'unknown',
+      'unknown',
+      `${NIC} = [{ network = "n" }, var.unknown]`,
+    ],
+    [
+      'in one that is, beside an item that is a reference',
+      'violation',
+      'pass',
+      `${NIC} = [{ access_config = [{}] }, var.unknown]`,
+    ],
+  ])('%s', async (_, ifDeny, ifMust, blocks) => {
+    const tf = resource('google_compute_instance', blocks)
+    expect(await says(tf, deny)).toBe(ifDeny)
+    expect(await says(tf, must)).toBe(ifMust)
+  })
+
+  it('and says which block may not be, and why', async () => {
+    const tf = resource('google_compute_instance', dynamic(NIC, MAYBE, access))
+    for (const asked of [deny, must]) {
+      const [found] = (await reportOf(tf, asked)).couldNotEvaluate
+      expect(found?.reason).toContain('network_interface block is a dynamic')
+      expect(found?.detail).toContain('var.unknown')
+    }
+    const inner = resource(
+      'google_compute_instance',
+      written(NIC, maybeAccess) + `${written(NIC, '')}`,
+    )
+    const [found] = (await reportOf(inner, deny)).couldNotEvaluate
+    expect(found?.reason).toMatch(
+      /^network_interface\.access_config block is a/,
+    )
+    const item = resource(
+      'google_compute_instance',
+      `${NIC} = [{ network = "n" }, var.unknown]`,
+    )
+    const [open] = (await reportOf(item, deny)).couldNotEvaluate
+    expect(open).toMatchObject({
+      reason:
+        'whether there is a network_interface.access_config block is not known',
+      detail: 'var.unknown has no value in the project',
+    })
+  })
+
+  it.each([
+    ['made', dynamic('two', '[1]', written('three', ''))],
+    ['written', written('two', written('three', ''))],
+  ])('and one that is %s in one that may be may not be', async (_, two) => {
+    const asked = cluster().denyBlockPresence('one.two.three' as never)
+    const inside = (one: string) =>
+      says(resource('aws_ecs_cluster', one), asked)
+    expect(await inside(dynamic('one', MAYBE, two))).toBe('unknown')
+    expect(await inside(written('one', two))).toBe('violation')
   })
 })
 

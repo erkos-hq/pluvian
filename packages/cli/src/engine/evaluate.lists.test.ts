@@ -72,7 +72,10 @@ describe('evaluate (listContains)', () => {
 
   it('could-not-evaluate when the list is unresolved', () => {
     const r = eks({ 'vpc_config.public_access_cidrs': { kind: 'unresolved' } })
-    expect(evaluate([noPublicCidr], [r]).couldNotEvaluate).toHaveLength(1)
+    const { couldNotEvaluate } = evaluate([noPublicCidr], [r])
+    expect(couldNotEvaluate.map((f) => f.reason)).toEqual([
+      'vpc_config.public_access_cidrs is an unresolved reference',
+    ])
   })
 })
 

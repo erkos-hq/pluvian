@@ -33,7 +33,7 @@ export type NormalizedValue =
       /**
        * The call of the module gave its text, in full or in part: the names in it
        * can be those of a module that called this one. Set on resource
-       * attributes.
+       * attributes, and on a whole block (`NestedBlock.unread`).
        */
       readonly given?: true
       /**
@@ -290,7 +290,8 @@ export interface NormalizedResource {
   readonly blocks?: string[]
   /** Dotted paths of nested blocks whose presence is CONDITIONALLY unknown —
    *  a `dynamic "<name>" { for_each = … }` whose `for_each` cannot be
-   *  statically resolved (e.g. `var.x ? [1] : []`, for an `x` with no value).
+   *  statically resolved (e.g. `var.x ? [1] : []`, for an `x` with no value),
+   *  and each block in one.
    *  The block MAY or may not be created at apply time, so `mustHaveBlock` /
    *  `denyBlockPresence` degrade to could-not-evaluate rather than a definite
    *  verdict. Distinct from `blocks` (definite presence) and absence (no

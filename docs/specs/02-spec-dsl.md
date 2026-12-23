@@ -484,9 +484,8 @@ builds the engine:
 > there. A condition that asks for a value holds if it holds in each block, and one
 > that denies a value is broken by one block (`engine/each-block.ts`). Where it is
 > not known whether a block is there, both cases are judged, and the condition is
-> could-not-evaluate if they differ. `.listContains()` and `.listMustInclude()` do not
-> do that yet: they take the block as one that is there. There is nothing to write in a
-> rule for this.
+> could-not-evaluate if they differ. That goes for the lists, the presence of a block and
+> the rules that follow references too. There is nothing to write in a rule for this.
 
 > **2.5.0 — `.couldNotEvaluateWhenLeftOut(reason)`.** When a provider
 > default changed across provider versions, a left-out attribute is neither

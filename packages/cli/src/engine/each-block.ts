@@ -13,7 +13,8 @@ import type {
   NormalizedResource,
 } from '../hcl/model'
 import { joinReasons } from '../hcl/why-unknown'
-import type { ConditionOutcome } from './outcome'
+import type { ConditionOutcome, NotKnown } from './outcome'
+import type { MaybeBlock } from './reasons'
 
 /** What a condition says of one value of the argument, or where it is left out. */
 export type OfValue = (value: ArgumentValue | undefined) => ConditionOutcome
@@ -82,7 +83,14 @@ function judge(
   )
   return others.length === 0
     ? without
-    : { outcome: mayNotBeThere(path.slice(0, end), others) }
+    : {
+        outcome: mayNotBeThere(
+          others.map((b) => ({
+            path: path.slice(0, end),
+            because: b.maybe?.because,
+          })),
+        ),
+      }
 }
 
 /** Of a value that may be left out, both cases count too. */
@@ -105,17 +113,11 @@ const orLeftOut =
 const isBroken = ({ outcome }: Judged): boolean => outcome.kind === 'violation'
 
 /** With these blocks, a condition says another thing than without them. */
-const mayNotBeThere = (
-  block: string,
-  blocks: readonly NestedBlock[],
-): ConditionOutcome => ({
+export const mayNotBeThere = (blocks: readonly MaybeBlock[]): NotKnown => ({
   kind: 'cannotEvaluate',
-  reason: presenceUnknown(block),
-  detail: joinReasons(blocks.map((b) => b.maybe?.because)),
+  reason: `${blocks[0]?.path} block is a dynamic block with an unresolvable for_each — presence unknown`,
+  detail: joinReasons(blocks.map((b) => b.because)),
 })
-
-export const presenceUnknown = (block: string): string =>
-  `${block} block is a dynamic block with an unresolvable for_each — presence unknown`
 
 /** Which one of several blocks of a name it is, in words. The written ones and those
  *  of `dynamic` blocks are counted by themselves: which comes first is not kept. */
