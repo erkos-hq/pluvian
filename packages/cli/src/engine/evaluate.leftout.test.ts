@@ -196,7 +196,7 @@ describe('evaluate — left out, from the .tf files', () => {
       `foo.bar is left out: ${WHY}`,
     )
     expect(r.violations.map((v) => v.detail)).toContain(
-      'foo.bar must be one of 1.2',
+      'foo.bar must be one of 1.2 (in the 1st of 2 foo blocks)',
     )
   })
 })

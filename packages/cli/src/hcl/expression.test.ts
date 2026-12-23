@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   canBe,
+  canGive,
   conditionalIn,
   conditionsIn,
   expressionIn,
@@ -203,5 +204,30 @@ describe('canBe', () => {
     ['aws_a.b.arn == "" ? "*" : aws_a.b.arn', true],
   ])('${%s} as a wildcard: %s', (expression, expected) => {
     expect(canBe(`\${${expression}}`, '*')).toBe(expected)
+  })
+})
+
+describe('canGive', () => {
+  it.each([
+    ['redirect', true],
+    ['rect', false],
+    ['${var.a}', true],
+    ['${var.a ? "forward" : "redirect"}', true],
+    ['${var.a ? "redirect" : "forward"}', true],
+    ['${var.a ? "forward" : "rect"}', false],
+    ['${var.a ? "forward" : var.b}', true],
+    ['${var.a ? "forward" : "x${var.b}"}', false],
+    ['${var.a ? ("forward") : (var.b ? "a" : "b")}', false],
+    ['${var.a ? "a" : var.b ? "b" : "redirect"}', true],
+    ['${(var.a ? "forward" : "a")}', false],
+  ])('%s as "redirect": %s', (text, expected) => {
+    expect(canGive(text, 'redirect')).toBe(expected)
+  })
+
+  it('stops at a depth, and then it can', () => {
+    const inside = (depth: number) =>
+      `\${${'('.repeat(depth)}"forward"${')'.repeat(depth)}}`
+    expect(canGive(inside(30), 'redirect')).toBe(false)
+    expect(canGive(inside(40), 'redirect')).toBe(true)
   })
 })

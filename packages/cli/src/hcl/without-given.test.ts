@@ -5,6 +5,7 @@ import { argumentGiven, ELEMENT_GIVEN } from './outside'
 import { MEMO, NEVER_KNOWN, ROOT_SCOPE } from './unwritten'
 import { GIVEN_BY_CALL, nothingSaid, SAID } from './why-unknown'
 import {
+  agreed,
   CALLER,
   Later,
   now,
@@ -19,6 +20,100 @@ import {
  */
 const interp = (code: string): string => '$' + `{${code}}`
 const el = (key: string, value: unknown): ForEachElement => ({ key, value })
+
+describe('agreed', () => {
+  const READS = interp('var.given ? "a" : "b"')
+  const agreedOf = (value: unknown, without: unknown): unknown =>
+    agreed(value, without, (text) => text === READS)
+  const LEFT = interp('upper(var.x)')
+
+  it('is what is the same both ways, and the unknown for each other text', () => {
+    expect(agreedOf('a', 'a')).toBe('a')
+    expect(agreedOf('a', 'b')).toBe(NEVER_KNOWN)
+    expect(agreedOf(22, NEVER_KNOWN)).toBe(NEVER_KNOWN)
+    expect(agreedOf(null, null)).toBeNull()
+    expect(agreedOf(null, undefined)).toBe(NEVER_KNOWN)
+    expect(agreedOf(false, undefined)).toBe(NEVER_KNOWN)
+  })
+
+  it('goes by the place in a list', () => {
+    expect(agreedOf(['a', 'b', 'c'], ['a', NEVER_KNOWN, 'c'])).toEqual([
+      'a',
+      NEVER_KNOWN,
+      'c',
+    ])
+    expect(agreedOf([['a'], ['b']], [['a'], ['x']])).toEqual([
+      ['a'],
+      [NEVER_KNOWN],
+    ])
+  })
+
+  it('has nothing of a list that is longer, shorter or none', () => {
+    for (const other of [['a', 'b'], [], 'a', { 0: 'a', length: 1 }, undefined])
+      expect(agreedOf(['a'], other)).toBe(NEVER_KNOWN)
+  })
+
+  it('goes by the key in a map, and keeps each', () => {
+    expect(agreedOf({ a: 'x', b: 'y' }, { b: 'y', a: NEVER_KNOWN })).toEqual({
+      a: NEVER_KNOWN,
+      b: 'y',
+    })
+    expect(agreedOf({ a: { b: 'x', c: 'y' } }, { a: { b: 'x' } })).toEqual({
+      a: { b: 'x', c: NEVER_KNOWN },
+    })
+    for (const none of [undefined, null, 'x', ['x']])
+      expect(agreedOf({ a: 'x' }, none)).toEqual({ a: NEVER_KNOWN })
+  })
+
+  it('finds a key with an expression, and says it as it is', () => {
+    const given = { [LEFT]: 'x', b: LEFT }
+    expect(agreedOf(given, unworked(given))).toEqual({
+      [LEFT]: 'x',
+      b: NEVER_KNOWN,
+    })
+    // One of the module itself is the same both ways.
+    expect(agreedOf({ [LEFT]: 'x', b: 'y' }, { [LEFT]: 'x' })).toEqual({
+      [LEFT]: 'x',
+      b: NEVER_KNOWN,
+    })
+  })
+
+  it('takes no key for one that each object has', () => {
+    const given = JSON.parse(
+      '{ "__proto__": "a", "constructor": "b" }',
+    ) as object
+    const of = agreedOf(given, {}) as object
+    expect(Object.entries(of)).toEqual([
+      ['__proto__', NEVER_KNOWN],
+      ['constructor', NEVER_KNOWN],
+    ])
+    const inherited = { a: Object.prototype.toString }
+    expect(agreedOf({ toString: inherited.a }, {})).toEqual({
+      toString: NEVER_KNOWN,
+    })
+  })
+
+  it('has no text of the module itself that reads what was given', () => {
+    const own = [READS, 'a', LEFT, { b: READS, c: 'c' }]
+    expect(agreedOf(own, own)).toEqual([
+      NEVER_KNOWN,
+      'a',
+      LEFT,
+      { b: NEVER_KNOWN, c: 'c' },
+    ])
+    expect(agreedOf(READS, READS)).toBe(NEVER_KNOWN)
+  })
+
+  // What is remembered of an object (`leavesOut`) goes by the object.
+  it('is the same object where all of it is the same', () => {
+    const given = { a: ['x', { b: 'y' }], c: ['z'] }
+    const same = structuredClone(given)
+    expect(agreedOf(given, same)).toBe(given)
+    const some = agreedOf(given, { ...same, c: [NEVER_KNOWN] }) as typeof given
+    expect(some.a).toBe(given.a)
+    expect(some.c).toEqual([NEVER_KNOWN])
+  })
+})
 
 describe('Later', () => {
   it('works its value out when it is first read, and once', () => {

@@ -16,7 +16,8 @@ import {
 import { resourcesNamed } from '../hcl/resources-named'
 import { put } from './graph-walk'
 import { placesOf, scopeKey } from './graph'
-import { addTo, inWords, NOT_KNOWN, reasonOf } from './reasons'
+import { addTo, inWords, reasonOf } from './reasons'
+import { valuesAt } from './values'
 
 /** Whether a resource is named. `label`: by a text that is its name in the
  *  Terraform files, and not by a reference. */
@@ -101,17 +102,6 @@ const ANOTHER =
 const mayNameAnother = (attribute: string | undefined): boolean =>
   attribute === undefined || ANOTHER.test(attribute)
 
-/** The values of an attribute: one, or each item of a list. */
-function valuesOf(
-  r: NormalizedResource,
-  via: string,
-): readonly NormalizedValue[] {
-  const one = r.attributes[via]
-  const list = r.lists?.[via]
-  const items = list?.kind === 'unresolved' ? [NOT_KNOWN] : (list?.items ?? [])
-  return one ? [one, ...items] : items
-}
-
 /** A text with a directive, `%{ if … }`, is one that is not worked out. */
 const asExpression = (value: NormalizedValue): NormalizedValue =>
   value.kind === 'literal' && String(value.value).includes('%{')
@@ -165,7 +155,7 @@ export function associationsOf(
       asked: new Map(),
     }
     for (const child of byType.get(childType) ?? [])
-      for (const written of valuesOf(child, via)) {
+      for (const written of valuesAt(child, via)) {
         const value = asExpression(written)
         if (value.kind === 'literal') {
           const text = value.value

@@ -479,6 +479,15 @@ builds the engine:
 > `backup_retention_period >= 7`. Thresholds take a plain number (a tuning
 > parameter, not closed vocabulary).
 
+> **2.11.0 — a condition on an attribute in a nested block asks each block.** A
+> block can be there more than once, and one that a `dynamic` block makes may not be
+> there. A condition that asks for a value holds if it holds in each block, and one
+> that denies a value is broken by one block (`engine/each-block.ts`). Where it is
+> not known whether a block is there, both cases are judged, and the condition is
+> could-not-evaluate if they differ. `.listContains()` and `.listMustInclude()` do not
+> do that yet: they take the block as one that is there. There is nothing to write in a
+> rule for this.
+
 > **2.5.0 — `.couldNotEvaluateWhenLeftOut(reason)`.** When a provider
 > default changed across provider versions, a left-out attribute is neither
 > a violation nor a pass. This modifier applies to the last condition
@@ -486,8 +495,9 @@ builds the engine:
 > `.mustBeAtMost`: a left-out (or `null`) attribute is then
 > could-not-evaluate, with the reason the rule gives (`cisAzure`: MSSQL
 > `minimum_tls_version`, "azurerm 3.0+ defaults to 1.2; 2.x allows TLS
-> 1.0"). A value held as a list (a key in repeated nested blocks) is set,
-> and judged. Builder validation (Layer 6) refuses it after any other
+> 1.0"). Of several nested blocks each is judged by itself (2.11.0): one
+> that leaves the attribute out is could-not-evaluate, and a wrong value in another
+> is a violation. Builder validation (Layer 6) refuses it after any other
 > condition, without a reason, or twice. It is a modifier, not a condition:
 > the reason is free text, like `.rationale()`.
 

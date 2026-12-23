@@ -17,7 +17,7 @@ import {
   PolicyStatement,
   PolicyText,
   Unresolved,
-  ListInfo,
+  ArgumentValue,
   ContainerInfo,
   ContainerDef,
   EnvVar,
@@ -31,6 +31,7 @@ import {
   providerSource,
   tagField,
 } from './model'
+import { Content, Found } from './content'
 import {
   MEMO,
   NEVER_KNOWN,
@@ -55,11 +56,19 @@ import {
   comparesUnlike,
   declareVariables,
   isSameAsText,
+  isOnlyLeftOut,
   isWrittenOut,
-  mayHaveMore,
+  leavesOut,
+  mayHaveDefaults,
 } from './variables'
+import {
+  setWrittenIn,
+  withoutEmptyTexts,
+  withReferences,
+} from './with-references'
 import { derived, withoutFiles } from './without-files'
 import {
+  agreed,
   Later,
   now,
   unworkedKey,
@@ -72,6 +81,7 @@ import {
   conditionalIn,
   expressionIn,
   hasSign,
+  inBrackets,
   inParentheses,
   matchBracket,
   mayHaveConditional,
@@ -294,6 +304,17 @@ const startsOutsideScope = (text: string): boolean => {
   return first !== undefined && !/^(?:var|local|data)$/.test(first.of)
 }
 
+/** The texts of the lists and maps that were asked for: many blocks can have the same. */
+const texts = new WeakMap<object, string>()
+
+function textOf(raw: unknown): string {
+  // What an element of a `dynamic` leaves out is `undefined`: it has no text.
+  if (typeof raw !== 'object' || raw === null) return JSON.stringify(raw) ?? ''
+  const text = texts.get(raw) ?? JSON.stringify(raw)
+  texts.set(raw, text)
+  return text
+}
+
 function toValue(raw: unknown): NormalizedValue {
   if (typeof raw === 'string' && isInterpolated(raw))
     return { kind: 'unresolved', expr: raw }
@@ -303,8 +324,7 @@ function toValue(raw: unknown): NormalizedValue {
     typeof raw === 'boolean'
   )
     return { kind: 'literal', value: raw }
-  // What an element of a `dynamic` leaves out is `undefined`: it has no text.
-  return { kind: 'unresolved', expr: JSON.stringify(raw) ?? '' }
+  return { kind: 'unresolved', expr: textOf(raw) }
 }
 
 // A value that is *exactly* one `var.x` / `local.y` / `each.value` /
@@ -1759,8 +1779,11 @@ function substituteValue(v: unknown, iterator: string, el: unknown): unknown {
     if (v === `\${${iterator}.value}`) return el
     return v
   }
-  if (Array.isArray(v)) return v.map((x) => substituteValue(x, iterator, el))
-  return v
+  // Not in a block in the block, which can be a `dynamic` one with an iterator of
+  // the same name. Those are in a list; a map is an argument.
+  if (Array.isArray(v))
+    return v.map((x) => (isBlock(x) ? x : substituteValue(x, iterator, el)))
+  return isBlock(v) ? substituteIterator(v, iterator, el) : v
 }
 
 /** The elements of the `for_each` of a `dynamic` block. */
@@ -1769,12 +1792,18 @@ function elementsIn(
   scope: Scope,
 ): readonly unknown[] | undefined {
   const all = resolveRaw(forEach, scope)
-  return all !== null &&
-    typeof all === 'object' &&
-    !mayHaveMore(all, forEach, scope)
-    ? Object.values(all)
+  return all !== null && typeof all === 'object' && !isOnlyLeftOut(all, scope)
+    ? inOrder(all)
     : undefined
 }
+
+/** The items of a list, or those of a map by its keys, as Terraform takes them. */
+const inOrder = (all: object): readonly unknown[] =>
+  Array.isArray(all)
+    ? all
+    : Object.entries(all)
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([, item]) => item as unknown)
 
 const substituteIterator = (
   content: Record<string, unknown>,
@@ -1788,6 +1817,71 @@ const substituteIterator = (
       substituteValue(v, iterator, el),
     ]),
   )
+
+/**
+ * The elements of `from`, where a condition or a function chooses them. An expression of
+ * the module's caller can have names that a module on the way has too, and would be
+ * worked out with those (ROADMAP: "Compound module-call arguments in the caller's
+ * scope"). So what the call gives is known here only where it is the same without such
+ * expressions (`withoutGiven`), and what the module makes of one, in a local, is not.
+ */
+function chosenElements(
+  from: unknown,
+  scope: Scope,
+): readonly unknown[] | undefined {
+  const found = elementsGiven(from, scope)
+  if (!readsGiven(from, scope)) return found
+  const others = elementsGiven(from, withoutGiven(scope))
+  const known = agreed(found, others, (text) => readsGiven(text, scope))
+  // Not where there is none, or another number of them: a list that a function of the root
+  // gives, say, and a module in between hands on.
+  return Array.isArray(known) ? known : undefined
+}
+
+/** The elements of `from`, as far as they are written: what a name gives is a reference
+ *  (`withReferences`), and an empty text is no secret (`withoutEmptyTexts`). */
+function writtenElements(
+  from: unknown,
+  scope: Scope,
+): readonly unknown[] | undefined {
+  const found = elementsGiven(from, scope)
+  const written = found && elementsGiven(from, withReferences(scope))
+  const known = agreed(found, written, () => false)
+  return Array.isArray(known) ? known.map(withoutEmptyTexts) : undefined
+}
+
+/**
+ * Whether there is an expression of the module's caller in it that is worked out with the
+ * names of the module (`chosenElements`). A reference to a resource, say, is not.
+ */
+function isMadeUp(written: unknown, scope: Scope): boolean {
+  if (written !== null && typeof written === 'object')
+    return Object.values(written).some((x) => isMadeUp(x, scope))
+  if (typeof written !== 'string' || !readsGiven(written, scope)) return false
+  return (resolveListExpr(written, scope) ?? [written]).some(
+    (item) => resolveValue(item, scope).kind === 'literal',
+  )
+}
+
+/**
+ * `substituteIterator` for one of the `chosenElements`. A list in which the block itself
+ * writes what reads such an expression of the caller stays as it is written: what the
+ * element gives beside it is not known then, so the list says no more than it did.
+ */
+function chosenContent(
+  written: Record<string, unknown>,
+  iterator: string,
+  el: unknown,
+  scope: Scope,
+): Record<string, unknown> {
+  const content = substituteIterator(written, iterator, el)
+  for (const [key, was] of Object.entries(written)) {
+    const given = content[key]
+    if (Array.isArray(given) && given.some((x) => readsGiven(x, scope)))
+      content[key] = was
+  }
+  return content
+}
 
 /** A list or a map with nothing in it. */
 const NO_ITEM = /^(?:\[\s*\]|\{\s*\})$/
@@ -1834,7 +1928,7 @@ function holds(
   if (known === undefined || known === null) return undefined
   if (value) return valueSign === '!='
   if (typeof known !== 'object') return undefined
-  if (mayHaveMore(known, `\${${list}}`, scope)) return undefined
+  if (isOnlyLeftOut(known, scope)) return undefined
   return Object.keys(known).length > 0 === (listSign !== '==')
 }
 
@@ -1874,25 +1968,42 @@ function chosenIn(
 
 /** Whether a `for_each` gives something, and why if it does not. */
 type Gives =
-  { readonly some: true } | { readonly some: false; readonly why: string }
+  | { readonly some: true; /** The branch. */ readonly from: string }
+  | { readonly some: false; readonly why: string }
 
 const EMPTY = 'its for_each is empty'
 
 /** The longest reason that has each condition in it. */
 const LONGEST_REASON = 200
 
-/** Whether a `for_each` that is an expression gives something, if that is known. */
+/**
+ * Whether a `for_each` that is an expression gives something, if that is known. It is
+ * not where an expression of the module's caller decides it, which would be worked out
+ * with the names of a module on the way (`chosenElements`). What is only `read` is left
+ * as it is: a port, or a statement of a policy, that is open by it is reported.
+ */
 function givesSome(
   forEach: unknown,
   scope: Scope,
   sure: Sureness = 'certain',
 ): Gives | undefined {
+  const gives = givesByNames(forEach, scope, sure)
+  if (!gives || sure === 'read' || !readsGiven(forEach, scope)) return gives
+  return givesByNames(forEach, withoutGiven(scope), sure) && gives
+}
+
+function givesByNames(
+  forEach: unknown,
+  scope: Scope,
+  sure: Sureness,
+): Gives | undefined {
   if (sure === 'certain' && scope.has(NOT_ALL_READ)) return undefined
   const chosen = chosenIn(forEach, scope, sure)
   if (!chosen) return undefined
   const { branch, because } = chosen
+  const from = `\${${branch.code}}`
   // In `mask`, there is nothing inside a quoted text.
-  if (notEmpty(branch.mask)) return { some: true }
+  if (notEmpty(branch.mask)) return { some: true, from }
   if (NO_ITEM.test(unconverted(branch.mask))) {
     const why = because.join(' and ') || EMPTY
     return {
@@ -1903,10 +2014,10 @@ function givesSome(
           : why,
     }
   }
-  const known = collectionOf(`\${${branch.code}}`, scope)
+  const known = collectionOf(from, scope)
   if (known === null || typeof known !== 'object') return undefined
   return Object.keys(known).length > 0
-    ? { some: true }
+    ? { some: true, from }
     : { some: false, why: EMPTY }
 }
 
@@ -1918,8 +2029,19 @@ function givesSome(
 const hasElement = (forEach: unknown, scope: Scope): boolean =>
   givesSome(forEach, scope, 'read')?.some === true
 
+/** A list or a map that is written in an expression, as a branch of a conditional
+ *  is, and nothing more: not `[[]][0]`. */
+function collectionWritten(forEach: unknown): string | undefined {
+  if (typeof forEach !== 'string' || !/^\$\{\s*[[{]/.test(forEach))
+    return undefined
+  const e = expressionIn(forEach)
+  return e && inBrackets(e.mask) ? e.code : undefined
+}
+
 /** What a `for_each` goes over, if that is known. */
 function collectionOf(forEach: unknown, scope: Scope): unknown {
+  const written = collectionWritten(forEach)
+  if (written !== undefined) return resolveArgValue(written, scope, 8)
   const list = resolveListExpr(forEach, scope)
   // What `flatten` leaves can be a reference to a list. That can be empty, and is
   // no element then.
@@ -1929,8 +2051,22 @@ function collectionOf(forEach: unknown, scope: Scope): unknown {
   }
   if (/\bflatten\b/.test(String(forEach)) && list?.some(left)) return undefined
   const known = list ?? resolveRaw(forEach, scope)
-  return mayHaveMore(known, forEach, scope) ? undefined : known
+  return isOnlyLeftOut(known, scope) ? undefined : known
 }
+
+/** The items that a `for_each` goes over, also where a function gives them. */
+function elementsGiven(
+  forEach: unknown,
+  scope: Scope,
+): readonly unknown[] | undefined {
+  const all = collectionOf(forEach, scope)
+  return all !== null && typeof all === 'object' ? inOrder(all) : undefined
+}
+
+/** Whether a `for_each` goes over an object that can have more than is seen of it: an
+ *  `optional(…)` attribute that its value leaves out. Not a map that is written here. */
+const mayGiveMore = (forEach: unknown, scope: Scope): boolean =>
+  leavesOut(collectionOf(forEach, scope), scope)
 
 /**
  * One block of a kind that can be there many times (`ingress`, `allow`, the
@@ -2035,14 +2171,19 @@ function ruleBlocks(
  * is EXPANDED — one per element, with `<iterator>.value` references substituted
  * — so it yields a definite verdict. When the collection cannot be resolved (a
  * var without default, a function that is not modelled, `each.*`), the
- * content is kept as-is, once, as a `maybe` unless `hasElement`. If it is known
- * to give nothing (`givesSome`), there is no block.
+ * content is kept as-is, once, as a `maybe` unless `hasElement`. So it is beside
+ * the others if there can be one more (`mayGiveMore`). It is kept as-is too where a
+ * condition chooses the collection and the block itself writes what `isMadeUp`: beside
+ * what an element gives, that would decide something new. Not for a secret (`forSecrets`):
+ * it is one whatever is beside it, if it is written (`writtenElements`). If it is known to
+ * give nothing (`givesSome`), there is no block.
  */
 function dynamicBlocks(
   block: Record<string, unknown>,
   name: string,
   scope: Scope,
   strict: (argument: string) => boolean,
+  forSecrets = false,
 ): RuleBlock[] {
   const out: RuleBlock[] = []
   const dyn = asObject(block.dynamic)[name]
@@ -2052,26 +2193,31 @@ function dynamicBlocks(
     if (gives?.some === false) continue
     const contents = Array.isArray(dobj.content) ? dobj.content : []
     const iterator = typeof dobj.iterator === 'string' ? dobj.iterator : name
-    const collection = collectionOf(dobj.for_each, scope)
-    const elements =
-      collection && typeof collection === 'object'
-        ? (Object.values(collection) as unknown[])
-        : undefined
+    const from = gives?.some ? gives.from : dobj.for_each
     const byFunction = typeof resolveRaw(dobj.for_each, scope) !== 'object'
+    // By a condition: the for_each itself gives no list that is known.
+    const isChosen = gives && !elementsGiven(dobj.for_each, scope)
+    const elements = (
+      forSecrets ? writtenElements : isChosen ? chosenElements : elementsGiven
+    )(from, scope)
     const maybe = !gives && !hasElement(dobj.for_each, scope)
     const isThere = { maybe, ...(!maybe && !gives && { read: true as const }) }
 
     for (const written of contents.map(asObject)) {
-      if (!elements) out.push({ content: written, ...isThere })
-      for (const el of elements ?? []) {
+      const isLeft = isChosen && !forSecrets && isMadeUp(written, scope)
+      const own = isLeft ? undefined : elements
+      if (!own) out.push({ content: written, ...isThere })
+      for (const el of own ?? []) {
         const content = substituteIterator(written, iterator, el)
         for (const key of Object.keys(content)) {
           if (content[key] === written[key]) continue
-          if (unsettled(content[key], strict(key) || byFunction, scope))
-            content[key] = undefined
+          const isStrict = !isChosen && (strict(key) || byFunction)
+          if (unsettled(content[key], isStrict, scope)) content[key] = undefined
         }
         out.push({ content, maybe: false })
       }
+      if (own && mayGiveMore(from, scope))
+        out.push({ content: written, maybe: true })
     }
   }
   return out
@@ -2188,6 +2334,12 @@ function unknownValue(raw: string, scope: Scope): NormalizedValue {
     scope,
     value.kind === 'unresolved' ? value : { kind: 'unresolved', expr: raw },
   )
+}
+
+/** The same for a value that is no text either, of which nothing can be said. */
+const notKnown = (raw: unknown, scope: Scope): Unresolved => {
+  const value = typeof raw === 'string' ? unknownValue(raw, scope) : undefined
+  return value?.kind === 'unresolved' ? value : { kind: 'unresolved', expr: '' }
 }
 
 /** A rule of a list that is not known: its ports and source are that value. */
@@ -3294,12 +3446,13 @@ const isNestedBlock = (v: unknown): v is [Record<string, unknown>] =>
   v[0] !== null &&
   !Array.isArray(v[0])
 
+/** What is read of a resource, in all its blocks. */
 interface Extracted {
-  attributes: Record<string, NormalizedValue>
-  lists: Record<string, ListInfo>
-  blocks: string[]
+  /** What each path has, in all blocks. */
+  readonly found: Found
+  readonly blocks: Set<string>
   /** Dynamic blocks whose `for_each` is unresolvable — presence unknown. */
-  conditionalBlocks: string[]
+  readonly conditionalBlocks: Set<string>
   /** Dynamic blocks that are known to make none, by path, with why. */
   readonly notMade: Map<string, string>
   /** Whether to read what is in a `dynamic` block that an expression switches off
@@ -3307,17 +3460,32 @@ interface Extracted {
   readonly all: boolean
   /** Whether there is such a block, and it was not read. */
   leftSome: boolean
+  /** How much there is more than is written (`MOST_ADDED`). */
+  added: number
 }
 
-const nothingYet = (all: boolean): Extracted => ({
-  attributes: {},
-  lists: {},
-  blocks: [],
-  conditionalBlocks: [],
-  notMade: new Map(),
-  all,
-  leftSome: false,
-})
+/** The most that the elements of `dynamic` blocks, and the lists that functions make in
+ *  any block, add to what is written in a resource, as `sizeOf` counts it. A few lists
+ *  in each other give millions of blocks, and so does a long one with much in each
+ *  element. The elements of a block that would go beyond it are read as one, and a list
+ *  that would is not read. */
+const MOST_ADDED = 50_000
+
+/** How much is written in the content of a block: each block, argument and item of a
+ *  list in it counts for one at least. */
+const sizeOf = (content: unknown): number =>
+  typeof content === 'object' && content !== null
+    ? Object.values(content).reduce<number>((n, v) => n + sizeOf(v), 1)
+    : 1
+
+/** Where `collect` is: in the resource itself, or in a block, with its path. */
+interface Place {
+  readonly path: string
+  readonly content: Content
+}
+
+const pathIn = (at: Place, name: string): string =>
+  at.path ? `${at.path}.${name}` : name
 
 /**
  * Expand `dynamic "<name>" { for_each = … content { … } }` blocks into
@@ -3327,18 +3495,21 @@ const nothingYet = (all: boolean): Extracted => ({
  * `for_each` collection resolves (via scope) to a concrete list/map of
  * literals, the content is EXPANDED — one copy per element, with
  * `<iterator>.value` references substituted — so it yields definite attribute
- * values. When the collection is UNRESOLVABLE (a var without default, a
+ * values. There is one more, of which nothing is known, if the collection can have
+ * more than is seen, and only that one if they are too many (`eachElement`). When
+ * the collection is UNRESOLVABLE (a var without default, a
  * function that is not modelled), the content is kept once as-is with its values
  * unresolved, correctly yielding "could not evaluate". The block path is recorded so
  * `mustHaveBlock`/`denyBlockPresence` see the (dynamically-generated) block.
  *
  * Of an expression, such as `var.on ? [1] : []`, it can be known whether it gives
- * something (`givesSome`). If it does, the block is there, with its content as it
- * is written. If it does not, there is no block, and nothing in it counts, but for
- * the rules on hardcoded secrets (`all`).
+ * something (`givesSome`). If it does, the block is there: one for each element of
+ * what it gives (`collectionOf`), or once with its content as it is written. If it
+ * does not, there is no block, and nothing in it counts, but for the rules on
+ * hardcoded secrets (`all`).
  */
 function expandDynamicInto(
-  prefix: string,
+  at: Place,
   dyn: unknown,
   scope: Scope,
   out: Extracted,
@@ -3350,116 +3521,153 @@ function expandDynamicInto(
   )) {
     // ingress/egress/tags have dedicated extractors — skip to avoid dupes.
     if (NON_ATTR_BLOCKS.has(name)) continue
-    const blockPrefix = prefix ? `${prefix}.${name}` : name
+    const path = pathIn(at, name)
     for (const entry of Array.isArray(entries) ? entries : []) {
       const dobj = asObject(entry)
       const contents = Array.isArray(dobj.content) ? dobj.content : []
       if (contents.length === 0) continue
-      const iterator = typeof dobj.iterator === 'string' ? dobj.iterator : name
-      const elements = elementsIn(dobj.for_each, scope)
       // Whether the block is there goes by what the for_each gives:
       //  - something → it is (`blocks`);
       //  - nothing → it is not (`notMade`, with why), and it is not recorded as
       //    one: denyBlockPresence would find it;
       //  - not known → it may be (`conditionalBlocks`, so that mustHaveBlock and
       //    denyBlockPresence are could-not-evaluate).
-      const gives = elements ? undefined : givesSome(dobj.for_each, scope)
-      if (elements && elements.length > 0) {
-        out.blocks.push(blockPrefix)
-        const fromCall = readsGiven(dobj.for_each, scope)
-        const others = fromCall
-          ? elementsIn(dobj.for_each, withoutGiven(scope))
-          : undefined
-        const given = new GivenTexts()
-        const inside = fromCall
-          ? derived(scope, (from) => new Map(from).set(CONTENT_GIVEN, given))
-          : scope
-        // With another number of elements, which one is which would not be known.
-        const isSame = others?.length === elements.length
-        elements.forEach((el, at) => {
-          for (const c of contents) {
-            const put = (value: unknown) =>
-              substituteIterator(asObject(c), iterator, value)
-            const content = put(el)
-            if (fromCall)
-              given.add(content, isSame ? put(others[at]) : undefined)
-            collect(blockPrefix, content, inside, out)
-          }
-        })
-      } else if (elements) {
-        // elements is [] → empty resolved collection → block absent.
-        out.notMade.set(blockPrefix, EMPTY)
-      } else {
-        if (gives?.some === false) {
-          out.notMade.set(blockPrefix, gives.why)
-          if (!out.all) {
-            out.leftSome = true
-            continue
-          }
-        } else if (gives) out.blocks.push(blockPrefix)
-        // Unresolvable for_each → block presence unknown.
-        else out.conditionalBlocks.push(blockPrefix)
-        for (const c of contents) collect(blockPrefix, asObject(c), scope, out)
+      const own = elementsIn(dobj.for_each, scope)
+      if (own?.length === 0) {
+        out.notMade.set(path, EMPTY)
+        continue
       }
+      const gives = own ? undefined : givesSome(dobj.for_each, scope)
+      if (gives?.some === false) {
+        out.notMade.set(path, gives.why)
+        if (!out.all) {
+          out.leftSome = true
+          continue
+        }
+      } else if (own || gives) out.blocks.add(path)
+      else out.conditionalBlocks.add(path)
+      const iterator = typeof dobj.iterator === 'string' ? dobj.iterator : name
+      const given = own
+        ? { from: dobj.for_each, elementsOf: elementsIn }
+        : gives?.some
+          ? { from: gives.from, elementsOf: chosenElements }
+          : undefined
+      const made = given && eachElement(contents, iterator, given, scope, out)
+      const maybe = made || gives ? undefined : notKnown(dobj.for_each, scope)
+      for (const block of made ??
+        contents.map((c): MadeBlock => ({ content: asObject(c), scope })))
+        collect(
+          {
+            path,
+            content: at.content.add(name, { made: true, maybe }),
+          },
+          block.content,
+          block.scope,
+          out,
+        )
     }
   }
 }
 
+/** What an element makes: the content of a block, with the scope to read it in. */
+interface MadeBlock {
+  readonly content: Record<string, unknown>
+  readonly scope: Scope
+}
+
+/** An element without what it has as `null`: that is not known then, as a field that
+ *  it leaves out (`substituteValue`). An element of an object can be `null` itself. */
+const nullNotKnown = (element: unknown): unknown =>
+  isBlock(element)
+    ? Object.fromEntries(
+        Object.entries(element).filter(([, value]) => value !== null),
+      )
+    : (element ?? undefined)
+
 /**
- * Extract scalar attributes and list-valued attributes from a block,
- * recursing through nested blocks and flattening to dotted keys
- * (`vpc_config { public_access_cidrs = [...] }` -> list
- * `vpc_config.public_access_cidrs`; `metadata_options { http_tokens = x }`
- * -> attribute `metadata_options.http_tokens`). Maps (tags) are skipped;
- * ingress/egress are handled elsewhere; `dynamic "<name>"` blocks are
- * expanded by `expandDynamicInto` (for any name except ingress/egress/tags).
+ * A block for each element that `from` gives, or undefined if the elements are not
+ * known. An element of which nothing is known, `undefined`, stands for one that may be
+ * there too (`mayGiveMore`). If they would add too much (`MOST_ADDED`), one block stands
+ * for all, as it is written (`TOO_MANY`). A text that the call of the module gave is
+ * marked in the scope of the block (`CONTENT_GIVEN`).
  */
+function eachElement(
+  contents: readonly unknown[],
+  iterator: string,
+  { from, elementsOf }: { from: unknown; elementsOf: typeof elementsIn },
+  scope: Scope,
+  out: Extracted,
+): readonly MadeBlock[] | undefined {
+  const found = elementsOf(from, scope)
+  if (!found) return undefined
+  const elements = [
+    ...(mayHaveDefaults(from, scope) ? found.map(nullNotKnown) : found),
+    ...(mayGiveMore(from, scope) ? [undefined] : []),
+  ]
+  const written = sizeOf(contents)
+  const left = MOST_ADDED - out.added
+  const asWritten = () =>
+    contents.map((c) => ({
+      content: asObject(c),
+      scope: withTooMany(scope, iterator),
+    }))
+  // Not made to be thrown away.
+  if ((elements.length - 1) * (written - 1) > left) return asWritten()
+  const fromCall = readsGiven(from, scope)
+  const others = fromCall ? elementsOf(from, withoutGiven(scope)) : undefined
+  const given = new GivenTexts()
+  const inside = fromCall
+    ? derived(scope, (of) => new Map(of).set(CONTENT_GIVEN, given))
+    : scope
+  // With another number of elements, which one is which would not be known.
+  const isSame = others?.length === found.length
+  const contentOf = (c: unknown, element: unknown) =>
+    elementsOf === chosenElements
+      ? chosenContent(asObject(c), iterator, element, scope)
+      : substituteIterator(asObject(c), iterator, element)
+  const made = elements.flatMap((element, at) =>
+    contents.map((c): MadeBlock => {
+      const content = contentOf(c, element)
+      if (fromCall)
+        given.add(content, isSame ? contentOf(c, others[at]) : undefined)
+      return { content, scope: inside }
+    }),
+  )
+  // An element can have more in it than the text that stands for it.
+  const adds = sizeOf(made.map(({ content }) => content)) - written
+  if (adds > left) return asWritten()
+  out.added += adds
+  return made
+}
+
 /**
  * Collect a (possibly repeated) nested block: hcl2json represents N repeated
- * `<name> {}` blocks as an array of N block objects. Every block is collected
- * — a key that appears in only ONE block stays a scalar attribute (backward-
- * compatible with single-block rules), while a key that recurs across multiple
- * blocks is aggregated into `lists` so no block's value is lost (the BigQuery
- * multi-`access{}` case: a public grant in a later block was previously
- * dropped when the flattener took only v[0]).
+ * `<name> {}` blocks as an array of N block objects. Each is one of its own in
+ * `Place.content`. In a list of blocks that is given as an argument, a later item can
+ * be no block, but `var.rule`: that is one of which nothing is known.
  */
 function collectNestedBlocks(
-  key: string,
-  blocks: readonly Record<string, unknown>[],
+  at: Place,
+  name: string,
+  blocks: readonly unknown[],
   scope: Scope,
   out: Extracted,
 ): void {
-  if (blocks.length === 1) {
-    collect(key, blocks[0]!, scope, out)
-    return
-  }
-  // Multi-block: collect each into a temp, then merge. A key seen in multiple
-  // temps → lists (aggregated, order preserved); a key in one temp → scalar.
-  const temps: Extracted[] = blocks.map((b) => {
-    const t = nothingYet(out.all)
-    collect(key, b, scope, t)
-    return t
-  })
-  const occurrences = new Map<string, NormalizedValue[]>()
-  for (const t of temps) {
-    for (const [k, v] of Object.entries(t.attributes)) {
-      const arr = occurrences.get(k)
-      if (arr) arr.push(v)
-      else occurrences.set(k, [v])
+  for (const b of blocks)
+    if (isBlock(b))
+      collect(
+        {
+          path: pathIn(at, name),
+          content: at.content.add(name),
+        },
+        b,
+        scope,
+        out,
+      )
+    else {
+      const unread = { ...notKnown(b, scope), mayBeLeftOut: true } as const
+      at.content.add(name, { unread })
     }
-  }
-  for (const [k, arr] of occurrences) {
-    if (arr.length === 1) out.attributes[k] = arr[0]!
-    else out.lists[k] = { kind: 'resolved', items: arr }
-  }
-  // Lists/blocks inside repeated blocks are rare; last-wins / dedupe is fine.
-  for (const t of temps) {
-    for (const [k, l] of Object.entries(t.lists)) out.lists[k] = l
-    for (const b of t.blocks) if (!out.blocks.includes(b)) out.blocks.push(b)
-    out.conditionalBlocks.push(...t.conditionalBlocks)
-    for (const [path, why] of t.notMade) out.notMade.set(path, why)
-    if (t.leftSome) out.leftSome = true
-  }
 }
 
 /** Whether the text of a value that is not known is one that the call of the
@@ -3472,6 +3680,38 @@ function isGiven(raw: unknown, expr: string, scope: Scope): boolean {
   return own.kind !== 'unresolved' || own.expr !== expr
 }
 
+/** Scope key: the block stands for each element of its `for_each`, as they are too
+ *  many to be read (`eachElement`). It holds the names of the iterators, of this block
+ *  and of those that it is in. */
+const TOO_MANY = 'pluvian:elements:too-many'
+
+const tooManyIn = (scope: Scope): readonly string[] =>
+  (scope.get(TOO_MANY) as readonly string[] | undefined) ?? []
+
+const withTooMany = (scope: Scope, iterator: string): Scope =>
+  derived(scope, (of) =>
+    new Map(of).set(TOO_MANY, [...tooManyIn(of), iterator]),
+  )
+
+/** Whether a value is of an element that is not read. */
+const isNotRead = (raw: unknown, scope: Scope): boolean =>
+  tooManyIn(scope).some((iterator) =>
+    new RegExp(`(?<![\\w.-])${escapeRegExp(iterator)}\\.value`).test(
+      String(raw),
+    ),
+  )
+
+/** What is said of a field that the element does not have (`substituteValue`). */
+const NO_FIELD = {
+  mayBeLeftOut: true,
+  because: 'pluvian knows no value for it in the for_each',
+} as const
+
+/** What is said of a value beyond the limit (`MOST_ADDED`). */
+const TOO_MUCH = {
+  because: 'the blocks of the resource have more in them than pluvian reads',
+} as const
+
 /** A resource attribute's value, marked when it is shown not written
  *  (`unwritten.ts`), and when the call of the module gave it. */
 function attributeValue(raw: unknown, scope: Scope): NormalizedValue {
@@ -3481,6 +3721,8 @@ function attributeValue(raw: unknown, scope: Scope): NormalizedValue {
     ...v,
     ...(isUnwritten(raw, scope) ? { notWritten: true } : {}),
     ...(isGiven(raw, v.expr, scope) ? { given: true } : {}),
+    ...(raw === undefined ? NO_FIELD : {}),
+    ...(isNotRead(raw, scope) ? { ...NO_FIELD, ...TOO_MUCH } : {}),
   }
 }
 
@@ -3504,36 +3746,60 @@ function itemValue(item: Scalar, raw: unknown, scope: Scope): NormalizedValue {
     : value
 }
 
+/**
+ * Extract scalar attributes and list-valued attributes from a block,
+ * recursing through nested blocks and flattening to dotted keys
+ * (`vpc_config { public_access_cidrs = [...] }` -> list
+ * `vpc_config.public_access_cidrs`; `metadata_options { http_tokens = x }`
+ * -> attribute `metadata_options.http_tokens`). Maps (tags) are skipped;
+ * ingress/egress are handled elsewhere; `dynamic "<name>"` blocks are
+ * expanded by `expandDynamicInto` (for any name except ingress/egress/tags).
+ */
 function collect(
-  prefix: string,
+  at: Place,
   obj: Record<string, unknown>,
   scope: Scope,
   out: Extracted,
 ): void {
+  const put = (k: string, value: ArgumentValue) => {
+    at.content.values.set(k, value)
+    out.found.add(pathIn(at, k), value)
+  }
+  // The list that a function makes is one value in the file, but each block has its own.
+  // Those of the first argument at a path are free: each is a function in the file.
+  const read = (raw: unknown, path: string): NormalizedValue => {
+    const value = attributeValue(raw, scope)
+    const more = Math.max(0, (listIn(value)?.length ?? 1) - 1)
+    const adds = out.found.has(path) ? more : 0
+    if (out.added + adds > MOST_ADDED)
+      return { ...notKnown(raw, scope), ...TOO_MUCH }
+    out.added += adds
+    return value
+  }
   for (const [k, v] of Object.entries(obj)) {
     if (v === null) continue
     // `dynamic` may appear at ANY nesting depth (e.g. a `dynamic` inside a
     // `network_interface` block), so handle it before the prefix-guarded skip.
     if (k === 'dynamic') {
-      expandDynamicInto(prefix, v, scope, out)
+      expandDynamicInto(at, v, scope, out)
       continue
     }
-    if (prefix === '' && (NON_ATTR_BLOCKS.has(k) || RESOURCE_META.has(k)))
+    if (at.path === '' && (NON_ATTR_BLOCKS.has(k) || RESOURCE_META.has(k)))
       continue
-    const key = prefix ? `${prefix}.${k}` : k
+    const key = pathIn(at, k)
     if (isNestedBlock(v)) {
-      out.blocks.push(key) // record the block path (even if empty)
-      collectNestedBlocks(key, v, scope, out)
+      out.blocks.add(key) // record the block path (even if empty)
+      collectNestedBlocks(at, k, v, scope, out)
     } else if (Array.isArray(v)) {
-      out.lists[key] = {
+      put(k, {
         kind: 'resolved',
         // What `ignore_changes` names are attributes, and no references.
         items: v.map((x) =>
           key === 'lifecycle.ignore_changes'
             ? resolveValue(x, scope)
-            : attributeValue(x, scope),
+            : read(x, key),
         ),
-      }
+      })
     } else if (typeof v !== 'object') {
       // A scalar-typed raw value (string/number/boolean). Usually resolves to
       // a scalar literal. BUT a function-call string (`'${concat(...)}'` etc.)
@@ -3542,31 +3808,32 @@ function collect(
       // array where they expect a scalar (Phase 0 routing contract). An
       // unresolvable function call stays an `unresolved` NormalizedValue in
       // attributes (honest — not a known list, not a known scalar).
-      const resolved = attributeValue(v, scope)
+      const resolved = read(v, key)
       if (resolved.kind === 'literal' && Array.isArray(resolved.value)) {
-        out.lists[key] = {
+        put(k, {
           kind: 'resolved',
           items: (resolved.value as readonly Scalar[]).map((x) =>
             itemValue(x, v, scope),
           ),
-        }
+        })
       } else {
-        out.attributes[key] = resolved
+        put(k, resolved)
       }
     }
   }
 }
 
+type Values = ReturnType<Found['flat']>
+
 /**
- * The attributes of a block as it is `written` in the `.tf` files. One that only
+ * The attributes of a block as it is written in the `.tf` files. One that only
  * the block as it is `judged` has, with the values of `.tfvars` files, in a
  * `dynamic` block, is not known.
  */
 function asInFiles(
-  judged: Extracted,
-  written: Extracted,
+  judged: Values,
+  { attributes, lists }: Values,
 ): NormalizedResource['writtenInFiles'] {
-  const { attributes, lists } = written
   for (const key of Object.keys({ ...judged.attributes, ...judged.lists }))
     if (!Object.hasOwn(attributes, key) && !Object.hasOwn(lists, key))
       attributes[key] = { kind: 'unresolved', expr: '' }
@@ -3578,10 +3845,20 @@ function extractAttrs(
   block: Record<string, unknown> | undefined,
   scope: Scope,
   { all }: Pick<Extracted, 'all'> = { all: false },
-): Extracted {
-  const out = nothingYet(all)
-  if (block) collect('', withRoutes(type, block, scope), scope, out)
-  return out
+): Extracted & Values & { readonly content: Content } {
+  const content = new Content()
+  const out: Extracted = {
+    found: new Found(),
+    blocks: new Set(),
+    conditionalBlocks: new Set(),
+    notMade: new Map(),
+    all,
+    leftSome: false,
+    added: 0,
+  }
+  if (block)
+    collect({ path: '', content }, withRoutes(type, block, scope), scope, out)
+  return { ...out, ...out.found.flat(), content }
 }
 
 /** A route that is not known, which the graph cannot follow (`graph.ts`). */
@@ -3779,15 +4056,16 @@ function parseHclValue(
     const close = matchBracket(s, 0)
     if (close === -1 || (!lenient && close < s.length - 1)) return UNRESOLVED
     const body = s.slice(1, close)
-    const obj: Record<string, unknown> = {}
+    const all: [string, unknown][] = []
     for (const entry of splitTopLevelEntries(body)) {
       const kv = splitKeyVal(entry)
       if (!kv) return UNRESOLVED
       const v = parseHclValue(kv.val, lenient)
       if (v === UNRESOLVED) return UNRESOLVED
-      obj[kv.key] = v
+      all.push([kv.key, v])
     }
-    return obj
+    // fromEntries defines own properties: a `__proto__` key stays a key.
+    return Object.fromEntries(all)
   }
 
   // Array literal
@@ -4952,31 +5230,26 @@ function containersOf(
 }
 
 /**
- * The map object at a dotted path inside a block, or null if absent / not a
- * literal map. Handles two hcl2json shapes: a top-level map attribute
- * (`app_settings = { ... }` → `{ app_settings: {KEY:...} }`, object) and a
- * nested-block-then-map path (`environment { variables = {...} }` →
- * `{ environment: [{ variables: {KEY:...} }] }`, array[1] of object). A
- * whole-map reference (`= var.x`) shows up as an interpolated string and is
- * NOT a literal map → the caller treats it as unresolved.
+ * What is in each block of a name, for the rules on hardcoded secrets: what is
+ * written in each, also in a `dynamic` one that makes none, and what its elements
+ * give by the `.tf` files alone (`without-files.ts`).
  */
-function mapAt(
+function writtenBlocks(
   block: Record<string, unknown>,
-  path: string[],
-): Record<string, unknown> | null {
-  let cur: unknown = block
-  for (const seg of path) {
-    if (cur && typeof cur === 'object' && !Array.isArray(cur)) {
-      const obj = cur as Record<string, unknown>
-      const v = obj[seg]
-      // Nested block: array of one object — descend into it.
-      if (isNestedBlock(v)) cur = v[0]
-      else cur = v
-    } else return null
-  }
-  if (cur && typeof cur === 'object' && !Array.isArray(cur))
-    return cur as Record<string, unknown>
-  return null
+  name: string,
+  scope: Scope,
+): readonly Record<string, unknown>[] {
+  const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
+  const inFiles = withoutFiles(scope) ?? scope
+  return [
+    ...listOf(block[name]),
+    ...listOf(asObject(block.dynamic)[name]).flatMap((d) =>
+      listOf(asObject(d).content),
+    ),
+    ...dynamicBlocks(block, name, inFiles, () => false, true).map(
+      (b) => b.content,
+    ),
+  ].map(asObject)
 }
 
 /** true if a raw env-var value string is a `${...}` reference, not a literal. */
@@ -4994,34 +5267,38 @@ const envVarIsLiteral = (raw: unknown): boolean | undefined => {
  *  - aws_lambda_function: environment.variables
  *  - azurerm_*_function_app: app_settings
  *  - google_cloudfunctions2_function: service_config.environment_variables
+ * A block of these can be there more than once, or be a `dynamic` one: the
+ * variables of all of them count.
  */
 function envVarsOf(
   type: string,
   block: Record<string, unknown> | undefined,
   scope: Scope,
 ): EnvVarsInfo | undefined {
-  let path: string[] | null = null
-  if (type === AwsResource.LambdaFunction) path = ['environment', 'variables']
+  let at: readonly [map: string, inBlock?: string] | undefined
+  if (type === AwsResource.LambdaFunction) at = ['variables', 'environment']
   else if (
     type === AzureResource.LinuxFunctionApp ||
     type === AzureResource.WindowsFunctionApp ||
     type === AzureResource.FunctionApp
   )
-    path = ['app_settings']
+    at = ['app_settings']
   else if (type === GcpResource.Cloudfunctions2Function)
-    path = ['service_config', 'environment_variables']
-  if (!path || !block) return undefined
+    at = ['environment_variables', 'service_config']
+  if (!at || !block) return undefined
+  const [map, inBlock] = at
 
   // A whole-map reference (e.g. `app_settings = var.settings`) appears as an
   // interpolated string at the top-level segment, not a literal map.
-  const top = block[path[0]!]
+  const top = block[inBlock ?? map]
   if (typeof top === 'string' && isInterpolated(top))
     return { kind: 'unresolved' }
 
-  const map = mapAt(block, path)
-  if (map === null) return undefined // no env-var map declared → rule passes
+  const blocks = inBlock ? writtenBlocks(block, inBlock, scope) : [block]
+  const maps = blocks.map((b) => b[map]).filter(isBlock)
+  if (maps.length === 0) return undefined // no env-var map declared → rule passes
   const vars: EnvVar[] = []
-  for (const [name, raw] of Object.entries(map)) {
+  for (const [name, raw] of maps.flatMap((m) => Object.entries(m))) {
     const isLit = envVarIsLiteral(raw)
     if (isLit === undefined) continue // non-scalar value; skip
     // Resolve through scope so a `var.x` that bottoms out at a literal still
@@ -5153,10 +5430,12 @@ function normalizeOne(
         extractAttrs(type, block, inFiles, { all: true }),
       ),
     }),
-    blocks: extracted.blocks,
-    conditionalBlocks: extracted.conditionalBlocks.length
-      ? extracted.conditionalBlocks
-      : undefined,
+    ...(!extracted.content.isPlain && { nested: extracted.content }),
+    blocks: [...extracted.blocks],
+    conditionalBlocks:
+      extracted.conditionalBlocks.size > 0
+        ? [...extracted.conditionalBlocks]
+        : undefined,
     ...(extracted.notMade.size > 0 && { notMade: extracted.notMade }),
     policy: policyOf(
       type,
@@ -5354,17 +5633,18 @@ export function normalize(
       // that it did not.
       const given = readsGiven(block.for_each, scope)
       const written = elementIn(block.for_each, withoutFiles(scope))
-      const elementsWithout = new Map<Scope, Later<typeof written>>()
-      const withoutIn = (from: Scope): Later<typeof written> => {
-        let later = elementsWithout.get(from)
-        if (later === undefined) {
-          later = new Later(() =>
-            elementWithout(block.for_each, from, withoutGiven(from)),
-          )
-          elementsWithout.set(from, later)
+      const elementsThere = (there: (scope: Scope) => Scope) => {
+        const made = new Map<Scope, Later<typeof written>>()
+        return (from: Scope): Later<typeof written> => {
+          const later =
+            made.get(from) ??
+            new Later(() => elementWithout(block.for_each, from, there(from)))
+          made.set(from, later)
+          return later
         }
-        return later
       }
+      const withoutIn = elementsThere(withoutGiven)
+      const referencesIn = elementsThere(withReferences)
       for (const el of elements) {
         // Per-instance scope: copy the caller's scope so each.* bindings are
         // isolated to this instance (do NOT mutate the shared scope).
@@ -5380,6 +5660,10 @@ export function normalize(
           const own = withoutIteration(from)
           if (!unkeyed) own.set('each.value', value).set('each.key', key)
           const without = given && withoutIn(from)
+          setWrittenIn(own, {
+            scope: from,
+            element: () => referencesIn(from).value(element),
+          })
           // An unknown element is no written one either.
           return own
             .set(ELEMENT_FROM_OUTSIDE, unkeyed || fromOutside)

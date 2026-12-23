@@ -1160,7 +1160,7 @@ describe('the detail of a violation for a block that is not there', () => {
       .resource(AwsResource.Lb)
       .mustBeTrue('outer.access_logs.enabled' as AwsAttribute)
     expect(await detailOf(resource('aws_lb', outer + outer), asked)).toBe(
-      'must be true: outer.access_logs.enabled (no outer.access_logs block: var.off is false)',
+      'must be true: outer.access_logs.enabled (left out in the 1st of 2 outer blocks) (no outer.access_logs block: var.off is false)',
     )
   })
 
