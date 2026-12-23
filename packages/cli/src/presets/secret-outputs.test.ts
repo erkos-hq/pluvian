@@ -39,6 +39,7 @@ describe('coreSecurity: secrets in outputs', () => {
       'aws_db_instance.a.master_password',
       'aws_rds_cluster.a.master_password',
       'aws_iam_access_key.a.secret',
+      'aws_iam_access_key.a.ses_smtp_password_v4',
       'aws_secretsmanager_secret_version.a.secret_string',
       'data.aws_secretsmanager_secret_version.a.secret_string',
     ]

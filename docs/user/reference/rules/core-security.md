@@ -172,7 +172,7 @@ Covers network exposure, encryption at rest, IAM least-privilege, audit logging,
 - **Severity:** ✗ block
 - **Resources:** all resources
 - **Conditions:**
-  - Require outputs referencing aws_db_instance.password, aws_db_instance.master_password, aws_rds_cluster.master_password, aws_iam_access_key.secret, aws_secretsmanager_secret_version.secret_string, data.aws_secretsmanager_secret_version.secret_string to set `sensitive = true`
+  - Require outputs referencing aws_db_instance.password, aws_db_instance.master_password, aws_rds_cluster.master_password, aws_iam_access_key.secret, aws_iam_access_key.ses_smtp_password_v4, aws_secretsmanager_secret_version.secret_string, data.aws_secretsmanager_secret_version.secret_string to set `sensitive = true`
 - **Message:** Secret outputs must set sensitive = true
 - **Rationale:** Common control: do not expose secrets — PCI 3.5, GDPR Art. 32
 - **Framework mapping (derived):** PCI 3.5

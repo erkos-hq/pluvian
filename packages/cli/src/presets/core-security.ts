@@ -158,6 +158,7 @@ export const coreSecurity = pack([
       'aws_db_instance.master_password',
       'aws_rds_cluster.master_password',
       'aws_iam_access_key.secret',
+      'aws_iam_access_key.ses_smtp_password_v4',
       'aws_secretsmanager_secret_version.secret_string',
       'data.aws_secretsmanager_secret_version.secret_string',
       // Not `data.aws_ssm_parameter.value`: most of those hold the ID of an image.
