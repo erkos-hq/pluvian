@@ -115,6 +115,7 @@ describe('evaluate — block-presence on CONDITIONAL dynamic blocks (CNE)', () =
     const r = evaluate([denyRule], [ng(['remote_access'])])
     expect(r.violations).toHaveLength(0)
     expect(r.couldNotEvaluate).toHaveLength(1)
+    expect(r.couldNotEvaluate[0]?.reason).toMatch(/^remote_access block is a/)
   })
   it('mustHaveBlock degrades to CNE on a conditional block', () => {
     const r = evaluate([mustRule], [ng(['remote_access'])])

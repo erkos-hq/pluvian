@@ -36,9 +36,9 @@ import type { Shown } from '../hcl/shown'
 import { traceRoot } from '../hcl/trace'
 import { joinReasons } from '../hcl/why-unknown'
 import { copiedReason } from './copies'
-import { inEachBlock, presenceUnknown, type OfValue } from './each-block'
+import { inEachBlock, mayNotBeThere, type OfValue } from './each-block'
 import type { ConditionOutcome, NotKnown } from './outcome'
-import { attributeValues } from './values'
+import { attributeValues, blocksAt, valuesAt } from './values'
 import { entitiesOf, mayName, mayNameInPart, type Entity } from './entities'
 import {
   NOT_WIDE,
@@ -1253,49 +1253,65 @@ function evalRequireSslOnlyPolicy(
   }
 }
 
-/** The known items of a list, as text: Terraform makes `"22"` of a `22` there. */
-const literalItems = (items: NormalizedValue[]): string[] =>
-  items.flatMap((i) =>
-    i.kind === 'literal' && !Array.isArray(i.value) ? [String(i.value)] : [],
-  )
+/** What the blocks of a resource have for an attribute, as text: one value, or the
+ *  items of a list. Terraform makes `"22"` of a `22` there. */
+interface Listed {
+  /** What is there. */
+  readonly sure: readonly string[]
+  /** What is in a block that may not be there. */
+  readonly maybe: readonly string[]
+  /** Why nobody can know the rest, if one of the values is not known. */
+  readonly open?: NotKnown
+  /** Why it is not known whether what is in `maybe` is there. */
+  readonly unsure: (texts: readonly string[]) => NotKnown
+}
 
-const hasUnresolvedItem = (items: NormalizedValue[]): boolean =>
-  items.some((i) => i.kind === 'unresolved')
+function listedAt(r: NormalizedResource, attr: string): Listed {
+  const all = valuesAt(r, attr)
+  const known = all.flatMap(({ value, maybe }) =>
+    value.kind === 'literal' && !Array.isArray(value.value)
+      ? [{ text: String(value.value), maybe }]
+      : [],
+  )
+  const unknown = all.filter(({ value }) => value.kind === 'unresolved')
+  // A whole list that is not known is one value.
+  const isList = r.lists?.[attr]?.kind === 'resolved'
+  return {
+    sure: known.filter((k) => !k.maybe).map((k) => k.text),
+    maybe: known.filter((k) => k.maybe).map((k) => k.text),
+    ...(unknown.length > 0 && {
+      open: {
+        kind: 'cannotEvaluate',
+        reason: isList
+          ? `${attr} has an unresolved element`
+          : `${attr} is an unresolved reference`,
+        detail: why(unknown.map(({ value }) => value)),
+      },
+    }),
+    unsure: (texts) =>
+      mayNotBeThere(
+        known.flatMap(({ text, maybe }) =>
+          maybe && texts.includes(text) ? [maybe] : [],
+        ),
+      ),
+  }
+}
 
 /** Flag a list attribute that contains any forbidden value (three-way). */
 function evalListContains(
   c: ListContains,
   r: NormalizedResource,
 ): ConditionOutcome {
-  const l = r.lists?.[c.attr]
-  if (!l) {
-    // whole list may be an unresolved reference stored as a scalar
-    return r.attributes[c.attr]?.kind === 'unresolved'
-      ? {
-          kind: 'cannotEvaluate',
-          reason: `${c.attr} is an unresolved reference`,
-          detail: why([r.attributes[c.attr]]),
-        }
-      : { kind: 'pass' } // absent list -> nothing forbidden present
-  }
-  if (l.kind === 'unresolved')
-    return {
-      kind: 'cannotEvaluate',
-      reason: `${c.attr} is an unresolved reference`,
-    }
-  const found = literalItems(l.items).find((v) => c.values.includes(v))
+  const { sure, maybe, open, unsure } = listedAt(r, c.attr)
+  const isDenied = (text: string): boolean => c.values.includes(text)
+  const found = sure.find(isDenied)
   if (found !== undefined)
     return {
       kind: 'violation',
       detail: `${c.attr} contains "${found}"`,
     }
-  if (hasUnresolvedItem(l.items))
-    return {
-      kind: 'cannotEvaluate',
-      reason: `${c.attr} has an unresolved element`,
-      detail: why(l.items),
-    }
-  return { kind: 'pass' }
+  if (open) return open
+  return maybe.some(isDenied) ? unsure(c.values) : { kind: 'pass' }
 }
 
 /** Require a list attribute to include all of `values` (three-way). */
@@ -1303,36 +1319,17 @@ function evalListMustInclude(
   c: ListMustInclude,
   r: NormalizedResource,
 ): ConditionOutcome {
-  const l = r.lists?.[c.attr]
-  if (!l)
-    return r.attributes[c.attr]?.kind === 'unresolved'
-      ? {
-          kind: 'cannotEvaluate',
-          reason: `${c.attr} is an unresolved reference`,
-          detail: why([r.attributes[c.attr]]),
-        }
-      : {
-          kind: 'violation',
-          detail: `${c.attr} must include ${c.values.join(', ')}`,
-        }
-  if (l.kind === 'unresolved')
-    return {
-      kind: 'cannotEvaluate',
-      reason: `${c.attr} is an unresolved reference`,
-    }
-  const present = literalItems(l.items)
-  const missing = c.values.filter((v) => !present.includes(v))
+  const { sure, maybe, open, unsure } = listedAt(r, c.attr)
+  const missing = c.values.filter((v) => !sure.includes(v))
   if (missing.length === 0) return { kind: 'pass' }
-  if (hasUnresolvedItem(l.items))
-    return {
-      kind: 'cannotEvaluate',
-      reason: `${c.attr} has an unresolved element`,
-      detail: why(l.items),
-    }
-  return {
-    kind: 'violation',
-    detail: `${c.attr} must include ${missing.join(', ')}`,
-  }
+  if (open) return open
+  const inNone = missing.filter((v) => !maybe.includes(v))
+  return inNone.length === 0
+    ? unsure(missing)
+    : {
+        kind: 'violation',
+        detail: `${c.attr} must include ${inNone.join(', ')}`,
+      }
 }
 
 /**
@@ -1812,11 +1809,32 @@ function hasBlock(block: string, r: NormalizedResource): boolean {
 }
 
 /** Whether a block's presence is CONDITIONALLY unknown — a `dynamic` block
- *  whose `for_each` could not be resolved. The block may or may not be
- *  created at apply time, so block-presence rules degrade to
+ *  whose `for_each` could not be resolved, or a block in one. It may or may
+ *  not be created at apply time, so block-presence rules degrade to
  *  could-not-evaluate rather than a definite verdict. */
 function hasConditionalBlock(block: string, r: NormalizedResource): boolean {
   return r.conditionalBlocks?.includes(block) ?? false
+}
+
+/** Why it is not known whether there is such a block, where none is there for sure:
+ *  one may not be there (`hasConditionalBlock`), or may be in a block of which
+ *  nothing is known. */
+function presenceUnknown(
+  block: string,
+  r: NormalizedResource,
+): NotKnown | undefined {
+  const all = r.nested ? blocksAt(r.nested, block) : []
+  if (hasConditionalBlock(block, r)) {
+    const maybe = all.flatMap((b) => b.maybe ?? [])
+    return mayNotBeThere(maybe.length > 0 ? maybe : [{ path: block }])
+  }
+  const unread = all.flatMap((b) => b.block.unread ?? [])
+  if (unread.length === 0) return undefined
+  return {
+    kind: 'cannotEvaluate',
+    reason: `whether there is a ${block} block is not known`,
+    detail: why(unread),
+  }
 }
 
 /** Same-resource: pass iff the resource declares the given nested block. */
@@ -1825,12 +1843,12 @@ function evalMustHaveBlock(
   r: NormalizedResource,
 ): ConditionOutcome {
   if (hasBlock(c.block, r)) return { kind: 'pass' }
-  if (hasConditionalBlock(c.block, r))
-    return {
-      kind: 'cannotEvaluate',
-      reason: presenceUnknown(c.block),
+  return (
+    presenceUnknown(c.block, r) ?? {
+      kind: 'violation',
+      detail: `missing ${c.block} block`,
     }
-  return { kind: 'violation', detail: `missing ${c.block} block` }
+  )
 }
 
 /** Same-resource: flag iff the resource declares the given nested block. */
@@ -1843,12 +1861,7 @@ function evalDenyBlockPresence(
       kind: 'violation',
       detail: `${c.block} block must not be declared`,
     }
-  if (hasConditionalBlock(c.block, r))
-    return {
-      kind: 'cannotEvaluate',
-      reason: presenceUnknown(c.block),
-    }
-  return { kind: 'pass' }
+  return presenceUnknown(c.block, r) ?? { kind: 'pass' }
 }
 
 /**
@@ -2536,7 +2549,7 @@ function evalDenyIfReachable(
   if (result.conditional)
     return {
       kind: 'cannotEvaluate',
-      reason: `path to ${c.targetType} is partially unresolvable — an opaque routing reference hides the chain`,
+      reason: `whether there is a path to ${c.targetType} is not known`,
       detail: result.because,
     }
   return { kind: 'pass' }
@@ -2568,7 +2581,7 @@ function evalDenyIfSharedWith(
   if (result.conditional)
     return {
       kind: 'cannotEvaluate',
-      reason: `${c.sharedType} reference is unresolvable — cannot rule out sharing with ${c.otherType}`,
+      reason: `whether it shares a ${c.sharedType} with a ${c.otherType} is not known`,
       detail: result.because,
     }
   return { kind: 'pass' }
@@ -2609,7 +2622,7 @@ function evalDenyIfReachableAttr(
   if (result.conditional)
     return {
       kind: 'cannotEvaluate',
-      reason: `path to ${c.targetType} is partially unresolvable — cannot confirm its ${c.attr}`,
+      reason: `whether there is a path to a ${c.targetType} with ${c.attr} in [${c.values.join(', ')}] is not known`,
       detail: result.because,
     }
   return { kind: 'pass' }

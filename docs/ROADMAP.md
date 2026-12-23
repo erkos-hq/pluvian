@@ -1930,20 +1930,27 @@ How to read them on `main`:
   (ingress, tags, NACL, ECS env, `dynamic` content) treat the module's own
   identical sole ref (`${var.admin_port}`) as the call's: could-not-evaluate.
   Fix: thread `own` through those extractors for the resource's own text.
-- **An optional `dynamic` block is judged as if it were there** — PARTLY DONE in
+- ✅ **An optional `dynamic` block is judged as if it were there** — DONE in
   2.11.0 (found by the 7c security gate round 6). Where the condition is known, the block
   is there or it is not (`givesSome`, `normalize.ts`). Where it is not known, a rule on an
   attribute judges both cases, and is could-not-evaluate if they differ
   (`each-block.ts`): `dynamic "server_side_encryption" { for_each = var.enable_sse ? [1]
   : [] … enabled = true }` passed `mustBeTrue(server_side_encryption.enabled)` on
-  DynamoDB. Still OPEN: `listContains`, `listMustInclude`, and the rules that follow
-  references, which take the block as one that is there.
+  DynamoDB. For a list, what is in such a block may be there (`listedAt`,
+  `evaluate.ts`). For a rule that follows references, a reference in it is a link that
+  there may be (`Held`, `values.ts`). And a block in one that may not be there may not
+  be there either (`blocksOf`, `normalize.ts`).
 - **Two `dynamic` blocks of which one is there are could-not-evaluate** — OPEN,
   precision, by design in 2.11.0. With `for_each = var.x ? [1] : []` in one
   `default_action` and `var.x ? [] : [1]` in the other, both a redirect, there is always
   one. pluvian judges each block by itself, and says that there may be none. Until 2.11.0
   this passed. Fix: compare the conditions, and take one that is the opposite of another
   as such.
+- **A block of which there is one in any case counts as one that may not be there** — OPEN,
+  precision. `for_each = var.x ? ["a"] : ["b"]` and `concat(["a"], var.l)` give a block
+  in any case. pluvian says that there may be none, so a rule on a block that is there
+  is could-not-evaluate. Fix: ask of each branch, and of each part, whether it gives
+  something.
 - **A finding can give a block made from a `toset(…)` another number than Terraform** —
   OPEN, LOW, wording but for one case. Terraform sorts a set and drops what is there
   twice, and pluvian takes the list as it is written: `in the 1st of 2 setting blocks`
@@ -2226,13 +2233,12 @@ How to read them on `main`:
   `public_access_cidrs = flatten([[["0.0.0.0/0"]], ["10.0.0.0/8"]])` passed
   `listContains`, and empty lists that were left counted as elements of a
   `dynamic` block, so a `deny` that is not there closed a port.
-- **`listMustInclude` counts items of a `dynamic` block that may not
-  exist** — OPEN, a **silent false pass**, LOW (rare; pre-existing; 7c
+- ✅ **`listMustInclude` counts items of a `dynamic` block that may not
+  exist** — DONE in 2.11.0 (`listedAt`, `evaluate.ts`). A silent false pass, LOW (7c
   security gate round 13, confirmed by the quality gate round 14). A
   `dynamic "allow"` with `for_each = var.on ? [1] : []` beside a literal
-  `allow` block: its `ports` count as present, so `listMustInclude(
-  "allow.ports", "443")` passes. A rule on an attribute that is no list judges both
-  cases since 2.11.0 (`each-block.ts`). Fix: the same for the lists.
+  `allow` block: its `ports` counted as present, so `listMustInclude(
+  "allow.ports", "443")` passed. It is could-not-evaluate now.
 - ✅ **A GCP firewall's `ports` from a variable is no ports** — DONE (2.5.1;
   `portsOf`, `normalize.ts`). A false violation: `allow { ports = var.https }`
   read as no ports, which means all ports. The list is resolved now, and

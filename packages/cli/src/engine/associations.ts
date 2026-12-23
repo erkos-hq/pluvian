@@ -16,7 +16,7 @@ import {
 import { resourcesNamed } from '../hcl/resources-named'
 import { put } from './graph-walk'
 import { placesOf, scopeKey } from './graph'
-import { addTo, inWords, reasonOf } from './reasons'
+import { addTo, inWords, reasonOf, whetherThere } from './reasons'
 import { valuesAt } from './values'
 
 /** Whether a resource is named. `label`: by a text that is its name in the
@@ -155,12 +155,15 @@ export function associationsOf(
       asked: new Map(),
     }
     for (const child of byType.get(childType) ?? [])
-      for (const written of valuesAt(child, via)) {
+      for (const { value: written, maybe } of valuesAt(child, via)) {
         const value = asExpression(written)
+        const whyMaybe = maybe && whetherThere(address(child), maybe)
         if (value.kind === 'literal') {
           const text = value.value
           if (typeof text !== 'string' || !labels.has(text)) continue
-          index.labels.add(scopeKey(child.file, text))
+          const label = scopeKey(child.file, text)
+          if (whyMaybe) because(index.possible, label, whyMaybe)
+          else index.labels.add(label)
           index.labelsAnywhere.add(text)
           continue
         }
@@ -171,8 +174,11 @@ export function associationsOf(
           for (const place of placesOf(child.file, name, value))
             // Only to keep the index small, as `names`.
             if (!declared.has(place)) continue
-            else if (certain && !value.given) index.certain.add(place)
-            else because(index.possible, place, why)
+            // A whole block names it (`mayBeLeftOut`): not in which attribute.
+            else if (!certain || value.given || value.mayBeLeftOut)
+              because(index.possible, place, why)
+            else if (whyMaybe) because(index.possible, place, whyMaybe)
+            else index.certain.add(place)
         for (const label of says.labels) {
           because(index.possible, scopeKey(child.file, label), why)
           index.labelsAnywhere.add(label)
@@ -207,7 +213,7 @@ export function associationsOf(
       if (possible.length > 0)
         return {
           kind: 'possible',
-          reason: `a resource of type ${childType} may name this one in its ${via}, in a value that pluvian does not work out`,
+          reason: `a resource of type ${childType} may name this one in its ${via} — cannot tell for certain`,
           detail: inWords(possible),
         }
       if (index.labelsAnywhere.has(r.name))

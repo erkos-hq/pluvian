@@ -18,9 +18,17 @@ import {
   type Walk,
   type Way,
 } from './graph-walk'
-import { firstOf, inWords, lastPart, NOT_KNOWN, reasonOf } from './reasons'
-import { attributeValues, valuesAt } from './values'
-import { NormalizedResource, NormalizedValue, Unresolved } from '../hcl/model'
+import {
+  firstOf,
+  inWords,
+  lastPart,
+  NOT_KNOWN,
+  reasonOf,
+  whetherThere,
+  type MaybeBlock,
+} from './reasons'
+import { heldBy, valuesAt, type Held } from './values'
+import { NormalizedResource, Unresolved } from '../hcl/model'
 import {
   firstNameIn,
   instancesNamed,
@@ -489,11 +497,13 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
     link: Link,
     r: NormalizedResource,
     from: string,
-    via: string,
-    value: NormalizedValue,
+    { via, value, maybe }: Held,
   ): void => {
+    const whyMaybe = maybe && whetherThere(cleanAddr(from), maybe)
     if (value.kind === 'literal') {
-      joinNamed(sure, link, { from, via }, String(value.value))
+      const edges = whyMaybe ? possible : sure
+      const edge = { from, via, because: whyMaybe }
+      joinNamed(edges, link, edge, String(value.value))
       return
     }
     const named = read(value.expr)
@@ -508,8 +518,11 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
       if (declared.length === 0) unnamed = true
       for (const addr of declared) {
         const to = instanceAt(addr, keys?.get(name))
-        if (certain && !value.given) join(sure, link, { from, to, via })
-        else join(possible, link, { from, to, via, because, choice })
+        if (!certain || value.given)
+          join(possible, link, { from, to, via, because, choice })
+        else if (whyMaybe)
+          join(possible, link, { from, to, via, because: whyMaybe })
+        else join(sure, link, { from, to, via })
       }
     }
     for (const name of named.sure) add(name, true)
@@ -528,6 +541,7 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
     from: string,
     via: string,
     value: Unresolved,
+    maybe: MaybeBlock | undefined,
   ): void => {
     const edge = { from, via, edgeType: 'structural' } as const
     const first = firstNameIn(value.expr)
@@ -541,7 +555,10 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
     const perhaps = [...named.maybe].filter((n) => !named.mentioned.has(n))
     if (value.given) perhaps.push(...named.sure)
     else for (const name of named.sure) certain.add(scopeKey(r.file, name))
-    for (const to of certain) sure.add({ ...edge, to })
+    if (maybe) {
+      const because = whetherThere(cleanAddr(from), maybe)
+      for (const to of certain) possible.add({ ...edge, to, because })
+    } else for (const to of certain) sure.add({ ...edge, to })
     if (perhaps.length === 0) return
     const because = reasonOf(cleanAddr(from), via, value)
     const choice = namesOne(via) ? value : undefined
@@ -555,7 +572,8 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
     const had = new Set<string>()
     for (const r of instances) {
       const lastText = new Map<Link, string>()
-      for (const [via, value] of attributeValues(r)) {
+      for (const held of heldBy(r)) {
+        const { via, value, maybe } = held
         const link = linkOf(via, r.type)
         // A text says nothing, but as a name.
         if (value.kind === 'literal' && !link?.byName) continue
@@ -567,11 +585,11 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
           if ((lastText.get(link) ?? text) !== text) inMany.add(from)
           lastText.set(link, text)
         }
-        const said = `${via}\0${text}`
+        const said = `${via}\0${maybe ? 'maybe' : ''}\0${text}`
         if (had.has(said)) continue
         had.add(said)
-        if (link) consider(link, r, from, via, value)
-        else if (value.kind === 'unresolved') depend(r, from, via, value)
+        if (link) consider(link, r, from, held)
+        else if (value.kind === 'unresolved') depend(r, from, via, value, maybe)
       }
     }
   }
@@ -868,13 +886,15 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
     direction: Direction,
   ): Search => {
     const wanted = new Set(values.map(String))
-    // What each has: one value, or that of each block (`lists`).
+    // What each has: the values of each block.
     const attrsAt = (addr: string) =>
       nodes.get(addr)?.map((r) => valuesAt(r, attr)) ?? []
-    const isWanted = (v: NormalizedValue) =>
-      v.kind === 'unresolved'
+    const isWanted = ({ value, maybe }: Held) =>
+      value.kind === 'unresolved'
         ? undefined
-        : !Array.isArray(v.value) && wanted.has(String(v.value))
+        : !Array.isArray(value.value) &&
+          wanted.has(String(value.value)) &&
+          (maybe ? undefined : true)
     return {
       key: JSON.stringify([targetType, attr, values, direction]),
       targetType,
@@ -894,8 +914,11 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
       because: (addr) =>
         attrsAt(addr)
           .flat()
-          .flatMap((v) =>
-            v.kind === 'unresolved' ? reasonOf(cleanAddr(addr), attr, v) : [],
+          .filter((held) => isWanted(held) === undefined)
+          .map(({ value, maybe }) =>
+            value.kind === 'unresolved'
+              ? reasonOf(cleanAddr(addr), attr, value)
+              : maybe && whetherThere(cleanAddr(addr), maybe),
           )[0] ?? `${attr} is not the same in each ${cleanAddr(addr)}`,
       direction,
       follows: () => true,

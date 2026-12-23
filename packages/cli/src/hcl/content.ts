@@ -46,8 +46,10 @@ export class Content implements NestedBlock {
 }
 
 /** The values of an argument: one, or each item of a list. */
-const itemsOf = (value: ArgumentValue): readonly NormalizedValue[] =>
-  value.kind === 'resolved' ? value.items : [value]
+export const valuesOf = (
+  value: ArgumentValue | undefined,
+): readonly NormalizedValue[] =>
+  value?.kind === 'resolved' ? value.items : value ? [value] : []
 
 /**
  * The values of each path, in the order that they are found in. One that is there
@@ -73,7 +75,10 @@ export class Found {
     for (const [path, values] of this.of) {
       const [only, ...more] = values
       if (more.length > 0)
-        lists.push([path, { kind: 'resolved', items: values.flatMap(itemsOf) }])
+        lists.push([
+          path,
+          { kind: 'resolved', items: values.flatMap(valuesOf) },
+        ])
       else if (only?.kind === 'resolved') lists.push([path, only])
       else if (only) attributes.push([path, only])
     }

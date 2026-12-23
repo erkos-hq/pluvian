@@ -260,7 +260,7 @@ A block can be there more than once: written twice, or made by a `dynamic` block
 - `.mustBeTrue()`, `.mustBeFalse()`, `.mustBeSet()`, `.mustEqual()`, `.mustBeOneOf()`, `.mustBeAtLeast()` and `.mustBeAtMost()` hold if they hold for every block. A block that leaves the attribute out counts as one without it.
 - `.denyValue()` and `.denyWhenTrue()` fire if one block has the value.
 - An HTTP listener passes `.denyPlaintextListener()` only if every `default_action` is a redirect.
-- `.listContains()` and `.listMustInclude()` take the lists of all blocks together.
+- `.listContains()` and `.listMustInclude()` take the lists of all blocks together. One value that is no list (`value = "enabled"`) counts as a list of one.
 
 The finding says which block it is:
 
@@ -277,7 +277,11 @@ If pluvian cannot tell whether a block is there, it judges the resource with the
 | `enabled = true` | Could-not-evaluate: it passes with the block, and not without it. |
 | `enabled = false` | A violation: it does not pass either way. |
 
-`.listContains()`, `.listMustInclude()` and the rules that follow references do not judge both cases yet. They take such a block as one that is there.
+It is the same for the other rules:
+
+- For `.listContains()` and `.listMustInclude()`, a value in such a block is one that may be there.
+- For the rules that follow references, such as `.denyIfReachable()` and `.mustHaveAssociated()`, a reference in such a block is a link that may be there. If the answer depends on it, the rule is could-not-evaluate.
+- For `.mustHaveBlock()` and `.denyBlockPresence()`, a block inside one that may not be there may not be there either.
 
 ### IAM policies
 

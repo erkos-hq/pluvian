@@ -48,3 +48,16 @@ export function reasonOf(
   const of = `${attr} of ${address}`
   return value.because ? `${of}: ${value.because}` : `${of} is not known`
 }
+
+/** A block that may not be there, by its path, with why that is not known. */
+export interface MaybeBlock {
+  readonly path: string
+  readonly because?: string
+}
+
+/** Why what a block of a resource says may not be so: the block may not be there. */
+export const whetherThere = (
+  address: string,
+  { path, because }: MaybeBlock,
+): string =>
+  `whether ${address} has this ${path} block is not known${because ? `: ${because}` : ''}`

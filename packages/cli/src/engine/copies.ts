@@ -34,8 +34,7 @@ const COPIED: readonly CopiedAttribute[] = [
 /**
  * Why the value of `attr`, which `r` leaves out, may be the source's, or
  * undefined if it is not. A block that may not be there (`conditionalBlocks`)
- * is enough to make `r` a copy. It is not enough to give the default, and
- * neither is a block inside it.
+ * is enough to make `r` a copy. It is not enough to give the default.
  */
 export function copiedReason(
   r: NormalizedResource,
@@ -48,10 +47,7 @@ export function copiedReason(
       c.type === r.type &&
       c.attr === attr &&
       c.by.some((b) => blocks.includes(b) || maybe.includes(b)) &&
-      !(
-        blocks.includes(c.block) &&
-        !maybe.some((b) => c.block.startsWith(`${b}.`))
-      ),
+      !blocks.includes(c.block),
   )
   return copied && `${attr} is left out: ${copied.reason}`
 }

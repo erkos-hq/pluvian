@@ -3451,7 +3451,8 @@ interface Extracted {
   /** What each path has, in all blocks. */
   readonly found: Found
   readonly blocks: Set<string>
-  /** Dynamic blocks whose `for_each` is unresolvable — presence unknown. */
+  /** Dynamic blocks whose `for_each` is unresolvable, and the blocks in one:
+   *  presence unknown. */
   readonly conditionalBlocks: Set<string>
   /** Dynamic blocks that are known to make none, by path, with why. */
   readonly notMade: Map<string, string>
@@ -3482,6 +3483,8 @@ const sizeOf = (content: unknown): number =>
 interface Place {
   readonly path: string
   readonly content: Content
+  /** The block, or one round it, may not be there. */
+  readonly maybe?: boolean
 }
 
 const pathIn = (at: Place, name: string): string =>
@@ -3544,8 +3547,7 @@ function expandDynamicInto(
           out.leftSome = true
           continue
         }
-      } else if (own || gives) out.blocks.add(path)
-      else out.conditionalBlocks.add(path)
+      } else blocksOf(out, at.maybe || !(own || gives)).add(path)
       const iterator = typeof dobj.iterator === 'string' ? dobj.iterator : name
       const given = own
         ? { from: dobj.for_each, elementsOf: elementsIn }
@@ -3560,6 +3562,7 @@ function expandDynamicInto(
           {
             path,
             content: at.content.add(name, { made: true, maybe }),
+            maybe: at.maybe || maybe !== undefined,
           },
           block.content,
           block.scope,
@@ -3568,6 +3571,10 @@ function expandDynamicInto(
     }
   }
 }
+
+/** The paths of the blocks that are there, or of those that may not be. */
+const blocksOf = (out: Extracted, maybe = false): Set<string> =>
+  maybe ? out.conditionalBlocks : out.blocks
 
 /** What an element makes: the content of a block, with the scope to read it in. */
 interface MadeBlock {
@@ -3659,14 +3666,16 @@ function collectNestedBlocks(
         {
           path: pathIn(at, name),
           content: at.content.add(name),
+          maybe: at.maybe,
         },
         b,
         scope,
         out,
       )
     else {
-      const unread = { ...notKnown(b, scope), mayBeLeftOut: true } as const
-      at.content.add(name, { unread })
+      const value = { ...notKnown(b, scope), mayBeLeftOut: true } as const
+      const given = isGiven(b, value.expr, scope)
+      at.content.add(name, { unread: given ? { ...value, given } : value })
     }
 }
 
@@ -3788,7 +3797,7 @@ function collect(
       continue
     const key = pathIn(at, k)
     if (isNestedBlock(v)) {
-      out.blocks.add(key) // record the block path (even if empty)
+      blocksOf(out, at.maybe).add(key) // record the block path (even if empty)
       collectNestedBlocks(at, k, v, scope, out)
     } else if (Array.isArray(v)) {
       put(k, {
