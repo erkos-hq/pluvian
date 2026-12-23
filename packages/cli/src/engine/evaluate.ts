@@ -2,10 +2,11 @@ import {
   Rule,
   Condition,
   ResourceTarget,
-  isLeftOutCondition,
+  LeftOutCondition,
   UnknownEffect,
 } from '../spec/rule'
 import {
+  ArgumentValue,
   NormalizedResource,
   NormalizedOutput,
   NormalizedBinding,
@@ -20,6 +21,8 @@ import {
   PolicyInfo,
   PolicyStatement,
   PolicyText,
+  Scalar,
+  Unresolved,
   address,
   displayAddress,
   providerSource,
@@ -27,12 +30,15 @@ import {
 } from '../hcl/model'
 import { associationsOf, type Associations } from './associations'
 import { buildGraph, formatPath, scopeKey, ResourceGraph } from './graph'
-import { canBe, expressionIn, mayBeWritten } from '../hcl/expression'
+import { canBe, canGive, expressionIn, mayBeWritten } from '../hcl/expression'
 import { toBool, toNumber } from '../hcl/scalar'
 import type { Shown } from '../hcl/shown'
 import { traceRoot } from '../hcl/trace'
 import { joinReasons } from '../hcl/why-unknown'
 import { copiedReason } from './copies'
+import { inEachBlock, presenceUnknown, type OfValue } from './each-block'
+import type { ConditionOutcome, NotKnown } from './outcome'
+import { attributeValues } from './values'
 import { entitiesOf, mayName, mayNameInPart, type Entity } from './entities'
 import {
   NOT_WIDE,
@@ -118,10 +124,6 @@ export interface CheckReport {
    *  above, and change neither the exit code nor the approval. */
   readonly waived: Waived[]
 }
-
-type NotKnown = { kind: 'cannotEvaluate'; reason: string; detail?: string }
-type ConditionOutcome =
-  { kind: 'pass' } | { kind: 'violation'; detail: string } | NotKnown
 
 type DenyIngress = Extract<Condition, { kind: 'denyIngress' }>
 type DenyEgress = Extract<Condition, { kind: 'denyEgress' }>
@@ -892,41 +894,72 @@ function evalMustHaveTags(
   return { kind: 'violation', detail: `missing tags: ${missing.join(', ')}` }
 }
 
-const isLiteralTrue = (v: NormalizedValue | undefined): boolean =>
-  v?.kind === 'literal' && toBool(v.value) === true
+const PASS = { kind: 'pass' } as const
+
+/** A violation. `inEachBlock` adds which block it is in. */
+const broken = (detail: string): ConditionOutcome => ({
+  kind: 'violation',
+  detail,
+})
+
+/**
+ * What a condition says that asks the same of some arguments, in each block that
+ * has them (`inEachBlock`). `ofValue` says of a violation which argument it is.
+ */
+function askEach<Attr extends string>(
+  r: NormalizedResource,
+  attrs: readonly Attr[],
+  asks: string,
+  ofValue: (attr: Attr) => OfValue,
+): ConditionOutcome {
+  const outcomes = attrs.map((attr) => inEachBlock(r, attr, ofValue(attr)))
+  const failing = outcomes.flatMap((o) =>
+    o.kind === 'violation' ? [o.detail] : [],
+  )
+  if (failing.length > 0) return broken(`${asks}: ${failing.join(', ')}`)
+  const open = outcomes.filter((o) => o.kind === 'cannotEvaluate')
+  return open[0]
+    ? {
+        kind: 'cannotEvaluate',
+        reason: open[0].reason,
+        detail: joinReasons(open.map((o) => o.detail)),
+      }
+    : PASS
+}
+
+/** A boolean that is not known. */
+const unknownFlag = (attr: string, value: Unresolved): ConditionOutcome => ({
+  kind: 'cannotEvaluate',
+  reason: 'attribute is an unresolved reference',
+  detail: whyOf({ attributes: { [attr]: value } }, [attr]),
+})
+
+/** `true` or `false`, if a value is one of these. */
+const flagIn = (v: ArgumentValue | undefined): boolean | undefined => {
+  const flag = v?.kind === 'literal' ? toBool(v.value) : undefined
+  return typeof flag === 'boolean' ? flag : undefined
+}
 
 /**
  * Boolean attribute must be true. An absent attribute counts as not-true
  * (matches the AWS default of `false` for the attributes this targets,
  * e.g. storage_encrypted); an unresolved value degrades to cannotEvaluate.
  */
-function evalMustBeTrue(
+const evalMustBeTrue = (
   c: MustBeTrue,
   r: NormalizedResource,
-): ConditionOutcome {
-  let sawUnknown = false
-  const failing: string[] = []
-  for (const attr of c.attrs) {
-    const v = r.attributes[attr]
-    if (v?.kind === 'unresolved') {
-      sawUnknown = true
-      continue
-    }
-    if (!isLiteralTrue(v)) failing.push(attr)
-  }
-  if (failing.length > 0)
-    return { kind: 'violation', detail: `must be true: ${failing.join(', ')}` }
-  if (sawUnknown)
-    return {
-      kind: 'cannotEvaluate',
-      reason: 'attribute is an unresolved reference',
-      detail: whyOf(r, c.attrs),
-    }
-  return { kind: 'pass' }
-}
-
-const isLiteralFalse = (v: NormalizedValue | undefined): boolean =>
-  v?.kind === 'literal' && toBool(v.value) === false
+): ConditionOutcome =>
+  askEach(
+    r,
+    c.attrs,
+    'must be true',
+    (attr) => (v) =>
+      v?.kind === 'unresolved'
+        ? unknownFlag(attr, v)
+        : flagIn(v) === true
+          ? PASS
+          : broken(attr),
+  )
 
 /**
  * Boolean attribute must be explicitly false. Absent counts as a
@@ -934,75 +967,51 @@ const isLiteralFalse = (v: NormalizedValue | undefined): boolean =>
  * (e.g. EKS `vpc_config.endpoint_public_access`). Unresolved, or absent where
  * a copy can take it from its source (`copies.ts`) => cannot evaluate.
  */
-function evalMustBeFalse(
+const evalMustBeFalse = (
   c: MustBeFalse,
   r: NormalizedResource,
-): ConditionOutcome {
-  let unknown: string | undefined
-  const failing: string[] = []
-  for (const attr of c.attrs) {
-    const v = r.attributes[attr]
-    if (isLiteralFalse(v)) continue
-    const reason =
-      v === undefined
-        ? copiedReason(r, attr)
-        : v.kind === 'unresolved'
-          ? 'attribute is an unresolved reference'
-          : undefined
-    if (reason === undefined) failing.push(attr)
-    else unknown ??= reason
-  }
-  if (failing.length > 0)
-    return { kind: 'violation', detail: `must be false: ${failing.join(', ')}` }
-  if (unknown !== undefined)
-    return {
-      kind: 'cannotEvaluate',
-      reason: unknown,
-      detail: whyOf(r, c.attrs),
-    }
-  return { kind: 'pass' }
-}
+): ConditionOutcome =>
+  askEach(r, c.attrs, 'must be false', (attr) => (v) => {
+    if (v?.kind === 'unresolved') return unknownFlag(attr, v)
+    if (flagIn(v) === false) return PASS
+    const reason = v === undefined ? copiedReason(r, attr) : undefined
+    return reason === undefined
+      ? broken(attr)
+      : { kind: 'cannotEvaluate', reason }
+  })
 
 /**
- * AwsAttribute must be present. Absent is the violation; any value — literal
- * or an unresolved reference — counts as set (so this never degrades to
- * cannotEvaluate: presence is statically knowable).
+ * AwsAttribute must be present. Absent is the violation, and so is an empty list;
+ * any other value — literal or an unresolved reference — counts as set. In a block
+ * that may not be there it is not known.
  */
-function evalMustBeSet(c: MustBeSet, r: NormalizedResource): ConditionOutcome {
-  const missing = c.attrs.filter((a) => r.attributes[a] === undefined)
-  if (missing.length > 0)
-    return { kind: 'violation', detail: `must be set: ${missing.join(', ')}` }
-  return { kind: 'pass' }
-}
+const evalMustBeSet = (c: MustBeSet, r: NormalizedResource): ConditionOutcome =>
+  askEach(
+    r,
+    c.attrs,
+    'must be set',
+    (attr) => (v) =>
+      v === undefined || (v.kind === 'resolved' && v.items.length === 0)
+        ? broken(attr)
+        : PASS,
+  )
 
 /** Boolean attribute must not be true (absent => not-true => pass). */
-function evalDenyWhenTrue(
+const evalDenyWhenTrue = (
   c: DenyWhenTrue,
   r: NormalizedResource,
-): ConditionOutcome {
-  let sawUnknown = false
-  const offending: string[] = []
-  for (const attr of c.attrs) {
-    const v = r.attributes[attr]
-    if (v?.kind === 'unresolved') {
-      sawUnknown = true
-      continue
-    }
-    if (isLiteralTrue(v)) offending.push(attr)
-  }
-  if (offending.length > 0)
-    return {
-      kind: 'violation',
-      detail: `must not be true: ${offending.join(', ')}`,
-    }
-  if (sawUnknown)
-    return {
-      kind: 'cannotEvaluate',
-      reason: 'attribute is an unresolved reference',
-      detail: whyOf(r, c.attrs),
-    }
-  return { kind: 'pass' }
-}
+): ConditionOutcome =>
+  askEach(
+    r,
+    c.attrs,
+    'must not be true',
+    (attr) => (v) =>
+      v?.kind === 'unresolved'
+        ? unknownFlag(attr, v)
+        : flagIn(v) === true
+          ? broken(attr)
+          : PASS,
+  )
 
 /** Deny a public ACL. Absent `acl` => default private => pass. */
 function evalDenyAcl(c: DenyAcl, r: NormalizedResource): ConditionOutcome {
@@ -1019,55 +1028,59 @@ function evalDenyAcl(c: DenyAcl, r: NormalizedResource): ConditionOutcome {
   return { kind: 'pass' }
 }
 
+/** One of the arguments that is not known. */
+const unknownArgument = (attr: string, value: Unresolved): NotKnown => ({
+  kind: 'cannotEvaluate',
+  reason: `${attr} is an unresolved reference`,
+  detail: becauseOf(value),
+})
+
+/**
+ * What a condition says that asks for one argument, in each block that has it. One
+ * that is left out breaks it, but for `couldNotEvaluateWhenLeftOut` (a `null` one is
+ * dropped in normalizing: it is left out).
+ */
+const asksFor = (
+  c: LeftOutCondition,
+  r: NormalizedResource,
+  asks: string,
+  isRight: (value: Scalar) => boolean,
+): ConditionOutcome =>
+  inEachBlock(r, c.attr, (v) => {
+    if (v?.kind === 'unresolved') return unknownArgument(c.attr, v)
+    if (v === undefined && c.leftOutReason !== undefined)
+      return {
+        kind: 'cannotEvaluate',
+        reason: `${c.attr} is left out: ${c.leftOutReason}`,
+      }
+    return v?.kind === 'literal' && isScalar(v.value) && isRight(v.value)
+      ? PASS
+      : broken(`${c.attr} must ${asks}`)
+  })
+
+const isScalar = (value: Scalar | readonly Scalar[]): value is Scalar =>
+  !Array.isArray(value)
+
 /** AwsAttribute must equal a specific value (absent => not equal => violation). */
-function evalMustEqual(c: MustEqual, r: NormalizedResource): ConditionOutcome {
-  const v = r.attributes[c.attr]
-  if (v?.kind === 'unresolved')
-    return {
-      kind: 'cannotEvaluate',
-      reason: `${c.attr} is an unresolved reference`,
-      detail: why([v]),
-    }
-  if (
-    v?.kind === 'literal' &&
-    !Array.isArray(v.value) &&
-    String(v.value) === c.value
-  )
-    return { kind: 'pass' }
-  return { kind: 'violation', detail: `${c.attr} must equal "${c.value}"` }
-}
+const evalMustEqual = (c: MustEqual, r: NormalizedResource): ConditionOutcome =>
+  asksFor(c, r, `equal "${c.value}"`, (v) => String(v) === c.value)
+
+const asNumber = (value: Scalar): number =>
+  numberIn({ kind: 'literal', value }) ?? NaN
 
 /** Numeric attribute must be >= min (absent/below => violation). */
-function evalMustBeAtLeast(
+const evalMustBeAtLeast = (
   c: MustBeAtLeast,
   r: NormalizedResource,
-): ConditionOutcome {
-  const v = r.attributes[c.attr]
-  if (v?.kind === 'unresolved')
-    return {
-      kind: 'cannotEvaluate',
-      reason: `${c.attr} is an unresolved reference`,
-      detail: why([v]),
-    }
-  if ((numberIn(v) ?? NaN) >= c.min) return { kind: 'pass' }
-  return { kind: 'violation', detail: `${c.attr} must be >= ${c.min}` }
-}
+): ConditionOutcome =>
+  asksFor(c, r, `be >= ${c.min}`, (v) => asNumber(v) >= c.min)
 
 /** Numeric attribute must be <= max (absent/above => violation). */
-function evalMustBeAtMost(
+const evalMustBeAtMost = (
   c: MustBeAtMost,
   r: NormalizedResource,
-): ConditionOutcome {
-  const v = r.attributes[c.attr]
-  if (v?.kind === 'unresolved')
-    return {
-      kind: 'cannotEvaluate',
-      reason: `${c.attr} is an unresolved reference`,
-      detail: why([v]),
-    }
-  if ((numberIn(v) ?? NaN) <= c.max) return { kind: 'pass' }
-  return { kind: 'violation', detail: `${c.attr} must be <= ${c.max}` }
-}
+): ConditionOutcome =>
+  asksFor(c, r, `be <= ${c.max}`, (v) => asNumber(v) <= c.max)
 
 /** Whether all of these hold. One that does not is enough for a no. */
 const allOf = (...answers: Answer[]): Answer => {
@@ -1456,29 +1469,20 @@ const mayBeDenied = (
   !denyValueExcludedByLiteral(v.expr, denylist) &&
   !denyValueExcludedByResourceAttr(v.expr, denylist)
 
-/** Flag a scalar attribute whose literal value is in a forbidden set. */
+/** Flag an attribute whose literal value is in a forbidden set. */
 function evalDenyValue(c: DenyValue, r: NormalizedResource): ConditionOutcome {
   // Another way to write a GCP grant says it under names of its own.
   const granted = r.grants?.[c.attr]
-  const v = granted ? undefined : r.attributes[c.attr]
-  if (v !== undefined) {
-    if (v.kind === 'unresolved') {
-      if (!mayBeDenied(v, c.values)) return { kind: 'pass' }
-      return {
-        kind: 'cannotEvaluate',
-        reason: `${c.attr} is an unresolved reference`,
-        detail: why([v]),
-      }
-    }
-    if (!Array.isArray(v.value) && c.values.includes(String(v.value)))
-      return { kind: 'violation', detail: `${c.attr} is "${String(v.value)}"` }
-    return { kind: 'pass' }
-  }
-  // Absent as a scalar — may be a list aggregated from repeated nested blocks
-  // (e.g. a multi-`access{}` BigQuery dataset), or the grants.
-  const list = r.lists?.[c.attr]
-  const items = granted ?? (list?.kind === 'resolved' ? list.items : [])
-  return evalDenyItems(c, items, granted ? entitiesOf(r.type, c.values) : [])
+  if (granted) return evalDenyItems(c, granted, entitiesOf(r.type, c.values))
+  return inEachBlock(r, c.attr, (v) => {
+    if (v === undefined) return PASS
+    if (v.kind === 'resolved') return evalDenyItems(c, v.items, [])
+    if (v.kind === 'unresolved')
+      return mayBeDenied(v, c.values) ? unknownArgument(c.attr, v) : PASS
+    return isScalar(v.value) && c.values.includes(String(v.value))
+      ? broken(`${c.attr} is "${v.value}"`)
+      : PASS
+  })
 }
 
 /**
@@ -1536,33 +1540,19 @@ function evalDenyItems(
  * or any other value is a violation (mirror of denyValue); unresolved =>
  * cannot evaluate.
  */
-function evalMustBeOneOf(
+const evalMustBeOneOf = (
   c: MustBeOneOf,
   r: NormalizedResource,
-): ConditionOutcome {
-  const v = r.attributes[c.attr]
-  if (v?.kind === 'unresolved')
-    return {
-      kind: 'cannotEvaluate',
-      reason: `${c.attr} is an unresolved reference`,
-      detail: why([v]),
-    }
-  if (
-    v?.kind === 'literal' &&
-    !Array.isArray(v.value) &&
-    c.values.includes(String(v.value))
+): ConditionOutcome =>
+  asksFor(c, r, `be one of ${c.values.join(', ')}`, (v) =>
+    c.values.includes(String(v)),
   )
-    return { kind: 'pass' }
-  return {
-    kind: 'violation',
-    detail: `${c.attr} must be one of ${c.values.join(', ')}`,
-  }
-}
 
 /**
  * Flag a plaintext listener (`protocol` HTTP/TCP) — unless it exists only
  * to redirect to HTTPS (`default_action.type = "redirect"`), the standard
- * safe pattern. Absent/unresolved protocol => pass / could-not-evaluate.
+ * safe pattern. Absent/unresolved protocol => pass / could-not-evaluate. So is an
+ * action that is not known, if it can be a redirect.
  */
 function evalDenyPlaintextListener(
   _c: DenyPlaintextListener,
@@ -1577,13 +1567,17 @@ function evalDenyPlaintextListener(
       detail: why([proto]),
     }
   if (!PLAINTEXT_PROTOCOLS.has(String(proto.value))) return { kind: 'pass' }
-  const action = r.attributes['default_action.type']
-  if (action?.kind === 'literal' && action.value === 'redirect')
-    return { kind: 'pass' } // HTTP->HTTPS redirect is fine
-  return {
-    kind: 'violation',
-    detail: `plaintext listener (protocol ${String(proto.value)})`,
-  }
+  return inEachBlock(r, 'default_action.type', (type) =>
+    type?.kind === 'literal' && type.value === 'redirect'
+      ? PASS
+      : type?.kind === 'unresolved' &&
+          (type.mayBeLeftOut ||
+            // It is required: Terraform takes a `null` only where a default replaces it.
+            type.expr === 'null' ||
+            canGive(type.expr, 'redirect'))
+        ? unknownArgument('default_action.type', type)
+        : broken(`plaintext listener (protocol ${String(proto.value)})`),
+  )
 }
 
 /**
@@ -1834,7 +1828,7 @@ function evalMustHaveBlock(
   if (hasConditionalBlock(c.block, r))
     return {
       kind: 'cannotEvaluate',
-      reason: `${c.block} block is a dynamic block with an unresolvable for_each — presence unknown`,
+      reason: presenceUnknown(c.block),
     }
   return { kind: 'violation', detail: `missing ${c.block} block` }
 }
@@ -1852,7 +1846,7 @@ function evalDenyBlockPresence(
   if (hasConditionalBlock(c.block, r))
     return {
       kind: 'cannotEvaluate',
-      reason: `${c.block} block is a dynamic block with an unresolvable for_each — presence unknown`,
+      reason: presenceUnknown(c.block),
     }
   return { kind: 'pass' }
 }
@@ -2410,6 +2404,10 @@ function evalDenyLocalBackend(
   ]
 }
 
+/** Whether a value that is not known can be a text that is written in the code. */
+const mayBePlaintext = ({ notWritten, expr }: Unresolved): boolean =>
+  !notWritten && mayBeWritten(expr)
+
 /**
  * Same-resource: a `connection {}` block (used by file/remote-exec
  * provisioners) with a plaintext secret — a `connection.<key>` attribute
@@ -2422,30 +2420,28 @@ function evalDenyPlaintextConnectionSecret(
   _c: DenyPlaintextConnectionSecret,
   r: NormalizedResource,
 ): ConditionOutcome {
-  const { attributes } = r.writtenInFiles ?? r
-  const hits: string[] = []
-  const maybe: string[] = []
-  for (const [attr, v] of Object.entries(attributes)) {
+  const hits = new Set<string>()
+  const maybe = new Map<string, NormalizedValue>()
+  for (const [attr, v] of attributeValues(r.writtenInFiles ?? r)) {
     if (!attr.startsWith('connection.')) continue
     const field = attr.slice('connection.'.length)
     if (!SECRET_NAME_PATTERN.test(field)) continue
-    if (v.kind === 'literal') {
-      hits.push(field)
-      continue
-    }
+    if (v.kind === 'literal') hits.add(field)
     // A reference is the safe pattern.
-    if (!v.notWritten && mayBeWritten(v.expr)) maybe.push(attr)
+    else if (mayBePlaintext(v)) maybe.set(attr, v)
   }
-  if (hits.length > 0)
+  if (hits.size > 0)
     return {
       kind: 'violation',
-      detail: `plaintext secret in connection block: ${hits.join(', ')} — use a reference (Secrets Manager / SSM / a runtime file read)`,
+      detail: `plaintext secret in connection block: ${[...hits].join(', ')} — use a reference (Secrets Manager / SSM / a runtime file read)`,
     }
-  return maybe.length > 0
+  return maybe.size > 0
     ? {
         kind: 'cannotEvaluate',
         reason: 'connection block secret may be plaintext',
-        detail: whyOf({ attributes }, maybe),
+        detail: whyOf({ attributes: Object.fromEntries(maybe) }, [
+          ...maybe.keys(),
+        ]),
       }
     : { kind: 'pass' }
 }
@@ -2685,20 +2681,6 @@ function evalCondition(
   r: NormalizedResource,
   ctx: EvalContext,
 ): ConditionOutcome {
-  // `couldNotEvaluateWhenLeftOut`: a left-out attribute (a `null` one is
-  // dropped in normalizing) is no violation, for the rule's reason. A value
-  // held as a list (a key in repeated nested blocks, a list function's
-  // result) is in `lists`, not `attributes`: it is set, so it is judged.
-  if (
-    isLeftOutCondition(c) &&
-    c.leftOutReason !== undefined &&
-    r.attributes[c.attr] === undefined &&
-    r.lists?.[c.attr] === undefined
-  )
-    return {
-      kind: 'cannotEvaluate',
-      reason: `${c.attr} is left out: ${c.leftOutReason}`,
-    }
   switch (c.kind) {
     case 'denyIngress':
       return evalDenyIngress(c, r, ctx)

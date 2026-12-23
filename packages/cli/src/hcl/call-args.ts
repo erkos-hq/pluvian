@@ -63,7 +63,8 @@ import {
   readsOutside,
   TEXTS,
 } from './outside'
-import { asVariable, bindGiven } from './variables'
+import { setWrittenIn, withReferences } from './with-references'
+import { asVariable, bindGiven, passOn } from './variables'
 import { CALLER, Later, withoutGiven } from './without-given'
 
 /**
@@ -364,10 +365,13 @@ function inCaller(v: unknown, scope: Scope, hops: number): Sized {
     return compound(v, scope, one(undecided(v)))
   }
   if (Array.isArray(v)) return list(v.map((x) => inCaller(x, scope, hops)))
-  if (isPlainObject(v))
-    return map(
+  if (isPlainObject(v)) {
+    const copy = map(
       Object.entries(v).map(([k, x]) => [k, inCaller(x, scope, hops)] as const),
     )
+    passOn(v, copy.value, scope)
+    return copy
+  }
   return one(v)
 }
 
@@ -493,19 +497,26 @@ export interface FromOutside {
    * has none.
    */
   readonly given?: Marks
+  /** The call in the scopes that `withReferences` makes. */
+  readonly written?: Elsewhere
 }
 
-/** The arguments of a call that are marked, and whether its elements are. */
-interface Marks {
-  readonly args: ReadonlySet<string>
-  readonly element: boolean
+/** A call in another scope of its caller. */
+interface Elsewhere {
   /**
-   * The call as it is without what the caller was given, for each scope of
-   * the caller that it is bound in (with the `.tfvars` files, and without).
+   * The call there, for each scope of the caller that it is bound in (with the
+   * `.tfvars` files, and without).
    */
-  readonly without: Map<Scope, Without>
+  readonly calls: Map<Scope, CallThere>
   /** The `for_each` of the call, as written. */
   readonly forEach: unknown
+}
+
+/** The arguments of a call that are marked, and whether its elements are. The call is
+ *  as it is without what the caller was given. */
+interface Marks extends Elsewhere {
+  readonly args: ReadonlySet<string>
+  readonly element: boolean
 }
 
 /** Nothing from outside: a call `bindCallArguments` is given no marks for. */
@@ -527,9 +538,10 @@ export function callFromOutside(
   for (const [name, value] of args)
     if (readsOutside(value, callerScope, element)) out.add(name)
   const given = callGiven(args, forEach, callerScope)
+  const written = { calls: new Map(), forEach }
   return given === undefined
-    ? { args: out, element }
-    : { args: out, element, given }
+    ? { args: out, element, written }
+    : { args: out, element, written, given }
 }
 
 /** What of a call reads a text that the caller was given: as `callFromOutside`. */
@@ -543,24 +555,28 @@ function callGiven(
   for (const [name, value] of args)
     if (readsGiven(value, callerScope, element)) out.add(name)
   return element || out.size > 0
-    ? { args: out, element, without: new Map(), forEach }
+    ? { args: out, element, calls: new Map(), forEach }
     : undefined
 }
 
 /**
- * One call in a scope of the caller without what the caller was given
- * (`withoutGiven`): what its marked arguments are there. The elements of a
+ * One call in another scope of the caller, without what the caller was given
+ * (`withoutGiven`), say: what its marked arguments are there. The elements of a
  * call share it, so an argument that names no `each.*` is bound once for all
  * of them, and they get the same value: what reads it reads it once
  * (`mapsRead`, `normalize.ts`). Nothing is worked out before a mark is read.
  */
-class Without {
+class CallThere {
   private readonly shared = new Map<string, Later<unknown>>()
   private readonly scope: Later<Scope>
   private readonly element: Later<(el: ForEachElement) => ForEachElement>
 
-  constructor(forEach: unknown, callerScope: Scope) {
-    this.scope = new Later(() => withoutGiven(callerScope))
+  constructor(
+    forEach: unknown,
+    callerScope: Scope,
+    there: (scope: Scope) => Scope,
+  ) {
+    this.scope = new Later(() => there(callerScope))
     // The element in the same place there; not known where there is none.
     this.element = new Later(() =>
       elementWithout(forEach, callerScope, this.scope.value),
@@ -586,25 +602,24 @@ class Without {
 }
 
 /**
- * What the marked arguments of one element of a call are marked with: each
- * as it is bound without what the caller was given, for later.
+ * What the arguments of one element of a call are in another scope of the caller
+ * (`there`), for later. The marked ones are marked with that, without what the caller
+ * was given.
  */
-function marksOf(
-  given: Marks,
+function argumentsIn(
+  there: (scope: Scope) => Scope,
+  { calls, forEach }: Elsewhere,
   el: ForEachElement,
   callerScope: Scope,
 ): (name: string, value: unknown) => Later<unknown> {
-  let without = given.without.get(callerScope)
-  if (without === undefined) {
-    without = new Without(given.forEach, callerScope)
-    given.without.set(callerScope, without)
-  }
-  const shared = without
+  const shared =
+    calls.get(callerScope) ?? new CallThere(forEach, callerScope, there)
+  calls.set(callerScope, shared)
   // This element's call there, made for the first mark that is read.
-  const there = new Later(() => shared.call(el))
+  const own = new Later(() => shared.call(el))
   return (name, value) =>
     mentionsEach(value)
-      ? new Later(() => argumentOf(there.value, value))
+      ? new Later(() => argumentOf(own.value, value))
       : shared.same(name, value)
 }
 
@@ -628,6 +643,10 @@ function marksOf(
  *
  * Each is bound as one of the type of the module's variable, with what the call
  * leaves open about it (`bindGiven`).
+ *
+ * The scope also remembers how to work out the arguments where each single value
+ * with a name is a reference (`with-references.ts`), for the rule on secrets in an
+ * environment.
  */
 export function bindCallArguments(
   moduleScope: Scope,
@@ -638,7 +657,7 @@ export function bindCallArguments(
 ): void {
   const c = call(el, callerScope)
   const given = fromOutside.given
-  const markOf = given && marksOf(given, el, callerScope)
+  const markOf = given && argumentsIn(withoutGiven, given, el, callerScope)
   // The caller's scope: the marks are bound in that scope without what was
   // given, which `withoutGiven` makes first.
   if (given) moduleScope.set(CALLER, callerScope)
@@ -658,6 +677,20 @@ export function bindCallArguments(
       )
     }
   }
+  const written = fromOutside.written ?? {
+    calls: new Map(),
+    forEach: undefined,
+  }
+  setWrittenIn(moduleScope, {
+    scope: callerScope,
+    args: () => {
+      const valueOf = argumentsIn(withReferences, written, el, callerScope)
+      return Array.from(args, ([name, value]) => [
+        name,
+        valueOf(name, value).value,
+      ])
+    },
+  })
   // An `unkeyed` element has no each.*: binding a synthetic key would hand the
   // child a literal no rule objects to — a silent pass instead of
   // could-not-evaluate.

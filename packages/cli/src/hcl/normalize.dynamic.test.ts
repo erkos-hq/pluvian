@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import { normalize, buildScope } from './normalize'
 
+/** The values that two blocks have for one argument. */
+const bothOf = (...values: (string | boolean)[]) => ({
+  kind: 'resolved',
+  items: values.map((value) => ({ kind: 'literal', value })),
+})
+
 // hcl2json shape (verified): `dynamic: { <name>: [ { content: [{ ... }],
 // for_each, iterator? } ] }`. The default iterator is the block NAME, so
 // content refs use `${<name>.value}` / `${<name>.value.<field>}` (NOT
@@ -38,14 +44,11 @@ describe('normalize — dynamic blocks (non-ingress/egress/tags) expanded into a
     const scope = buildScope([parsed])
     const res = normalize(parsed, 'main.tf', raw, scope)
     const x = res[0]!
-    // Two elements → two `settings.enabled` values collected; the LAST one
-    // wins for the dotted attribute key (both write settings.enabled). The
-    // block path `settings` is recorded.
+    // Two elements → two blocks, each with its own value: `lists` has both, as
+    // for two written blocks. The block path `settings` is recorded.
     expect(x.blocks).toContain('settings')
-    expect(x.attributes['settings.enabled']).toEqual({
-      kind: 'literal',
-      value: false, // last element wins
-    })
+    expect(x.attributes['settings.enabled']).toBeUndefined()
+    expect(x.lists?.['settings.enabled']).toEqual(bothOf(true, false))
   })
 
   it('expands a resolvable map for_each and substitutes <iterator>.value.<field>', () => {
@@ -74,10 +77,7 @@ describe('normalize — dynamic blocks (non-ingress/egress/tags) expanded into a
     const res = normalize(parsed, 'main.tf', raw, scope)
     const x = res[0]!
     expect(x.blocks).toContain('settings')
-    expect(x.attributes['settings.flag']).toEqual({
-      kind: 'literal',
-      value: false, // last map entry (b) wins
-    })
+    expect(x.lists?.['settings.flag']).toEqual(bothOf(true, false))
   })
 
   it('keeps content once with unresolved values when for_each is unresolvable (honest)', () => {
@@ -252,6 +252,49 @@ describe('normalize — dynamic blocks (non-ingress/egress/tags) expanded into a
     })
   })
 
+  it('gives a block in it the elements of its own, also by the same name', () => {
+    const parsed = {
+      resource: {
+        azurerm_linux_function_app: {
+          x: [
+            {
+              // `count` is an argument here, not that of the resource.
+              written: [{ count: 2 }],
+              dynamic: {
+                outer: [
+                  {
+                    iterator: 'it',
+                    for_each: ['one'],
+                    content: [
+                      {
+                        name: '${it.value}',
+                        dynamic: {
+                          inner: [
+                            {
+                              iterator: 'it',
+                              for_each: ['two'],
+                              content: [{ name: '${it.value}' }],
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    }
+    const [res] = normalize(parsed, 'main.tf', raw, buildScope([parsed]))
+    expect(res?.attributes).toEqual({
+      'written.count': { kind: 'literal', value: 2 },
+      'outer.name': { kind: 'literal', value: 'one' },
+      'outer.inner.name': { kind: 'literal', value: 'two' },
+    })
+  })
+
   it('honors an explicit iterator = "each" (substitutes each.value)', () => {
     const parsed = {
       variable: { cfg: [{ default: ['on', 'off'] }] },
@@ -275,10 +318,7 @@ describe('normalize — dynamic blocks (non-ingress/egress/tags) expanded into a
     }
     const scope = buildScope([parsed])
     const res = normalize(parsed, 'main.tf', raw, scope)
-    expect(res[0]?.attributes['settings.enabled']).toEqual({
-      kind: 'literal',
-      value: 'off', // last element wins
-    })
+    expect(res[0]?.lists?.['settings.enabled']).toEqual(bothOf('on', 'off'))
   })
 })
 

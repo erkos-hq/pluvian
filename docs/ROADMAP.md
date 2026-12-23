@@ -1047,7 +1047,14 @@ own-the-WASM future mitigation.
   would decide something new, the module it is given to does not read it: in the
   entries of a network ACL, in the rules of Azure and GCP, for the protocol of a
   rule, in a list that a function gives to a `dynamic` block, below a joined
-  condition, and by way of a local of the module (`strict`, `normalize.ts`).
+  condition, and by way of a local of the module (`strict`, `normalize.ts`). Since
+  2.11.0 a condition can also choose what a `dynamic` block goes over, and there it holds
+  for each value of an element that is an expression of the caller, also where a module
+  between the two has worked it out or a local has it (`chosenElements`), and for the
+  condition itself (`var.mode == "p" ? [1] : []`), but for a port that is open by it, or
+  a statement of a policy (`givesSome`). Where the block
+  itself has one beside the element, `[ingress.value, var.on ? … : …]` or in another
+  argument of a port, the element is not read (`chosenContent`, `isMadeUp`).
   Where it reads a list that way, this holds for each conditional in it, as it
   cannot be seen whose it is. Precision: `on = var.a && var.b`, with both known,
   is could-not-evaluate in the module; `settleCondition` in the caller's scope
@@ -1075,7 +1082,9 @@ own-the-WASM future mitigation.
     the marks (`withoutGiven`, `without-given.ts`). What says which
     environment or region a resource is in is worked out in that scope too,
     so it does not go by a name that the module in the middle made. The rules
-    do not read it yet: the value that a call binds is as it was.
+    read it only for what a condition or a function chooses for a `dynamic`
+    block, since 2.11.0 (`chosenElements`, `normalize.ts`): elsewhere the value
+    that a call binds is as it was.
 - **Literal-name association by cloud identifier** — OPEN. The literal link
   (`bucket = "data"` → `aws_s3_bucket.data`) compares the literal with the
   parent's Terraform LABEL. Comparing it with the parent's identifier
@@ -1872,12 +1881,12 @@ How to read them on `main`:
     one to the other: `aws_subnet.a[count.index]` in the association does not say whether
     both have the same table. No preset asks. Fix: for certain where the table is not one of
     a block, or where there is no association at all.
-  - **A `dynamic` block over what is written out has only the last one of it** — OPEN, LOW, a
-    pass in silence: see "A `dynamic` block's elements: the last one won". With
+  - ✅ **A `dynamic` block over what is written out has only the last one of it** — DONE in
+    2.11.0: a rule that follows references reads the value of each block (`valuesAt`,
+    `engine/values.ts`). With
     `for_each = { a = aws_network_interface.a.id, b = aws_network_interface.b.id }` a machine
-    has the interface `b` only, and with a list of two subnets a load balancer is in the
-    second one only. It is older with two `aws_subnet` blocks, and new in 2.10.0 with two
-    instances of one block, a violation before. None in the 1,098 folders.
+    had the interface `b` only, and with a list of two subnets a load balancer was in the
+    second one only.
   - **An association with `count` counts for each subnet of the block** — OPEN, LOW, a pass in
     silence (pre-existing). With `count = 2` and three subnets, the third one has none, and
     an association with an unknown subnet is not taken to be its. Fix: a place for each
@@ -1906,39 +1915,60 @@ How to read them on `main`:
   (7c security gate round 26, x06, `main` too): over `users = [local.u1]`
   with `u1 = { pw = "S3cret" }`, `password = user.value.pw` reads as a
   reference and passes `denyLiteral`.
-- **A `dynamic` block's elements: the last one won** — **not fixed on `main`; fixed only on the archive tag (7c quality gate rounds 5–6, s2/d1/d6)**. Not only for blocks allowed once: a repeatable
-  `dynamic "access"` passed cis-gcp `bigquery-no-public-access`. Each element
-  is now a block, joined with the literal blocks of that name.
-  On `main`, a written block wins over the `dynamic` one too: with `user { password = var.pw }` beside a
-  `dynamic "user"` whose `content` has `password = "S3cret"`, `denyLiteral` passes (seen again by the test gate of
-  the `.tfvars` fix).
-- **A key set in exactly ONE of several repeated blocks** — OPEN
-  (pre-existing on `main`; 7c quality gate round 6). It stays a scalar
-  attribute, so the other blocks — which leave it out — are not seen: two
-  `ebs_block_device` blocks, one with `encrypted = true`, pass
-  `mustBeTrue`. A key in two or more blocks counts the others (`absent`).
-  Fix: route it to `lists` with `absent` too — check every reader of a
-  repeated-block key first (graph, associations, special extractors).
+- ✅ **A `dynamic` block's elements: the last one won** — DONE in 2.11.0 (`content.ts`,
+  `each-block.ts`; found by the 7c quality gate rounds 5–6). Each element is a block of
+  its own, beside the written ones of that name, and a rule asks each of them. Until then
+  a repeatable `dynamic "access"` passed cis-gcp `bigquery-no-public-access`, if its last
+  element was as it should be. With `user { password = var.pw }` beside a `dynamic "user"`
+  whose `content` has `password = "S3cret"`, `denyLiteral` passed.
+- ✅ **A key set in exactly ONE of several repeated blocks** — DONE in 2.11.0
+  (`each-block.ts`; found by the 7c quality gate round 6). The blocks that leave it out
+  were not seen: two `ebs_block_device` blocks, one with `encrypted = true`, passed
+  `mustBeTrue`. The finding says which block leaves it out.
 - **The call's template map keys in `ImportTable.text`** — OPEN, precision
   (7c quality gate round 6). Extractors that read with provenance `unknown`
   (ingress, tags, NACL, ECS env, `dynamic` content) treat the module's own
   identical sole ref (`${var.admin_port}`) as the call's: could-not-evaluate.
   Fix: thread `own` through those extractors for the resource's own text.
 - **An optional `dynamic` block is judged as if it were there** — PARTLY DONE in
-  2.11.0 (`givesSome`, `normalize.ts`): where the condition is known, the block is
-  there or it is not. Still OPEN where it is not known, a
-  **silent false pass** (pre-existing on `main`; found by the 7c security
-  gate round 6). `dynamic "server_side_encryption" { for_each =
-  var.enable_sse ? [1] : [] … enabled = true }` passes
-  `mustBeTrue(server_side_encryption.enabled)` on DynamoDB, as does
-  `root_block_device` with `for_each = var.devs`: the block may not exist. A
-  lone instance that may not exist is collected as if it did (round 6's
-  unknown item reaches only a key set in two or more blocks). Its value is
-  "this, or no block" — a choice, where a list's items are all there: adding
-  an unknown item would make a maybe block with a bad value a violation
-  (`judgeEach`: a violation wins), not could-not-evaluate. Fix: carry "may
-  not exist" on the value, and judge both outcomes — a violation only when
-  the absent outcome is one too.
+  2.11.0 (found by the 7c security gate round 6). Where the condition is known, the block
+  is there or it is not (`givesSome`, `normalize.ts`). Where it is not known, a rule on an
+  attribute judges both cases, and is could-not-evaluate if they differ
+  (`each-block.ts`): `dynamic "server_side_encryption" { for_each = var.enable_sse ? [1]
+  : [] … enabled = true }` passed `mustBeTrue(server_side_encryption.enabled)` on
+  DynamoDB. Still OPEN: `listContains`, `listMustInclude`, and the rules that follow
+  references, which take the block as one that is there.
+- **Two `dynamic` blocks of which one is there are could-not-evaluate** — OPEN,
+  precision, by design in 2.11.0. With `for_each = var.x ? [1] : []` in one
+  `default_action` and `var.x ? [] : [1]` in the other, both a redirect, there is always
+  one. pluvian judges each block by itself, and says that there may be none. Until 2.11.0
+  this passed. Fix: compare the conditions, and take one that is the opposite of another
+  as such.
+- **A finding can give a block made from a `toset(…)` another number than Terraform** —
+  OPEN, LOW, wording but for one case. Terraform sorts a set and drops what is there
+  twice, and pluvian takes the list as it is written: `in the 1st of 2 setting blocks`
+  can be the 2nd, or the only one. The one case: a statement of a policy that has a
+  `sid`, and is there twice by that, is could-not-evaluate (before 2.11.0 too, but not
+  where a condition chooses the set). The elements of a map have the order of their
+  keys, but a key that is an expression (`(var.z) = …`) comes first. And the block for
+  the `optional(…)` attributes that an object leaves out is counted last, and once. Fix:
+  sort in `toset`, but check what else goes by the order.
+- **A `dynamic` block over a part of a value is not known, though the value is** — OPEN,
+  precision. `for_each = var.o.rules` or `local.a["b"]` is could-not-evaluate also where
+  the default or the local says what is there. The same goes for what a function makes of
+  an object: `merge(var.o, {})`. Fix: look up the part, or work out the function, and
+  keep with the result what the object leaves out (`leavesOut`, `variables.ts`).
+- **What a module does not take of an object is still asked for** — OPEN, LOW, precision.
+  The caller has `object({ a = optional(string), b = optional(string) })` and leaves out
+  `b`; the module has `object({ a = string })`. Terraform gives the module no `b`, but a
+  `dynamic` block over the object is could-not-evaluate there. Fix: keep the names of what
+  is left out (`leavesOut`, `variables.ts`), and drop those that the type of the module
+  does not have.
+- **A `dynamic` block in a `dynamic` block is read in part** — OPEN, precision. The
+  elements of the outer one are not put into a block in it: with `inner { v =
+  outer.value }`, `v` is not known, nor is what an inner `for_each` gives that is made of
+  it. Fix: substitute in the blocks in the content too, but not where one has an iterator
+  of the same name.
 - **A literal in parentheses holding a backslash escape or a heredoc** —
   OPEN (pre-existing on `main`; 7c security gate round 6).
   `password = ("hunter\"2")` and `password = (<<EOT … EOT)` stay unresolved,
@@ -2201,9 +2231,8 @@ How to read them on `main`:
   security gate round 13, confirmed by the quality gate round 14). A
   `dynamic "allow"` with `for_each = var.on ? [1] : []` beside a literal
   `allow` block: its `ports` count as present, so `listMustInclude(
-  "allow.ports", "443")` passes. The scalar path adds an unknown item for
-  such a block; the nested-list merge does not. Fix: mark the merged list
-  as holding an unknown item.
+  "allow.ports", "443")` passes. A rule on an attribute that is no list judges both
+  cases since 2.11.0 (`each-block.ts`). Fix: the same for the lists.
 - ✅ **A GCP firewall's `ports` from a variable is no ports** — DONE (2.5.1;
   `portsOf`, `normalize.ts`). A false violation: `allow { ports = var.https }`
   read as no ports, which means all ports. The list is resolved now, and
@@ -2240,7 +2269,8 @@ How to read them on `main`:
     `<condition> ? [1] : []` where `holds` knows the condition, and since 2.11.0 the
     same in parentheses or in another conditional, and `var.on ? var.rules : []`. Not
     read: the same in a local, `!= null` or `length(…) > 0` joined with another
-    condition, a `for`, functions such as `compact`, `keys` and `setunion`, and in a
+    condition, one on `each.key` or `each.value`, a `for`, `concat` with a
+    part that is not known, functions such as `compact`, `keys` and `setunion`, and in a
     module a switch that its caller gives as a comparison or another condition (`open
     = var.env != "prod"`, `open = !var.closed`). In 677 directories of public repos,
     no such block was one that `main` flagged. Fix: follow a local and a variable in
@@ -2281,7 +2311,18 @@ How to read them on `main`:
   - **A very large set of rules fills the memory** — OPEN, LOW (found by the
     security gate; AWS before 2.5.1 too). Each element of a `dynamic` block gets a
     rule for each of its ports, so a file of 47 KB with 6,000 elements and 6,000
-    ports ends the process. Fix: above a limit, one rule that is not known.
+    ports ends the process. Fix: above a limit, one rule that is not known. (The
+    blocks that a rule on an attribute reads have such a limit since 2.11.0, for each
+    resource: `MOST_ADDED`, `normalize.ts`. With `count = 1000` and three `dynamic` blocks
+    in each other, over lists of 21, they still fill it. A limit for all resources would
+    let one file make the violations of another could-not-evaluate. Fix: one tree of
+    blocks for the instances that are the same. The length of a text is not counted
+    either: with one of 300 KB that is put together in each of 15,000 blocks, as in
+    `"1${local.t}"`, `.mustBeAtLeast()` and `.mustBeAtMost()` fill it, as they read
+    each as a number. Before 2.11.0 that took a `count`: of many blocks one was read.
+    One that is written in a list in a list, `[["…"]]`, fills it when the file is read,
+    where 2.10.0 read one of the blocks. And the `environment` of a function has an
+    entry for each key that each element gives, also since 2.11.0.)
   - **A Google firewall with `disabled = true` counts** — OPEN, LOW, a false
     violation (pre-existing).
   - **The order of Azure and GCP rules is not read** — OPEN, LOW (a false
@@ -2587,9 +2628,8 @@ How to read them on `main`:
   `mustBeFalse` now, as in the `ai-generated` example spec. An instance made
   with `clone` or `point_in_time_restore_context` and no `ip_configuration`
   can take the setting from its source, so it is could-not-evaluate
-  (`src/engine/copies.ts`). Still passed: `ipv4_enabled = false` in a `dynamic`
-  block that may not be there (see "An optional `dynamic` block is judged as if
-  it were there").
+  (`src/engine/copies.ts`). And so is `ipv4_enabled = false` in a `dynamic`
+  block that may not be there, since 2.11.0.
 - **A Cloud SQL clone that leaves out `ssl_mode` is a violation** — OPEN, LOW,
   a possible **false violation** (pre-existing). cis-gcp's "Cloud SQL instances
   must require SSL" flags a clone or a point-in-time restore with no
@@ -2724,7 +2764,11 @@ How to read them on `main`:
   `var.encrypt = false` leaves a CloudTrail's key unset in Terraform, but
   `evalMustBeSet` counts any attribute present — an unresolved one
   included — as set, so `mustBeSet(KmsKeyId)` passes. `denyLiteral` reads
-  the chosen `null` as unset since round 18; `mustBeSet` does not. Fix: read
+  the chosen `null` as unset since round 18; `mustBeSet` does not. The same with
+  a `null` in an element of a `dynamic` block, where pluvian does not know the
+  elements (`var.x ? [{ v = null }] : []`) and another block has the argument. And
+  the other way round, a map that is written out (`tags_all = { a = 1 }`) counts as
+  left out: a false violation. Fix: read
   a value that resolves to `null` as unset (as `collect` skips a literal
   `null`), with the `-var-file` caveat a variable holding `null` already has:
   the default that picks `null` may be overridden. `mustBeTrue` /

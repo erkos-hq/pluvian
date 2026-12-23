@@ -201,10 +201,8 @@ export const cisGcp = pack([
   // Flag a public grant via the standalone resource (`special_group`) OR the
   // dataset's inline access block(s) (`access.special_group`). Two conditions
   // on one rule: each resource type trips only its own (the other attr is
-  // absent → pass). The inline form now catches EVERY access block —
-  // `collect` aggregates repeated nested blocks, and `denyValue` is list-aware
-  // (fires if any block's grant matches the denylist), so a public grant in a
-  // LATER access block is no longer missed.
+  // absent → pass). The inline form asks EVERY access block, written or made by
+  // a `dynamic` one: one public grant is enough.
   rule()
     .id('bigquery-no-public-access')
     .resource(GcpResource.BigqueryDatasetAccess, GcpResource.BigqueryDataset)

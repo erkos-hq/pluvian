@@ -334,6 +334,25 @@ describe('what an element of a `dynamic` block does not say', () => {
       expect(await seen(maybe)).toEqual([maybe, UNKNOWN_ENTRY])
   })
 
+  it('has the ports that its condition chooses', async () => {
+    const ports = block('"tcp"').replaceAll('= 0', '= ingress.value')
+    const seen = async (forEach: string) => [
+      forEach,
+      await verdicts(each(forEach, ports)),
+    ]
+    for (const list of [
+      'var.on ? [443, 22] : [80]',
+      'var.on ? { a = 22 } : {}',
+      'var.on ? concat(var.none, [22]) : []',
+      'var.off ? [] : (var.on ? toset([22]) : [])',
+    ])
+      expect(await seen(list)).toEqual([list, ['port 22 open to 0.0.0.0/0']])
+    for (const list of ['var.on ? [443] : [22]', 'var.off ? [22] : [443]'])
+      expect(await seen(list)).toEqual([list, []])
+    const list = 'var.on ? [var.unknown] : []'
+    expect(await seen(list)).toEqual([list, UNKNOWN])
+  })
+
   it('is not known when `flatten` may have more to take away', async () => {
     const seen = async (list: string) => [
       list,

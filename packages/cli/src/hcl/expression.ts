@@ -367,6 +367,28 @@ export function canBe(text: string, wanted: string): boolean {
   return at === own.length
 }
 
+/** How many conditionals and parentheses, one in the other, `canGive` looks into. */
+const DEEPEST_BRANCH = 32
+
+/**
+ * The same, and of a conditional whether one of its branches can be `wanted`: not
+ * `var.a ? "forward" : "fixed-response"`, where that is `redirect`.
+ */
+export function canGive(
+  text: string,
+  wanted: string,
+  depth = DEEPEST_BRANCH,
+): boolean {
+  if (!/[$%]\{|\\/.test(text)) return text === wanted
+  const e = expressionIn(text)
+  if (!e || depth === 0) return canBe(text, wanted)
+  const inner = (part: CodeMask): boolean =>
+    canGive(quotedText(part.code) ?? `\${${part.code}}`, wanted, depth - 1)
+  if (inParentheses(e.mask)) return inner(partOf(e, 1, -1))
+  const parts = conditionalIn(e)
+  return parts ? inner(parts.yes) || inner(parts.no) : canBe(text, wanted)
+}
+
 /** What is outside each `${…}` of a text, or undefined if that cannot be told. */
 const ownText = (text: string): string | undefined => splitText(text)?.own
 

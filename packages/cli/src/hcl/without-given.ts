@@ -123,6 +123,41 @@ export function unworked(value: unknown): unknown {
   return out
 }
 
+/**
+ * A value with only what is known of it without what was given: what is the same in
+ * `without`, which is what it is in that scope (`withoutGiven`), and is no text of the
+ * module itself that reads what was given (`readsIt`). Each other text, number or the
+ * like in it is the unknown. A map keeps its keys, as a finding can name one. A value of
+ * which all is known is the same object.
+ */
+export function agreed(
+  value: unknown,
+  without: unknown,
+  readsIt: (text: string) => boolean,
+): unknown {
+  // Not looked through: a map can be the element of very many blocks.
+  if (value === without && !holdsExpression(value)) return value
+  if (Array.isArray(value)) {
+    if (!Array.isArray(without) || without.length !== value.length)
+      return NEVER_KNOWN
+    const items = value.map((item, at) => agreed(item, without[at], readsIt))
+    return items.every((item, at) => item === value[at]) ? value : items
+  }
+  if (!isPlainObject(value))
+    return value === without && !readsIt(value as string) ? value : NEVER_KNOWN
+  const of = isPlainObject(without) ? without : {}
+  const had = Object.entries(value)
+  const entries = had.map(([key, item]) => {
+    const name = Object.hasOwn(of, key) ? key : unworkedKey(key)
+    const other = Object.hasOwn(of, name) ? of[name] : undefined
+    return [key, agreed(item, other, readsIt)]
+  })
+  // fromEntries defines own properties: a `__proto__` key stays a key.
+  return entries.every(([, item], at) => item === had[at]?.[1])
+    ? value
+    : Object.fromEntries(entries)
+}
+
 /** Scope key: the scope is one without what was given, made here. */
 export const WITHOUT_GIVEN = 'pluvian:without-given'
 

@@ -2,12 +2,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { buildScope, type Hcl2JsonRoot, type Scope } from './normalize'
+import {
+  buildScope,
+  resolveRaw,
+  type Hcl2JsonRoot,
+  type Scope,
+} from './normalize'
 import { parseTf } from './parse'
 import {
   asVariable,
   declaredVariables,
-  mayHaveMore,
+  isOnlyLeftOut,
+  mayHaveDefaults,
   comparesUnlike,
 } from './variables'
 
@@ -121,17 +127,19 @@ describe('a condition on a variable that is not held as one of its type', () => 
 })
 
 describe('an empty map', () => {
+  const empty = (type: string) => [{ type, default: {} }]
   const scope = scopeOf(
     {
-      object: [{ type: OPTIONAL }],
-      closed: [{ type: '${object({})}' }],
-      spaced: [{ type: '${object ({ a = optional (string) })}' }],
-      map: [{ type: '${map(object({ a = optional(string) }))}' }],
-      inner: [{ type: '${object({ a = optional(list(string)) })}' }],
-      noted: [{ type: '${object/* a */({ a = optional # b\n(string) })}' }],
-      json: [{ type: '/* a */ object({ a = optional(string) })' }],
+      object: empty(OPTIONAL),
+      closed: empty('${object({})}'),
+      spaced: empty('${object ({ a = optional (string) })}'),
+      map: empty('${map(object({ a = optional(string) }))}'),
+      inner: empty('${object({ a = optional(list(string)) })}'),
+      noted: empty('${object/* a */({ a = optional # b\n(string) })}'),
+      json: empty('/* a */ object({ a = optional(string) })'),
+      any: empty('${any}'),
     },
-    { alias: '${var.object}', a: '${local.b}', b: '${local.a}' },
+    { alias: '${var.object}', written: {} },
   )
   it.each([
     ['${var.object}', true],
@@ -140,44 +148,58 @@ describe('an empty map', () => {
     ['${var.inner}', true],
     ['${var.noted}', true],
     ['${var.json}', true],
-    [{ a: ['${var.object}'] }, true],
-    ['${merge(var.map, var.object)}', true],
     ['${var.closed}', false],
     ['${var.map}', false],
-    ['${local.a}', false],
-    ['${module.var.object}', false],
+    ['${var.any}', false],
+    ['${local.written}', false],
+  ])('may have something in it as the value of %s', (raw, expected) => {
+    expect(isOnlyLeftOut(resolveRaw(raw, scope), scope)).toBe(expected)
+  })
+})
+
+describe('a null in a list or a map', () => {
+  const scope = scopeOf(
+    {
+      map: [{ type: `\${map(${OPTIONAL.slice(2, -1)})}` }],
+      plain: [{ type: '${map(string)}' }],
+    },
+    {
+      alias: '${var.map}',
+      written: { x: { a: null } },
+      a: '${local.b}',
+      b: '${local.a}',
+    },
+  )
+  it.each([
+    ['${var.map}', true],
+    ['${local.alias}', true],
+    ['${values(var.map)}', true],
+    ['${concat([], values(local.alias))}', true],
     // An element of a `for_each` can be one of `var.map`.
     ['${each.value}', true],
-    ['${each.value.a}', true],
+    ['${var.plain}', false],
+    ['${local.written}', false],
+    ['${local.a}', false],
+    ['${merge(module.var.map, {})}', false],
     ['${each.values}', false],
-    [{}, false],
-  ])('may have more in it as the value of %s', (raw, expected) => {
-    expect(mayHaveMore({}, raw, scope)).toBe(expected)
+  ])('can have a default in its place in %s', (raw, expected) => {
+    expect(mayHaveDefaults(raw, scope)).toBe(expected)
   })
 
-  it('is not in an element where no type says so', () => {
-    const plain = buildScope([{ variable: { map: [{ type: '${map(any)}' }] } }])
-    expect(mayHaveMore({}, '${each.value}', plain)).toBe(false)
+  it('has none where no type says so', () => {
+    const plain = scopeOf({ map: [{ type: '${map(any)}' }] })
+    expect(mayHaveDefaults('${each.value}', plain)).toBe(false)
   })
 
   it('is asked of a long local once', () => {
-    const long = Array.from({ length: 1_000 }, (_, n) => `\${var.map[${n}]}`)
-    const other = scopeOf({ object: [{ type: OPTIONAL }] }, { long })
+    const long = Array.from({ length: 1_000 }, (_, n) => `\${var.o[${n}]}`)
+    const other = scopeOf({ map: [{ type: OPTIONAL }] }, { long })
     const get = vi.spyOn(other, 'get')
-    for (const raw of [
-      '${local.long}',
-      { a: '${local.long}' },
-      ['${local.long}'],
-    ])
-      expect(mayHaveMore({}, raw, other)).toBe(false)
+    for (const raw of ['${concat(local.long)}', '${concat(local.long)}'])
+      expect(mayHaveDefaults(raw, other)).toBe(false)
     expect(get.mock.calls.filter(([key]) => key === 'local.long')).toHaveLength(
       1,
     )
-  })
-
-  it('is asked of nothing else', () => {
-    for (const known of [{ a: 1 }, [], null, undefined, 'x'])
-      expect(mayHaveMore(known, '${var.object}', scope)).toBe(false)
   })
 })
 

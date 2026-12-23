@@ -491,6 +491,7 @@ export interface NormalizedResource {
   readonly tags:       TagsInfo                   // resolved/partial/unresolved tag set
   readonly lists:      Record<string, NormalizedValue[]>  // list-valued attrs (flattened)
   readonly blocks:     string[]                   // nested block paths present
+  readonly nested?:    BlockContent               // the blocks as they are nested, if one repeats or may not be there
   readonly instanceKey?: string                  // for_each key (e.g. "prd")
   readonly providerAlias?: string                // provider = aws.X
   readonly providerRegion?: string               // region from provider block

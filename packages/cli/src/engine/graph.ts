@@ -19,6 +19,7 @@ import {
   type Way,
 } from './graph-walk'
 import { firstOf, inWords, lastPart, NOT_KNOWN, reasonOf } from './reasons'
+import { attributeValues, valuesAt } from './values'
 import { NormalizedResource, NormalizedValue, Unresolved } from '../hcl/model'
 import {
   firstNameIn,
@@ -307,18 +308,6 @@ interface Open {
   readonly choice?: object
 }
 
-/** Real Terraform routes multi-value refs through lists (vpc_security_group_ids,
- *  network_interface_ids). */
-function* valuesOf(
-  r: NormalizedResource,
-): Generator<[via: string, value: NormalizedValue]> {
-  yield* Object.entries(r.attributes)
-  for (const [via, list] of Object.entries(r.lists ?? {}))
-    if (list.kind === 'resolved')
-      for (const item of list.items) yield [via, item]
-    else yield [via, NOT_KNOWN]
-}
-
 /** What is looked for, and in which way. */
 interface Search {
   readonly key: string
@@ -566,7 +555,7 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
     const had = new Set<string>()
     for (const r of instances) {
       const lastText = new Map<Link, string>()
-      for (const [via, value] of valuesOf(r)) {
+      for (const [via, value] of attributeValues(r)) {
         const link = linkOf(via, r.type)
         // A text says nothing, but as a name.
         if (value.kind === 'literal' && !link?.byName) continue
@@ -879,28 +868,35 @@ export function buildGraph(resources: NormalizedResource[]): ResourceGraph {
     direction: Direction,
   ): Search => {
     const wanted = new Set(values.map(String))
+    // What each has: one value, or that of each block (`lists`).
     const attrsAt = (addr: string) =>
-      nodes.get(addr)?.map((r) => r.attributes[attr]) ?? []
+      nodes.get(addr)?.map((r) => valuesAt(r, attr)) ?? []
+    const isWanted = (v: NormalizedValue) =>
+      v.kind === 'unresolved'
+        ? undefined
+        : !Array.isArray(v.value) && wanted.has(String(v.value))
     return {
       key: JSON.stringify([targetType, attr, values, direction]),
       targetType,
       found: (addr) => {
         if (typeOf(addr) !== targetType) return false
         const all = new Set(
-          attrsAt(addr).map((v) =>
-            v?.kind === 'unresolved'
-              ? undefined
-              : v !== undefined &&
-                !Array.isArray(v.value) &&
-                wanted.has(String(v.value)),
-          ),
+          attrsAt(addr).map((has) => {
+            const answers = has.map(isWanted)
+            return (
+              answers.includes(true) ||
+              (answers.includes(undefined) ? undefined : false)
+            )
+          }),
         )
         return all.size === 1 ? [...all][0] : undefined
       },
       because: (addr) =>
-        attrsAt(addr).flatMap((v) =>
-          v?.kind === 'unresolved' ? reasonOf(cleanAddr(addr), attr, v) : [],
-        )[0] ?? `${attr} is not the same in each ${cleanAddr(addr)}`,
+        attrsAt(addr)
+          .flat()
+          .flatMap((v) =>
+            v.kind === 'unresolved' ? reasonOf(cleanAddr(addr), attr, v) : [],
+          )[0] ?? `${attr} is not the same in each ${cleanAddr(addr)}`,
       direction,
       follows: () => true,
     }

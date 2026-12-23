@@ -36,6 +36,12 @@ export type NormalizedValue =
        * attributes.
        */
       readonly given?: true
+      /**
+       * It may be that there is no value: the element that a `dynamic` block is
+       * made of has none, and it is not known whether its type has a default. Or it
+       * stands for a whole block (`NestedBlock.unread`). Set on resource attributes.
+       */
+      readonly mayBeLeftOut?: true
       /** Why it is not known, as a finding says it (`why-unknown.ts`). Not for
        *  every value: the parts of a policy have none. */
       readonly because?: string
@@ -155,6 +161,30 @@ export type ListInfo =
   | { readonly kind: 'resolved'; readonly items: NormalizedValue[] }
   | { readonly kind: 'unresolved' }
 
+/** What an argument of a block has: one value, or a list. */
+export type ArgumentValue =
+  NormalizedValue | Extract<ListInfo, { kind: 'resolved' }>
+
+/**
+ * What is in a block, or in the resource itself, with the blocks in it as they are
+ * nested: which value is of which block (`hcl/content.ts`).
+ */
+export interface BlockContent {
+  /** Its arguments, by name. One that is left out is not here. */
+  readonly values: ReadonlyMap<string, ArgumentValue>
+  /** The blocks in it, by name: written ones first, then those of `dynamic` ones. */
+  readonly blocks: ReadonlyMap<string, readonly NestedBlock[]>
+}
+
+export interface NestedBlock extends BlockContent {
+  /** A `dynamic` block makes it. */
+  readonly made?: true
+  /** It may not be there: the `for_each` that is not known. */
+  readonly maybe?: Unresolved
+  /** Nothing in it is known: it is this value, in a list of blocks. */
+  readonly unread?: Unresolved
+}
+
 /** One ECS container environment variable (from `container_definitions`). */
 export interface EnvVar {
   readonly name: string
@@ -234,10 +264,15 @@ export interface NormalizedResource {
   /** Egress rules (security groups). Optional — absent means none. */
   readonly egress?: IngressRule[]
   readonly tags: TagsInfo
-  /** Scalar attributes (nested blocks flattened to dotted keys). */
+  /** Scalar attributes (nested blocks flattened to dotted keys), but for one that
+   *  more than one block has (`lists`). */
   readonly attributes: Record<string, NormalizedValue>
-  /** List-valued attributes (arrays of scalars), by dotted key. */
+  /** List-valued attributes (arrays of scalars), by dotted key. Of a key that more
+   *  than one block has, the values of all of them. */
   readonly lists?: Record<string, ListInfo>
+  /** The same as they are nested, for the rules that ask each block. Only where a
+   *  block is there more than once, or may not be there. */
+  readonly nested?: BlockContent
   /**
    * Whom a GCP binding, policy or access control list lets in, and with which
    * role, by the names an `_iam_member` has for them (`member`, `role`). An

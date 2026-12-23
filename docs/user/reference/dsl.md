@@ -111,7 +111,7 @@ If the protocol is not known, an Azure or GCP rule for every port is "could not 
 | ------------------------------- | ------------------------------------------------------------------------------------------- |
 | `.mustBeTrue(attr…)`            | attr is not `true` (absent violates — for attrs whose safe value is `true`).                |
 | `.mustBeFalse(attr…)`           | attr is not `false` (absent violates — for attrs that default to `true`).                   |
-| `.mustBeSet(attr…)`             | attr is absent / null (any non-empty value passes).                                         |
+| `.mustBeSet(attr…)`             | attr is absent / null, or an empty list. A reference counts as a value. Do not use the method on a map. |
 | `.denyWhenTrue(attr…)`          | attr is `true`.                                                                             |
 | `.mustEqual(attr, value)`       | attr ≠ `value` (absent violates).                                                           |
 | `.mustBeAtLeast(attr, min)`     | numeric attr < `min` (absent violates).                                                     |
@@ -251,7 +251,33 @@ A block that is switched off is not there for a rule on an attribute in it eithe
 
 It is the same for a port in an `ingress`, `egress` or similar block, for a `statement` of an IAM policy document (a `binding` in a Google one), and for an `inline_policy` of a role. With `for_each = var.open ? [1] : []` and `default = false`, the block opens nothing, so the rule passes. pluvian does not see a value that a command sets (`-var`, `-var-file`, `TF_VAR_…`). If you switch such a block on that way, put the value in a `terraform.tfvars` file, so that the rule reads the block.
 
-A hardcoded secret is different. For `.denyLiteral()` and `.denyPlaintextConnectionSecret()`, one in a block that is switched off is still a violation: it is in the file.
+A hardcoded secret is different. For `.denyLiteral()`, `.denyPlaintextConnectionSecret()` and `.denyPlaintextEnvSecrets()`, one that is written in a block that is switched off is still a violation: it is in the file. The same goes for a block that may not be there. For `.denyPlaintextEnvSecrets()`, `DB_PASSWORD = var.db_password` is a reference, also where the call of a module gives it in a map to a `dynamic` block, and also if the variable has a default. An empty text that such a map or an object gives to the block (`password = ""`) is not reported either.
+
+### Blocks that are there more than once
+
+A block can be there more than once: written twice, or made by a `dynamic` block, once for each element. Since 2.11.0, a rule on an attribute in a block asks each of them:
+
+- `.mustBeTrue()`, `.mustBeFalse()`, `.mustBeSet()`, `.mustEqual()`, `.mustBeOneOf()`, `.mustBeAtLeast()` and `.mustBeAtMost()` hold if they hold for every block. A block that leaves the attribute out counts as one without it.
+- `.denyValue()` and `.denyWhenTrue()` fire if one block has the value.
+- An HTTP listener passes `.denyPlaintextListener()` only if every `default_action` is a redirect.
+- `.listContains()` and `.listMustInclude()` take the lists of all blocks together.
+
+The finding says which block it is:
+
+```
+setting.value must equal "enabled" (left out in the 2nd of 2 setting blocks)
+```
+
+If a resource has written blocks and `dynamic` ones, it counts them apart: `in the 1st of 2 dynamic setting blocks`, or `in the written setting block`.
+
+If pluvian cannot tell whether a block is there, it judges the resource with the block and without it. If both give the same answer, that is the answer. If they don't, the rule is could-not-evaluate. Take `.mustBeTrue(AwsAttribute.AccessLogsEnabled)` and a block with `for_each = var.bucket != null ? [1] : []`, where nothing says what `var.bucket` is:
+
+| In the block | Result |
+|---|---|
+| `enabled = true` | Could-not-evaluate: it passes with the block, and not without it. |
+| `enabled = false` | A violation: it does not pass either way. |
+
+`.listContains()`, `.listMustInclude()` and the rules that follow references do not judge both cases yet. They take such a block as one that is there.
 
 ### IAM policies
 

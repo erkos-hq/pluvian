@@ -5,10 +5,11 @@
  * a `default = 1` of a `string` is `"1"`, and that is not equal to `1`.
  *
  * Only a value of a simple type is converted here. Of an object, all that is kept
- * is that it can have more in it than its value says: each attribute that is
- * `optional(…)` is there, as a `null` or its default.
+ * is what it leaves out (`object-type.ts`) and that a `null` in it can stand for a
+ * default (`mayHaveDefaults`): each attribute that is `optional(…)` is there.
  */
 import type { Hcl2JsonRoot, Scope } from './normalize'
+import { addLeavingOut, shapeOf, type Shape } from './object-type'
 import { holdsExpression } from './outside'
 import { toBool, toNumber } from './scalar'
 import { RESERVED_UNKNOWN_VARIABLE } from './unwritten'
@@ -18,12 +19,14 @@ const TYPES = 'pluvian:types'
 
 interface Types {
   readonly typeOf: Map<string, unknown>
-  /** The variables that can have more in them than an empty value says. */
-  readonly withMore: Set<string>
-  /** Those, and the ones of which only a part can: an object in a map or a list. */
-  readonly partWithMore: Set<string>
-  /** Whether each text that was asked for names one of `withMore`, or, if `inPart`,
-   *  of `partWithMore`. */
+  /** The variables with an `optional(…)` in their type, or in that of a variable that the
+   *  call of the module gives them. */
+  readonly withOptional: Set<string>
+  /** The shapes of the types in which something is optional. */
+  readonly shapes: Map<string, Shape>
+  /** The objects that leave something out of the type that a variable here has. */
+  readonly leavingOut: WeakSet<object>
+  /** Whether each text that was asked for names one of `withOptional`. */
   readonly namesOne: Map<string, boolean>
   /** The variables whose value Terraform may hold as one of another type. */
   readonly unlike: Set<string>
@@ -136,12 +139,26 @@ export function bindVariable(scope: Scope, name: string, value: unknown): void {
   const types = typesIn(scope)
   const held = asVariable(scope, name, value)
   scope.set(`var.${name}`, held)
+  if (types) addLeavingOut(types.leavingOut, held, types.shapes.get(name))
   if (isOfType(held, types?.typeOf.get(name))) types?.unlike.delete(name)
   else types?.unlike.add(name)
 }
 
-/** A type of which an empty value has nothing in it, whatever its elements are. */
-const COLLECTION = /^(?:\$\{)?\s*(?:list|map|set)\b/
+/** The shapes of the types in a folder, by their text, for the first of its files. */
+const shapesIn = new WeakMap<Hcl2JsonRoot, Map<string, Shape | undefined>>()
+
+/** The shape of a type in a folder. It is read once for all instances of a module. */
+function shapeFor(
+  type: unknown,
+  [file]: readonly Hcl2JsonRoot[],
+): Shape | undefined {
+  if (!file) return shapeOf(type)
+  const read = shapesIn.get(file) ?? new Map<string, Shape | undefined>()
+  shapesIn.set(file, read)
+  const text = String(type)
+  if (!read.has(text)) read.set(text, shapeOf(text))
+  return read.get(text)
+}
 
 /** Puts the variables in the scope of their folder, with their defaults. */
 export function declareVariables(
@@ -149,12 +166,13 @@ export function declareVariables(
   roots: readonly Hcl2JsonRoot[],
 ): void {
   const typeOf = new Map<string, unknown>()
-  const withMore = new Set<string>()
-  const partWithMore = new Set<string>()
+  const withOptional = new Set<string>()
+  const shapes = new Map<string, Shape>()
   const types: Types = {
     typeOf,
-    withMore,
-    partWithMore,
+    withOptional,
+    shapes,
+    leavingOut: new WeakSet(),
     namesOne: new Map(),
     unlike: new Set(),
     compares: new Map(),
@@ -165,8 +183,9 @@ export function declareVariables(
     const type = said.get('type')
     typeOf.set(name, type)
     if (/\boptional\b/.test(String(type))) {
-      partWithMore.add(name)
-      if (!COLLECTION.test(String(type))) withMore.add(name)
+      withOptional.add(name)
+      const shape = shapeFor(type, roots)
+      if (shape) shapes.set(name, shape)
     }
     if (said.has('default')) bindVariable(scope, name, said.get('default'))
   }
@@ -186,34 +205,21 @@ const textsOf = (value: unknown): string[] =>
       : []
 
 /**
- * Whether a value names a variable that can have more in it than it says, or, if
- * `inPart`, one of which a part can. An element of a `for_each` is such a part, if
- * the folder has one. Each text is read once: many calls can be given a long local.
+ * Whether a value names one of `withOptional`. An element of a `for_each` is one, if the
+ * folder has one. Each text is read once: many calls can be given a long local.
  */
-function namesOneWithMore(
-  raw: unknown,
-  scope: Scope,
-  inPart: boolean,
-): boolean {
+function namesOneWithOptional(raw: unknown, scope: Scope): boolean {
   const types = typesIn(scope)
-  if (!types?.partWithMore.size) return false
+  if (!types?.withOptional.size) return false
   return textsOf(raw).some((text) => {
-    const asked = `${inPart} ${text}`
-    const answer =
-      types.namesOne.get(asked) ?? leadsToOne(text, scope, types, inPart)
-    types.namesOne.set(asked, answer)
+    const answer = types.namesOne.get(text) ?? leadsToOne(text, scope, types)
+    types.namesOne.set(text, answer)
     return answer
   })
 }
 
-/** What `namesOneWithMore` remembers of a text. */
-function leadsToOne(
-  text: string,
-  scope: Scope,
-  types: Types,
-  inPart: boolean,
-): boolean {
-  const withMore = inPart ? types.partWithMore : types.withMore
+/** What `namesOneWithOptional` remembers of a text. */
+function leadsToOne(text: string, scope: Scope, types: Types): boolean {
   const seen = new Set<string>()
   const values: unknown[] = [text]
   // Goes on over what is added on the way: what a local stands for.
@@ -224,23 +230,45 @@ function leadsToOne(
         if (seen.has(name)) continue
         seen.add(name)
         if (root === 'local') values.push(scope.get(name))
-        else if (withMore.has(own)) return true
+        else if (types.withOptional.has(own)) return true
       }
   return false
 }
 
+/** The objects in what a call gives that left something out in the scope of the caller:
+ *  they do so in each module, whatever type it has for them. */
+const givenLeavingOut = new WeakSet<object>()
+
+/** Whether a value is an object that a variable has, and that leaves an `optional(…)`
+ *  attribute of its type out: Terraform has that one too. */
+export const leavesOut = (value: unknown, scope: Scope): boolean =>
+  isObject(value) &&
+  (givenLeavingOut.has(value) || typesIn(scope)?.leavingOut.has(value) === true)
+
+/** Whether a value has something in it although it reads as an empty map: an object of
+ *  which each attribute is optional. */
+export const isOnlyLeftOut = (value: unknown, scope: Scope): boolean =>
+  isObject(value) && Object.keys(value).length === 0 && leavesOut(value, scope)
+
+/** Remembers for the copy of an object, which a call gives, what `leavesOut` says of it
+ *  in the scope of the caller. */
+export function passOn(object: object, copy: unknown, caller: Scope): void {
+  if (isObject(copy) && leavesOut(object, caller)) givenLeavingOut.add(copy)
+}
+
+/** Whether a value is a list or a map that is written, maybe in a local: there is no
+ *  more in it than that. */
+function isWritten(raw: unknown, scope: Scope): boolean {
+  const { value, variable } = behindLocals(raw, scope)
+  return variable === undefined && typeof value === 'object'
+}
+
 /**
- * Whether `known`, which is the value of `raw`, may have something in it although
- * it reads as an empty map: an object of which each attribute is optional.
+ * Whether what a list or a map has as `null` can have a default in its place: it is of
+ * a variable with an `optional(…)` in its type.
  */
-export const mayHaveMore = (
-  known: unknown,
-  raw: unknown,
-  scope: Scope,
-): boolean =>
-  isObject(known) &&
-  namesOneWithMore(raw, scope, false) &&
-  Object.keys(known).length === 0
+export const mayHaveDefaults = (raw: unknown, scope: Scope): boolean =>
+  !isWritten(raw, scope) && namesOneWithOptional(raw, scope)
 
 /** A variable or a local, with the sign of a comparison after or before it. */
 const COMPARED =
@@ -359,10 +387,9 @@ function isOfOneType(raw: unknown, caller: Scope): boolean {
 
 /**
  * Gives a variable what a call gives it: `known`, which is the value of `raw` in
- * the scope of the caller. What that scope says of an empty object (`withMore`,
- * `partWithMore`) holds for the variable too. It is `unlike` too if its type leaves
- * more than one reading of the value (`hasOneReading`), and the call does not settle
- * which (`isOfOneType`).
+ * the scope of the caller. That something in it can have a default (`withOptional`)
+ * holds for the variable too. It is `unlike` if its type leaves more than one reading of
+ * the value (`hasOneReading`), and the call does not settle which (`isOfOneType`).
  */
 export function bindGiven(
   scope: Scope,
@@ -373,9 +400,8 @@ export function bindGiven(
 ): void {
   bindVariable(scope, name, known)
   const types = typesIn(scope)
-  if (mayHaveMore(known, raw, caller)) types?.withMore.add(name)
-  if (typeof known === 'object' && namesOneWithMore(raw, caller, true))
-    types?.partWithMore.add(name)
+  if (typeof known === 'object' && namesOneWithOptional(raw, caller))
+    types?.withOptional.add(name)
   if (
     !hasOneReading(known, types?.typeOf.get(name)) &&
     !isOfOneType(raw, caller)
