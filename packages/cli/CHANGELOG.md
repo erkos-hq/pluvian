@@ -9,6 +9,160 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.11.0
+
+A nested block, such as `access_logs { … }` or `dynamic "ingress" { … }`, can be there once, more than once, or not
+at all. pluvian now judges each of them, and a block that Terraform does not make no longer counts. Up to 2.10.0 a rule
+often judged one block for all of them, and read a block that is switched off as if it were there. So a rule could pass
+by mistake, and the report did not say so.
+
+Read **Before you upgrade** if your Terraform has `dynamic` blocks with a condition, or a block that is there more than
+once.
+
+**The version in `pluvian.json` decides which pluvian the CLI runs.** To get this, raise it to `2.11.0`.
+
+### Fixed — a block that is switched off is no block
+
+```hcl
+variable "access_logs" {
+  default = false
+}
+
+resource "aws_lb" "web" {
+  dynamic "access_logs" {
+    for_each = var.access_logs ? [1] : []
+    content {
+      bucket  = "logs"
+      enabled = true
+    }
+  }
+}
+```
+
+This load balancer has no access logs. 2.10.0 read `enabled = true` and passed it. Now the rule of `cisAws` reports it,
+and the finding says why there is no block:
+
+```text
+‼ aws_lb.web  (terraform/main.tf:5)
+    Load balancers must enable access logs
+    must be true: access_logs.enabled (no access_logs block: var.access_logs is false)
+```
+
+pluvian goes by the condition where it knows it: from a default, from a `.tfvars` file that Terraform loads by itself,
+or from the call of a module.
+
+| In a block that is switched off                                             | Up to 2.10.0       | Now                                               |
+| --------------------------------------------------------------------------- | ------------------ | ------------------------------------------------- |
+| An argument that a rule asks for, such as `enabled = true`                  | A pass             | A violation                                       |
+| A block that `.mustHaveBlock()` asks for                                    | Could-not-evaluate | A violation                                       |
+| A block that `.denyBlockPresence()` denies                                  | Could-not-evaluate | A pass                                            |
+| An open port, a statement of an IAM policy, or an `inline_policy` of a role | Could-not-evaluate | It does not count                                 |
+| A hardcoded secret, for `.denyLiteral()`                                    | A violation        | A violation, as before: the secret is in the file |
+
+The notes of 2.5.1 say that a port behind a switch that is off is could-not-evaluate. That is no longer so.
+
+### Fixed — a rule asks each block, and not one of them
+
+```hcl
+resource "google_bigquery_dataset" "reports" {
+  dataset_id = "reports"
+
+  dynamic "access" {
+    for_each = ["allAuthenticatedUsers", "projectReaders"]
+    content {
+      role          = "READER"
+      special_group = access.value
+    }
+  }
+}
+```
+
+Everybody with a Google account can read this dataset. 2.10.0 saw the last block only, and passed it. Now it is a
+violation, and the finding says which block it is:
+
+```text
+✗ google_bigquery_dataset.reports  (terraform/main.tf:1)
+    BigQuery datasets must not grant access to allAuthenticatedUsers
+    access.special_group is "allAuthenticatedUsers" (in the 1st of 2 access blocks)
+```
+
+- **A rule that asks for a value** (`.mustBeTrue()`, `.mustEqual()` and the like) holds if it holds in each block. A
+  block that leaves the argument out counts as one without it: `(left out in the 2nd of 2 setting blocks)`.
+- **`.denyValue()` and `.denyWhenTrue()`** fire if one block has the value.
+- **`.listContains()`, `.listMustInclude()` and the rules that follow references** read the values of all blocks.
+
+### Changed — a block that may not be there is judged both ways
+
+With `for_each = var.logs ? [1] : []`, and no value for `var.logs` in the project, nobody can tell from the files
+whether there is a block. pluvian now judges the resource with the block and without it. If both give the same answer,
+that is the answer. If they do not, the rule is could-not-evaluate, and the finding names what is not known. In the
+load balancer above:
+
+| In the block      | Up to 2.10.0 | Now                                                              |
+| ----------------- | ------------ | ---------------------------------------------------------------- |
+| `enabled = true`  | A pass       | Could-not-evaluate: it passes with the block, and not without it |
+| `enabled = false` | A violation  | A violation: it does not pass either way                         |
+
+This is so for every rule on an argument, a list, a block or a reference in such a block. A database behind a `route`
+that may not be there was a violation of `.denyIfReachable()`. Now it is could-not-evaluate:
+
+```text
+? aws_db_instance.orders  (terraform/main.tf:54): whether there is a path to aws_internet_gateway is not known
+    whether aws_route_table.a has this route block is not known: an expression that pluvian does not work out, with var.public
+```
+
+Two things stay as they were: a hardcoded secret in such a block is a violation, and an open port in it is
+could-not-evaluate.
+
+The [DSL reference](https://github.com/erkos-hq/pluvian/blob/main/docs/user/reference/dsl.md#blocks-that-are-there-more-than-once)
+has the details.
+
+### Changed — `coreSecurity` knows one more secret attribute
+
+Its rule on secret outputs now also looks for `aws_iam_access_key.ses_smtp_password_v4`, the password for sending mail
+with that key. An output that shows it needs `sensitive = true`.
+
+### Also fixed
+
+- **`.denyPlaintextListener()`** was a violation where the type of an action is not known and can be `redirect`, such as
+  `type = var.kind`. It is could-not-evaluate now.
+- **`.denyPlaintextEnvSecrets()`** also reads the `environment` of a Lambda function, and the `service_config` of a
+  Google one, where a `dynamic` block makes it.
+- **`.mustBeSet()`** called every list left out. A list with something in it is set.
+- **`.listContains()` and `.listMustInclude()`** take one value as a list of one: `name = "containerInsights"` was never
+  found.
+- **Values are read as Terraform reads them.** A value for a variable becomes one of the `type` of that variable. So in a
+  module with `type = number`, `var.port == 22` is true for `port = "22"`, and pluvian took it as false. Where it cannot
+  tell the type of a value, such a comparison is not known. And an override file decides over a variable or a local
+  whatever its name is; one that sorts before the other files, such as `a_override.tf`, had no effect.
+- **An override file that changes the call of a module** is always reported as not merged, by
+  `pluvian.module-following`. That was missing if the file had a `source` for the module, or a `count = 0`.
+- **There is a limit.** The `dynamic` blocks of one resource, and the lists in them, add at most 50,000 blocks,
+  arguments and list items. A block that would go beyond it is could-not-evaluate, and the finding says so.
+
+### Before you upgrade
+
+Run the check once with the new version before you raise the pin in CI.
+
+- **A build that passes can fail.** Most often that is a block for logs, encryption or private access that a variable
+  switches on and that is off by default. Other new violations are a bad value in one of several blocks, a secret in an
+  `environment` that a `dynamic` block makes, a single value that `.listContains()` now finds, and an output that shows
+  an SMTP password.
+- **pluvian does not see a value that a command sets** (`-var`, `-var-file`, `TF_VAR_…`). If a block is off by default
+  and you switch it on that way, pluvian takes it as off. So it can report that a block for logs is missing where your
+  plan has it, and pass a port that your plan opens. Put the value in a `terraform.tfvars` file.
+- **A build that fails can pass.** A violation becomes could-not-evaluate where it goes by a block that may not be
+  there, and for an HTTP listener whose action is not known. And a database passes `.denyIfReachable()` if its only way
+  to the internet gateway is a route that is switched off.
+- **There are more could-not-evaluate findings.** They change the exit code only for a rule with
+  `.onCouldNotEvaluate()`. To fail the build for one, use `.onCouldNotEvaluate(Effect.Block)`. A value for the variable
+  in a `terraform.tfvars` file often settles it.
+- **On the 26 public repositories that we test each release on, nothing changes.** We also ran `coreSecurity` and the
+  CIS presets on 2,411 other folders of public Terraform, more than half of them chosen because they have such blocks.
+  There are 53 new violations: 17 load balancers without access logs, 9 GKE clusters without private nodes, 6 machines
+  with a public address, and 21 others. 42 checks are could-not-evaluate now, and 67 pass that did not.
+- **The JSON report has no new field.** Many findings have new words, as they name the block or say why there is none.
+
 ## 2.10.0
 
 Rules that follow a reference from one resource to another now find it inside something larger, such as
