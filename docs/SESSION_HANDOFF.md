@@ -795,7 +795,7 @@ The reasons for each choice, and what each gate round found, are in `docs/DECISI
 - CodeQL is not a required check, so a pull request can be merged while it fails. Look at it by hand (`gh pr checks`).
 
 **Deferred / open:**
-- The check in VS Code of 2.9.1 and 2.9.2: N+20's steps, with `erkos.pluvian-vscode@2.9.2`.
+- ~~The check in VS Code of 2.9.1 and 2.9.2: N+20's steps, with `erkos.pluvian-vscode@2.9.2`.~~ (done by the maintainer, with 2.11.0, 2026-12-24)
 - No Terraform binary was used: OpenTofu 1.13.11 was run, and for Terraform its documentation and its source were read.
 - Four moderate Dependabot alerts (`minimatch`, development packages only, since 2026-12-02) stay as decided then.
 
@@ -826,7 +826,7 @@ The reasons for each choice, and what each gate round found, are in `docs/DECISI
 - `npm run check-docs` compares with the index of Git: stage the edits to the READMEs first, or it says STALE.
 
 **Deferred / open:**
-- The check in VS Code of 2.9.1, 2.9.2 and 2.10.0: N+20's steps, with `erkos.pluvian-vscode@2.10.0`. The workflow's smoke test ran the bundled engine.
+- ~~The check in VS Code of 2.9.1, 2.9.2 and 2.10.0: N+20's steps, with `erkos.pluvian-vscode@2.10.0`. The workflow's smoke test ran the bundled engine.~~ (done by the maintainer, with 2.11.0, 2026-12-24)
 - #212 (Renovate, development packages of the CLI) is open and was not looked at.
 - `docs/launch/launch-post.md` has the figures of 2.10.0. If the posts are already published, take that change back (asked, not answered yet).
 - No Terraform binary was used: OpenTofu was run.
@@ -834,9 +834,46 @@ The reasons for each choice, and what each gate round found, are in `docs/DECISI
 - The OPEN items of `docs/ROADMAP.md` that name 2.10.0.
 
 **Next resume step (STOP after each step for its gate and PR; each starts with a design that the user answers before any code):**
-1. [Opus] Ask the user which comes first: the follow-up that the maintainer's private notes name after the one that is done, or the `dynamic` block of which only the last element counts (`docs/ROADMAP.md`, "A `dynamic` block's elements: the last one won").
+1. ~~[Opus] Ask the user which comes first: the follow-up that the maintainer's private notes name after the one that is done, or the `dynamic` block of which only the last element counts (`docs/ROADMAP.md`, "A `dynamic` block's elements: the last one won").~~ (done — the `dynamic` block first: #216, #217 and #218, released in 2.11.0, 2026-12-23)
 2. [Opus] The other one of the two.
 3. [Opus] The preset rules get ids of their own (N+24's step 4).
 4. [Opus] The other follow-ups that the maintainer's private notes hold, and N+13's steps 2 to 6, unchanged.
+
+Start with `npm run context` from `packages/cli/`.
+
+## Session N+28 — 2026-12-24 — each nested block is judged, and none that is switched off, and 2.11.0 released
+
+**Goal:** the first step of N+27's list: a nested block that is there more than once, or that may not be there, with a design that the user answered before any code (14 decisions), built as three pull requests and released once.
+
+**Shipped (all in 2.11.0):**
+- **#216 (`c38f276`), a block that is switched off:** where pluvian knows the condition in the `for_each` of a `dynamic` block, an "off" makes no block, and the finding says why (`no access_logs block: var.access_logs is false`). Defaults, `.tfvars` values and module arguments are read as one of the variable's `type`, and an override file decides over a variable or a local. Code: `givesSome` in `packages/cli/src/hcl/normalize.ts`, `src/hcl/variables.ts`. Tests: `src/engine/evaluate.optional-blocks.test.ts`.
+- **#217 (`454b6bc`), each block:** a rule on an attribute in a nested block asks each of the blocks, and the finding names the one. A block that may not be there is judged with it and without it: could-not-evaluate if the answers differ. Code: `src/hcl/content.ts`, `src/engine/each-block.ts`, `src/hcl/object-type.ts`, `src/hcl/with-references.ts`. Tests: `src/engine/evaluate.each-block.test.ts`.
+- **#218 (`a862bb9`), lists, block presence and references:** the same for `.listContains()`, `.listMustInclude()`, `.mustHaveBlock()`, `.denyBlockPresence()` and the rules that follow references (`Held.maybe` in `src/engine/values.ts`). `coreSecurity` knows one more secret attribute, `aws_iam_access_key.ses_smtp_password_v4`.
+- **A test for every fixture:** `packages/cli/tests/integration/block-forms.test.ts` writes each nested block of each fixture in nine other ways that mean the same, and expects the same findings.
+- **#219 (`eb5dd92`), tag `v2.11.0`, run 51403295805:** all seven jobs passed at the first attempt, and npm (as `latest`), the VS Code Marketplace and Open VSX serve 2.11.0. Checked on the published package: the examples of the CHANGELOG, each with the same report as the local build; the violating and the clean fixture; the re-run on a pin both ways; the refusal with `PLUVIAN_NO_REEXEC=1`. The maintainer checked the extension in VS Code (2026-12-24).
+- **Dogfood:** 453 violations and 2,364 could-not-evaluate, as on 2.10.0; no finding moved. The baseline is recorded on `a862bb9`.
+
+The reasons for each choice, what each change costs in 2,411 folders of public Terraform, and how it was checked are in `docs/DECISIONS.md` (the entries of 2026-12-22 and 2026-12-23).
+
+**Gotchas:**
+- A port behind a switch that is off passes now. The CHANGELOG of 2.5.1 promised could-not-evaluate, and the one of 2.11.0 says that this has changed.
+- pluvian does not see a value that a command sets (`-var`, `-var-file`, `TF_VAR_…`). Since 2.11.0 such a value can decide whether there is a block, so that a block for logs is reported as missing where the plan has it.
+- What the call of a module leaves open must not be worked out with the names of that module, nor with those of a module between the two. The question to ask is whether the answer is the same without it: `withoutGiven` (`src/hcl/without-given.ts`), used by `chosenElements` and `givesSome`.
+- The `dynamic` blocks of one resource add 50,000 blocks, arguments and list items at most (`MOST_ADDED`). A new reader of blocks has to go through the same count.
+- The corpus case that crashes the parser runs last (`TOO_DEEP`, `packages/cli/scripts/corpus-lib.ts`). Before that, `npm run test:corpus` hung with this change.
+- `associations.test.ts` has a limit of 1,500 ms ("many texts … in a list"). It takes 0.3 s under coverage, and went over the limit once, beside two other heavy jobs. Run coverage alone before looking for a slow engine.
+
+**Deferred / open:**
+- #212 (Renovate, development packages of the CLI) is open and was not looked at.
+- `docs/launch/launch-post.md` still names 2.10.0. Its figures are those of 2.11.0 too. N+27's question, whether the posts are already published, is not answered yet.
+- No Terraform binary was used: OpenTofu 1.13 was run.
+- Four moderate Dependabot alerts (`minimatch`, development packages only, since 2026-12-02) stay as decided then.
+- The OPEN items of `docs/ROADMAP.md` that name 2.11.0.
+
+**Next resume step (STOP after each step for its gate and PR):**
+1. The small preset fix that was decided with this design (decision 14 in the maintainer's private notes, the note that says START HERE). It needs no new design; it starts with a failing test.
+2. [Opus] The follow-up that the private notes name after it, with a design that the user answers before any code.
+3. [Opus] The preset rules get ids of their own (N+24's step 4), design first.
+4. [Opus] The other follow-ups that the maintainer's private notes hold, and N+13's steps 2 to 6, unchanged, each design first.
 
 Start with `npm run context` from `packages/cli/`.

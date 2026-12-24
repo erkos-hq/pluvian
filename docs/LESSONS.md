@@ -1833,3 +1833,23 @@ REST update verbs — the rulesets API is PUT-based.
 - **KEEP:** copy the fixtures out of the repository, let their specs import `@erkos/pluvian`, and compare the whole
   report with that of the local build, not only the counts. The fixtures of the release itself belong to it, on the
   version before as well: they show that the fix is in the package.
+
+## 2026-12-23 — testing — several changes, one release: compare with the last release too
+
+- **AVOID:** to compare only with `main` while a release is built from several pull requests. #216 was merged with a silent
+  pass that 2.10.0 does not have: through a module between two others, a block that may be there counted as switched off.
+  For #217 `main` was the measure, so the mistake was on both sides of each comparison. A reviewer found it in the 13th
+  round of the gate. No release has it.
+- **KEEP:** a build of the last release's tag beside the one of `main`, and both in each comparison, from the second pull
+  request on.
+
+## 2026-12-23 — testing — count the different cases of a random test, and mix who writes what
+
+- **AVOID:** a random generator written by hand, once more (see 2026-12-21). One came round again after 10,466 numbers, and
+  so "7,500 cases" in a text for a pull request were fewer. The script for the next change had the same mistake.
+  **KEEP:** a generator that is known to be good (`mulberry32` is five lines), and a script that prints how many
+  *different* cases it had.
+- **AVOID:** to let the engine say what is true of a part of a case. One script did, so it could not find a mistake there.
+- **KEEP:** in one case, values from each place that can write one: the block itself, the element of its `for_each`, the
+  module, the caller, and a module between the two that has *other* values for the same names. Such a table found two
+  wrong answers that eight rounds of review had not, and the later rounds found theirs in the same mix.
