@@ -92,6 +92,83 @@ describe('evaluate — cisGcp v1.9 niche rules (ROADMAP #6)', () => {
     })
   })
 
+  // Google always has both features on there, and does not let anyone turn them off
+  // (docs.cloud.google.com/kubernetes-engine/docs/resources/autopilot-standard-feature-comparison).
+  // The provider even refuses `enable_shielded_nodes` beside `enable_autopilot`.
+  describe.each([
+    ['gke-workload-identity', 'missing workload_identity_config block'],
+    ['gke-shielded-nodes', 'must be true: enable_shielded_nodes'],
+  ])('%s and an Autopilot cluster', (id, broken) => {
+    const cluster = (enable_autopilot?: NormalizedValue) =>
+      res(GcpResource.ContainerCluster, 'c', {
+        ...(enable_autopilot && { enable_autopilot }),
+      })
+    it('does not apply to one', () => {
+      expect(run(id, [cluster(lit(true))])).toMatchObject({
+        violations: [],
+        couldNotEvaluate: [],
+        passed: 0,
+      })
+    })
+    it('flags a Standard cluster', () => {
+      for (const standard of [cluster(), cluster(lit(false))]) {
+        const r = run(id, [standard])
+        expect(r.violations.map((v) => v.detail)).toEqual([broken])
+        expect(r.couldNotEvaluate).toEqual([])
+      }
+    })
+    it('is could-not-evaluate where that is not known, and says why', () => {
+      const r = run(id, [
+        cluster({
+          kind: 'unresolved',
+          expr: '${var.autopilot}',
+          because: 'var.autopilot has no value in the project',
+        }),
+      ])
+      expect(r.violations).toEqual([])
+      expect(r.couldNotEvaluate).toMatchObject([
+        {
+          reason: 'enable_autopilot is not known',
+          detail: `the value of enable_autopilot is not known: var.autopilot has no value in the project. If enable_autopilot is not true: ${broken}`,
+        },
+      ])
+    })
+  })
+
+  it('says only that enable_autopilot is not known, where nothing says why', () => {
+    const r = run('gke-shielded-nodes', [
+      res(GcpResource.ContainerCluster, 'c', {
+        enable_autopilot: { kind: 'unresolved', expr: '${var.autopilot}' },
+      }),
+    ])
+    expect(r.couldNotEvaluate.map((c) => c.detail)).toEqual([
+      'the value of enable_autopilot is not known. If enable_autopilot is not true: must be true: enable_shielded_nodes',
+    ])
+  })
+
+  // Google does not list them among what Autopilot always has on.
+  it('the other GKE rules apply to an Autopilot cluster too', () => {
+    const gke = cisGcp
+      .map((b, i) => b.validate(i))
+      .flatMap((r) => (r.ok ? [r.value] : []))
+      .filter(
+        (r) =>
+          r.target.kind === 'resource' &&
+          r.target.types.includes(GcpResource.ContainerCluster),
+      )
+    expect(gke).toHaveLength(4)
+    const r = evaluate(gke, [
+      res(GcpResource.ContainerCluster, 'c', {
+        enable_autopilot: lit(true),
+        enable_legacy_abac: lit(true),
+      }),
+    ])
+    expect(r.violations.map((v) => v.message)).toEqual([
+      'GKE clusters must use private nodes',
+      'GKE clusters must disable legacy ABAC',
+    ])
+  })
+
   describe('bigquery-no-public-access', () => {
     it('flags a standalone dataset access granting allAuthenticatedUsers', () => {
       const r = run('bigquery-no-public-access', [

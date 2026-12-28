@@ -185,6 +185,8 @@ function renderRuleSection(r: Rule): string {
     lines.push(`- **Scope:** provider alias = \`${r.providerAlias}\``)
   if (r.regions && r.regions.length)
     lines.push(`- **Scope:** regions = ${r.regions.join(', ')}`)
+  if (r.unlessTrue)
+    lines.push(`- **Scope:** not where \`${r.unlessTrue}\` is true`)
   if (r.approvers && r.approvers.length)
     lines.push(`- **Approvers:** ${r.approvers.join(', ')}`)
   lines.push(`- **Resources:** ${renderTarget(r.target)}`)

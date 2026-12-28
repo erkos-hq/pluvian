@@ -21,6 +21,7 @@ Optional knobs:
 - `.onCouldNotEvaluate(Effect.Block | Effect.RequireApproval)` — what to do if pluvian cannot evaluate the rule on a resource (by default it is only reported). See [make a gap stop the check](./understand-could-not-evaluate.md#make-a-gap-stop-the-check).
 - `.environment(Environment.Production)` — scope to an environment. See [scope to environment](./scope-to-environment.md).
 - `.region(...)`, `.providerAlias(...)` — scope to a region/provider alias.
+- `.unlessTrue(attribute)` — leave out the resources where that attribute is `true`. See [when to use it](./scope-to-environment.md#leave-out-resources-where-an-attribute-is-true).
 - `.approvers(...)` — who must sign off (for `require_approval`).
 
 A rule can carry **multiple conditions**: each is judged on its own, and one that fires is enough for a violation. They share the rule's id, effect and message, so a `pluvian:ignore` for the rule silences all of them. Write a rule for each if they need their own. A rule can target **multiple resource types** (`.resource(AwsResource.X, AwsResource.Y)`).
@@ -120,9 +121,10 @@ rule()
 ### Block presence
 
 ```ts
-// Require a nested block (e.g. EKS workload identity).
+// Require a nested block (e.g. GKE workload identity, which Autopilot always has on).
 rule()
   .resource(GcpResource.ContainerCluster)
+  .unlessTrue(GcpAttribute.EnableAutopilot)
   .mustHaveBlock(Block.WorkloadIdentityConfig)
   .message("GKE clusters must enable Workload Identity");
 

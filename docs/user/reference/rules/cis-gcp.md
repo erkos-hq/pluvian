@@ -108,6 +108,7 @@ export const spec = [...coreSecurity, ...cisGcp]
 ### `gke-workload-identity`
 
 - **Severity:** ✗ block
+- **Scope:** not where `enable_autopilot` is true
 - **Resources:** `google_container_cluster`
 - **Conditions:**
   - Require the nested block: `workload_identity_config`
@@ -118,6 +119,7 @@ export const spec = [...coreSecurity, ...cisGcp]
 ### `gke-shielded-nodes`
 
 - **Severity:** ‼ warn
+- **Scope:** not where `enable_autopilot` is true
 - **Resources:** `google_container_cluster`
 - **Conditions:**
   - Require = true: enable_shielded_nodes

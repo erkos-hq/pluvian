@@ -194,9 +194,9 @@ export type Condition =
   // an `aws_cloudtrail` for an org that mandates one). NOT a per-resource
   // check — evaluated once in the PROJECT pass. Violations carry a synthetic
   // `<project>:0` location since absence has no resource to pin to. The
-  // rule's `.environment()`/`.providerAlias()`/`.region()` filters are
-  // ignored for this condition (it is about the project as a whole). Pair
-  // with `.allResources()`; combine freely with per-resource conditions.
+  // rule's filters (`.environment()`, `.providerAlias()`, `.region()`,
+  // `.unlessTrue()`) are ignored for this condition (it is about the project as a
+  // whole). Pair with `.allResources()`; combine freely with per-resource conditions.
   | { readonly kind: 'requireResource'; readonly type: AnyResource }
   // v2 graph layer (doc 10): deny if this resource can reach a resource of
   // `targetType` through any chain of references. The "no DB in a public
@@ -271,6 +271,9 @@ export interface Rule {
    *  this allowlist (e.g. `['eu-west-1', 'europe-west1']` for GDPR residency).
    *  A resource whose region is not known may be in it: see `.region()`. */
   readonly regions?: string[]
+  /** If set, the rule does not apply to a resource where this attribute is `true`.
+   *  Where its value is not known, the rule may apply: see `.unlessTrue()`. */
+  readonly unlessTrue?: AnyAttribute
   readonly conditions: Condition[]
   readonly effect: Effect
   /** Without one, what could not be evaluated is only reported. */
@@ -292,6 +295,7 @@ export class RuleBuilder {
   private _environment?: Environment
   private _providerAlias?: string
   private _regions?: string[]
+  private _unlessTrue?: AnyAttribute
   private _conditions: Condition[] = []
   private _effect: Effect = Effect.Block
   private _onCouldNotEvaluate?: UnknownEffect
@@ -390,6 +394,27 @@ export class RuleBuilder {
    */
   region(...regions: (string & {})[]): this {
     this._regions = regions
+    return this
+  }
+
+  /**
+   * Leave out the resources where this attribute is `true`, because what the rule
+   * asks for does not apply to them: `.unlessTrue(GcpAttribute.EnableAutopilot)`
+   * for a setting that Google makes itself on such a cluster. This is a filter,
+   * not a check: on a resource that it leaves out, the rule reports nothing and
+   * counts no check that passed.
+   *
+   * Only a `true` that pluvian knows leaves a resource out. The rule applies
+   * where the attribute is `false` or left out, also if the provider's default
+   * is `true`. Where the value is not known, the rule is evaluated as
+   * `.environment()` says: a pass where it holds, and a could-not-evaluate
+   * finding (`enable_autopilot is not known`) where it would be a violation.
+   *
+   * It takes one attribute, of the resource that the finding is on. In a nested
+   * block that is there more than once, it has to be `true` in each.
+   */
+  unlessTrue(attr: AnyAttribute): this {
+    this._unlessTrue = attr
     return this
   }
 
@@ -781,8 +806,8 @@ export class RuleBuilder {
    * `aws_accessanalyzer_analyzer` must be declared). NOT a per-resource
    * check; it runs once in the PROJECT pass. Violations carry a synthetic
    * `<project>:0` location (absence has no resource to pin to). Use with
-   * `.allResources()`; the rule's `.environment()`/`.providerAlias()`/
-   * `.region()` filters are ignored for this condition. Combine freely with
+   * `.allResources()`; the rule's filters (`.environment()`, `.region()`,
+   * `.providerAlias()`, `.unlessTrue()`) are ignored for this condition. Combine freely with
    * per-resource conditions on the same rule (each is evaluated in its own
    * pass). Pass a data-source type to require a data source instead.
    */
@@ -844,9 +869,10 @@ export class RuleBuilder {
    * waives it.
    *
    * It does not count a module that pluvian cannot read, nor a resource that a
-   * filter (`.environment()`, `.region()`, `.providerAlias()`) leaves out: no
-   * rule is evaluated there. It does count a resource whose environment or
-   * region is not known, where the rule would not hold on it.
+   * filter (`.environment()`, `.region()`, `.providerAlias()`, `.unlessTrue()`)
+   * leaves out: no rule is evaluated there. It does count a resource of which it
+   * is not known whether a filter leaves it out (its region is not known, say),
+   * where the rule would not hold on it.
    */
   onCouldNotEvaluate(effect: UnknownEffect): this {
     this._onCouldNotEvaluate = effect
@@ -924,6 +950,7 @@ export class RuleBuilder {
       environment: this._environment,
       providerAlias: this._providerAlias,
       regions: this._regions,
+      unlessTrue: this._unlessTrue,
       conditions: this._conditions,
       effect: this._effect,
       onCouldNotEvaluate: this._onCouldNotEvaluate,

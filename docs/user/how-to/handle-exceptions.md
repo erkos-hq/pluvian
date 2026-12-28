@@ -100,7 +100,7 @@ It must stand directly in the top-level block, not in a nested one such as `ingr
 ## When to suppress vs. fix vs. narrow scope
 
 - **Fix the Terraform** when the finding is real and the resource should comply. Suppression is not a substitute for correctness.
-- **[Narrow the rule's scope](./scope-to-environment.md)** when a rule legitimately applies _only in some contexts_ (e.g. prod-only). Don't pepper ignore directives; fix the rule's environment/region/provider-alias filter.
+- **[Narrow the rule's scope](./scope-to-environment.md)** when a rule legitimately applies _only in some contexts_ (e.g. prod-only). Don't pepper ignore directives; fix the rule's filter (`.environment()`, `.region()`, `.providerAlias()` or `.unlessTrue()`).
 - **Suppress** when the violation is a genuine, documented exception (bastion host, public CDN, a legacy resource with an open migration ticket). The directive + reason is the audit trail.
 
 ## Reviewing suppressions

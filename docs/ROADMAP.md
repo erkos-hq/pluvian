@@ -400,6 +400,18 @@ doc 02): each provider gets its own vocabulary module (`AzureResource` /
   rules reusing existing conditions; new vocab:
   `GcpResource.ProjectIamAuditConfig`, `GcpAttribute.ShieldedNodesEnabled`,
   `GcpAttribute.SpecialGroup`, `GcpAttribute.AccessSpecialGroup`.
+- ✅ **GKE Autopilot clusters: two false findings** — DONE in 2.12.0 (`scopeOf`,
+  `evaluate.ts`). Google always has Workload Identity and Shielded Nodes on there, and
+  the provider refuses `enable_shielded_nodes` beside `enable_autopilot`. The two rules
+  of `cisGcp` leave such a cluster out, by the new filter `.unlessTrue()`.
+- **`gke-shielded-nodes` warns on a Standard cluster that leaves the argument out** —
+  OPEN, precision, not decided. The google provider's default is `true` since 4.0.0, and
+  it was `false` before, so the rule goes by what is written (on purpose: the test in
+  `evaluate.gcp.test.ts`). In a sample of public Terraform that is 51 of the 73 clusters
+  that do not write `enable_autopilot`. Options: could-not-evaluate where it is left out,
+  as for `minimum_tls_version` in `cisAzure` (`.couldNotEvaluateWhenLeftOut()` does not
+  go with `.mustBeTrue()` yet), or by the version of the provider that the project asks
+  for.
 
 ### API Gateway (beyond CIS L1 — Well-Architected security)
 Not part of any cloud's CIS Foundations L1, added as demand-driven breadth.
@@ -1505,7 +1517,10 @@ own-the-WASM future mitigation.
   override's attributes. A weak value set only in the override is still
   flagged, on the override's entry, but the original reads as if the
   attribute were left out (under `.couldNotEvaluateWhenLeftOut`, its reason
-  says so). A call of a module is read without what an override file says of it,
+  says so). `.unlessTrue()` goes by each of the two entries as well: a cluster that is
+  Autopilot only by its override is still reported, and one that the override makes a
+  Standard cluster is judged on the override's entry, by what that writes. A call of a
+  module is read without what an override file says of it,
   and `pluvian.module-following` says that this is not merged (could-not-evaluate;
   since 2.11.0 also if the override has a `source`, which is read as a call of its
   own too). An override that changes a network rule is could-not-evaluate in all
@@ -2436,7 +2451,8 @@ How to read them on `main`:
     mapping in `pluvian.json` is the way out. A rule cannot name another key.
   - **The other passes do not look at the scope methods** — OPEN, INFO. A rule
     on outputs, variables, locals, `terraform` blocks or module calls applies
-    whatever `.environment()` or `.region()` says, as `requireResource` does.
+    whatever `.environment()`, `.region()` or `.unlessTrue()` says, as
+    `requireResource` does.
 - ✅ **The name of a provider configuration was compared as text** — DONE
   (2.9.1; `hcl/provider-names.ts`). A **silent false pass** (pre-existing):
   `provider = aws . west` is `aws.west` to Terraform, and pluvian did not find

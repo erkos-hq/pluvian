@@ -1237,6 +1237,17 @@ describe('check (end-to-end)', () => {
       expect(flagged.has('google_storage_bucket.good_bucket')).toBe(false)
       expect(flagged.has('google_sql_database_instance.good_sql')).toBe(false)
       expect(flagged.has('google_container_cluster.good_gke')).toBe(false)
+      expect(flagged.has('google_container_cluster.autopilot_gke')).toBe(false)
+      for (const id of ['gke-workload-identity', 'gke-shielded-nodes']) {
+        const on = (found: readonly { ruleId: string; resource: string }[]) =>
+          found.filter((f) => f.ruleId === id).map((f) => f.resource)
+        expect(on(r.value.violations)).toEqual([
+          'google_container_cluster.bad_gke',
+        ])
+        expect(on(r.value.couldNotEvaluate)).toEqual([
+          'google_container_cluster.either_gke',
+        ])
+      }
       expect(flagged.has('google_kms_crypto_key.good_key')).toBe(false)
       expect(flagged.has('google_compute_firewall.good_fw')).toBe(false)
       expect(flagged.has('variable.safe_secret')).toBe(false)
