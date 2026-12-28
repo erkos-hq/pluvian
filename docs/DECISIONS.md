@@ -1047,3 +1047,10 @@ Also: the corpus oracle labels no rule with this filter on a type that the case 
 Cost: in the 26 dogfood repositories nothing moves; they have one cluster, a Standard one. In a sample of public Terraform with 90 clusters, 14 of them Autopilot, 24 findings go away: 10 of `gke-workload-identity` (block) and 14 of `gke-shielded-nodes` (warn). Nothing else moves.
 How it was checked: 108 ways to write a boolean (text, variables, locals, comparisons, conditionals, functions) were given to pluvian and to OpenTofu 1.13. pluvian read none as `true` where OpenTofu gives something else, so none leaves a resource out by mistake.
 Decided by the user with the design (all six points), for a feature release, 2.12.0: a new method is new vocabulary.
+
+## 2026-12-28 — release — 2.12.0 has a filter for rules, and two false findings fewer
+Choice: tag 2.12.0 with what is on `main` at `6772a0a`: the filter `.unlessTrue()` with the two rules of `cisGcp` that call it (#222), and nothing else.
+Why a feature release: `.unlessTrue()` and `GcpAttribute.EnableAutopilot` are new DSL vocabulary. No field of the report is new.
+Accepted: a build that failed can pass, if its only blocking finding was `gke-workload-identity` on an Autopilot cluster, or on a cluster of which pluvian does not know whether it is one. The second case is could-not-evaluate now. No project gets a new violation. A spec that calls `.unlessTrue()` does not load in an older version. The CHANGELOG says what changes under "Before you upgrade".
+Dogfood: 453 violations and 2,364 could-not-evaluate, as on `a862bb9` (2.11.0's engine). No finding moved. As the 26 repositories have one GKE cluster, a Standard one, that says little of this change: the sample with 90 clusters is in the entry before. The baseline is recorded on `6772a0a`.
+Decided by the user with the design (all six points: a feature release, 2.12.0).
