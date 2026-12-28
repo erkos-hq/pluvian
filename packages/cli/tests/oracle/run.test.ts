@@ -479,6 +479,33 @@ describe('labelCase — a rule with nothing to judge', () => {
     }
   })
 
+  // It would plan a resource that the rule leaves out, and label it `V`.
+  it('labels no rule that an attribute can leave a resource out of', async () => {
+    const label = (tf: string) =>
+      labelCase(
+        { id: 'c', root: 'tf', files: { 'tf/main.tf': tf } },
+        [
+          {
+            ...rule('r', AwsResource.DbInstance),
+            conditions: [
+              { kind: 'mustBeTrue', attrs: [AwsAttribute.StorageEncrypted] },
+            ],
+            unlessTrue: AwsAttribute.PubliclyAccessible,
+          },
+        ],
+        NO_TOOLS,
+        '/nonexistent',
+      )
+    const out = await label('resource "aws_db_instance" "d" {}')
+    expect(out.labels).toEqual({})
+    expect(out.notes).toEqual({
+      r: 'left out where publicly_accessible is true, which the oracle does not read',
+    })
+    // With nothing to judge, there is nothing to leave out.
+    const none = await label('resource "aws_iam_user" "u" {}')
+    expect(none).toMatchObject({ labels: { r: 'P' }, notes: {} })
+  })
+
   const policy: Condition = {
     kind: 'denyIfAssociated',
     childType: AwsResource.IamUserPolicy,

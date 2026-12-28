@@ -144,6 +144,36 @@ resource "google_container_cluster" "good_gke" {
   }
 }
 
+# Autopilot: Google has Workload Identity and Shielded Nodes on, and the provider
+# refuses `enable_shielded_nodes` here.
+resource "google_container_cluster" "autopilot_gke" {
+  name             = "autopilot-gke"
+  location         = "us-central1"
+  enable_autopilot = true
+
+  private_cluster_config {
+    enable_private_nodes = true
+  }
+}
+
+# ── NOT KNOWN: a Standard cluster would break two rules ─────────────────
+
+variable "autopilot" {
+  type = bool
+}
+
+resource "google_container_cluster" "either_gke" {
+  name             = "either-gke"
+  location         = "us-central1"
+  enable_autopilot = var.autopilot
+
+  private_cluster_config {
+    enable_private_nodes = true
+  }
+}
+
+# ── COMPLIANT, continued ────────────────────────────────────────────────
+
 # Cloud Audit Logs config (CIS GCP §2.x — the project-level presence rule
 # requires this to exist).
 resource "google_project_iam_audit_config" "audit" {

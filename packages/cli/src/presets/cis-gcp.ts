@@ -99,6 +99,8 @@ export const cisGcp = pack([
   rule()
     .id('gke-workload-identity')
     .resource(GcpResource.ContainerCluster)
+    // Autopilot always has it on.
+    .unlessTrue(GcpAttribute.EnableAutopilot)
     .mustHaveBlock(Block.WorkloadIdentityConfig)
     .message('GKE clusters must enable Workload Identity')
     .rationale(
@@ -109,6 +111,8 @@ export const cisGcp = pack([
   rule()
     .id('gke-shielded-nodes')
     .resource(GcpResource.ContainerCluster)
+    // Autopilot always has it on, and the provider refuses the argument there.
+    .unlessTrue(GcpAttribute.EnableAutopilot)
     .mustBeTrue(GcpAttribute.ShieldedNodesEnabled)
     .onViolation(Effect.Warn)
     .message('GKE clusters must enable Shielded GKE Nodes')

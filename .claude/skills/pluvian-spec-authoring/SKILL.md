@@ -157,10 +157,33 @@ rule()
 - Do not add it to every rule on your own. Run the check first, and tell the user
   how many findings would stop it.
 - It does not count a module that pluvian cannot read, nor a resource that
-  `.environment()`, `.region()` or `.providerAlias()` leaves out. Say so if the user
-  expects it to. It does count a resource whose environment or region is not
-  known, where the rule would not hold on it (since 2.9.0).
+  `.environment()`, `.region()`, `.providerAlias()` or `.unlessTrue()` leaves out. Say
+  so if the user expects it to. It does count a resource whose environment, region or
+  attribute is not known, where the rule would not hold on it (since 2.9.0, and 2.12.0
+  for `.unlessTrue()`).
 - `Effect.Warn` is refused: the finding is in the report anyway.
+
+### What if a setting makes the rule pointless?
+
+Then the rule says so itself, with `.unlessTrue()` (pluvian 2.12.0 or later). On a GKE
+Autopilot cluster, Google always has Workload Identity on, so there is nothing to ask for:
+
+```typescript
+rule()
+  .id('gke-workload-identity')
+  .resource(GcpResource.ContainerCluster)
+  .unlessTrue(GcpAttribute.EnableAutopilot)
+  .mustHaveBlock(Block.WorkloadIdentityConfig)
+  .message('GKE clusters must enable Workload Identity'),
+```
+
+- Use it only if the documentation of the provider or the cloud says that the rule has
+  nothing to ask for there. It is not for "allowed here": anyone who sets the attribute
+  is out of the rule, without a reason in the diff.
+- It takes one attribute, once per rule. A resource that it leaves out is not a pass: it
+  is not evaluated.
+- Only `true` counts. An attribute that is left out is not `true`, also where the
+  provider's default is.
 
 ## Exceptions — never edit a rule to work around one specific resource
 

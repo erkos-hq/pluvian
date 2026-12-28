@@ -53,6 +53,7 @@ import { CHILD_SCOPES, PROJECT_KINDS } from './scope'
 import { Effect, AwsResource, Port, Cidr } from '../vocabulary'
 import {
   ENVIRONMENT_NAMES,
+  eachOf,
   environmentNamed,
   oneOf,
 } from '../vocabulary/environment-names'
@@ -343,10 +344,33 @@ function regionApplies(rule: Rule, r: NormalizedResource): Applies {
 }
 
 /**
- * What a rule's scope methods say of a resource: the rule applies, it does
- * not, or that is not known. Not known only where nothing says that it does
- * not apply: a resource in another region is left out, whatever its
- * environment.
+ * `.unlessTrue(X)`: the rule does not apply where X is `true`. In a nested block,
+ * it has to be so in each block: one that leaves X out is not `true`. Only a `true`
+ * that is known leaves the resource out. One that may be `true` is not known, which
+ * `evaluate` reports where the rule would not hold.
+ */
+function attributeApplies(rule: Rule, r: NormalizedResource): Applies {
+  const attr = rule.unlessTrue
+  if (attr === undefined) return YES
+  const isTrue = inEachBlock(r, attr, (v) =>
+    v?.kind === 'unresolved'
+      ? unknownArgument(attr, v)
+      : flagIn(v) === true
+        ? PASS
+        : broken(attr),
+  )
+  if (isTrue.kind !== 'cannotEvaluate') return isTrue.kind === 'pass' ? NO : YES
+  const because = isTrue.detail === undefined ? '' : `: ${isTrue.detail}`
+  return {
+    kind: 'notKnown',
+    why: `the value of ${attr} is not known${because}`,
+  }
+}
+
+/**
+ * What a rule's filters say of a resource: the rule applies, it does not, or
+ * that is not known. Not known only where nothing says that it does not apply:
+ * a resource in another region is left out, whatever its environment.
  */
 type RuleScope = 'applies' | 'leftOut' | ScopeNotKnown
 
@@ -362,17 +386,20 @@ interface ScopeNotKnown {
 function scopeOf(rule: Rule, r: NormalizedResource): RuleScope {
   if (!providerAliasMatches(rule, r)) return 'leftOut'
   // Most rules have no scope: nothing to ask, for each resource.
-  if (!rule.environment && !rule.regions?.length) return 'applies'
+  if (!rule.environment && !rule.regions?.length && !rule.unlessTrue)
+    return 'applies'
   const environment = environmentApplies(rule, r)
   const region = regionApplies(rule, r)
-  if (environment.kind === 'no' || region.kind === 'no') return 'leftOut'
+  const attribute = attributeApplies(rule, r)
+  if ([environment, region, attribute].some((a) => a.kind === 'no'))
+    return 'leftOut'
   const open = [
     ...(environment.kind === 'notKnown'
       ? [
           {
             name: 'environment',
             why: environment.why,
-            when: String(rule.environment),
+            when: `it is ${rule.environment}`,
           },
         ]
       : []),
@@ -381,17 +408,26 @@ function scopeOf(rule: Rule, r: NormalizedResource): RuleScope {
           {
             name: 'region',
             why: region.why,
-            when: `in ${oneOf(rule.regions ?? [])}`,
+            // `it is production and in eu-west-1`
+            when: `${environment.kind === 'notKnown' ? '' : 'it is '}in ${oneOf(rule.regions ?? [])}`,
+          },
+        ]
+      : []),
+    ...(attribute.kind === 'notKnown'
+      ? [
+          {
+            name: String(rule.unlessTrue),
+            why: attribute.why,
+            when: `${rule.unlessTrue} is not true`,
           },
         ]
       : []),
   ]
   if (open.length === 0) return 'applies'
-  const names = open.map((a) => a.name)
   return {
-    reason: `${names.join(' and ')} ${names.length > 1 ? 'are' : 'is'} not known`,
+    reason: `${eachOf(open.map((a) => a.name))} ${open.length > 1 ? 'are' : 'is'} not known`,
     why: open.map((a) => a.why).join('; '),
-    when: `If it is ${open.map((a) => a.when).join(' and ')}`,
+    when: `If ${open.map((a) => a.when).join(' and ')}`,
   }
 }
 
@@ -2958,9 +2994,9 @@ export function evaluate(
   // of the required type exists, else a single synthetic-location violation.
   // Evaluated after every per-resource / per-surface pass so a rule combining
   // requireResource with a per-resource condition sees both halves. The rule's
-  // environment/providerAlias/region filters are deliberately ignored here —
-  // the check is about the project as a whole (a missing analyzer is missing
-  // regardless of which env tag the rule carries).
+  // filters (environment, provider alias, region, `unlessTrue`) are deliberately
+  // ignored here — the check is about the project as a whole (a missing analyzer
+  // is missing regardless of which env tag the rule carries).
   if (
     rules.some((r) => r.conditions.some((c) => c.kind === 'requireResource'))
   ) {

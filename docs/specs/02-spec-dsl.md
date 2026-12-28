@@ -455,6 +455,18 @@ builds the engine:
 > provider region that is not known in the same way. Up to 2.8.2 both
 > were skipped in silence (fail-open), against the principle just above.
 
+> **2.12.0 — `.unlessTrue(attribute)`.** A filter for a rule that has nothing
+> to ask for where an attribute is `true`: Google always has Workload Identity
+> on in a GKE Autopilot cluster, so `cisGcp` asks for it
+> `.unlessTrue(GcpAttribute.EnableAutopilot)`. The conditions of a rule are
+> judged each on its own, so without it no rule could say "unless". It is a
+> filter and not a condition: a resource that it leaves out is *not* a pass.
+> Only a `true` that is known leaves one out. `false` and an attribute that is
+> left out do not, whatever the provider's default is, and a value that is not
+> known is treated as an environment that is not known. It takes one attribute,
+> once per rule (Layer 6 refuses more). It says "does not apply", never
+> "is allowed here": an exception is an ignore comment, with a reason.
+
 > **v0 slice — the boolean-attribute conditions are implemented as
 > prescribed.** `.mustBeTrue(AwsAttribute)`, `.mustBeFalse(AwsAttribute)`, and
 > `.denyWhenTrue(AwsAttribute)` are distinct conditions (not an overloaded
@@ -624,8 +636,8 @@ builds the engine:
 > `aws_accessanalyzer_analyzer` must be declared). Evaluated once in the
 > PROJECT pass (after every per-resource / per-surface pass); violations
 > carry a synthetic `<project>:0` location since absence has no resource
-> to pin to. Pair with `.allResources()`; the rule's
-> `.environment()`/`.providerAlias()`/`.region()` filters are ignored for
+> to pin to. Pair with `.allResources()`; the rule's filters
+> (`.environment()`, `.providerAlias()`, `.region()`, `.unlessTrue()`) are ignored for
 > this condition (it is about the project as a whole). Combines freely
 > with per-resource conditions on the same rule — each half runs in its
 > own pass.

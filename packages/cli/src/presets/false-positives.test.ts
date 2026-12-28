@@ -309,6 +309,116 @@ describe('cisGcp — Shielded GKE Nodes (fix 5)', () => {
   })
 })
 
+// An Autopilot cluster has both features on, whatever is written. Found after the
+// dogfood review: none of its repositories has one.
+describe('cisGcp — an Autopilot cluster', () => {
+  const RULES = {
+    'gke-workload-identity': lazy(
+      cisGcp,
+      'GKE clusters must enable Workload Identity',
+    ),
+    'gke-shielded-nodes': lazy(
+      cisGcp,
+      'GKE clusters must enable Shielded GKE Nodes',
+    ),
+  }
+  const gke = (body: string) =>
+    `resource "google_container_cluster" "c" {\n  name = "c"\n${body}}\n`
+  const auto = (value: string) => gke(`  enable_autopilot = ${value}\n`)
+  const bool = (name: string, value?: string) =>
+    `variable "${name}" {\n  type = bool\n${value === undefined ? '' : `  default = ${value}\n`}}\n`
+  const main = (tf: string) => ({ 'env/main.tf': tf })
+  const override = (first: string, then: string) => ({
+    'env/main.tf': auto(first),
+    'env/x_override.tf': `resource "google_container_cluster" "c" {\n  enable_autopilot = ${then}\n}\n`,
+  })
+  const called = (args: string, more = '') => ({
+    'env/main.tf': `${more}module "m" {\n  source = "../m"\n${args}}\n`,
+    'm/main.tf': bool('a', 'false') + auto('var.a'),
+  })
+  const both = `  workload_identity_config {
+    workload_pool = "p.svc.id.goog"
+  }
+  enable_shielded_nodes = true
+`
+  type Case = [name: string, files: Record<string, string>]
+
+  const AUTOPILOT: Case[] = [
+    ['true', main(auto('true'))],
+    ['"true", a text', main(auto('"true"'))],
+    ['a variable', main(bool('a', 'true') + auto('var.a'))],
+    [
+      'a variable that terraform.tfvars sets',
+      {
+        ...main(bool('a', 'false') + auto('var.a')),
+        'env/terraform.tfvars': 'a = true\n',
+      },
+    ],
+    ['a local', main(`locals {\n  a = true\n}\n${auto('local.a')}`)],
+    ['a conditional', main(bool('a', 'true') + auto('var.a ? true : null'))],
+    ['what the call of a module gives', called('  a = true\n')],
+  ]
+  const STANDARD: Case[] = [
+    ['false', main(auto('false'))],
+    ['null', main(auto('null'))],
+    ['left out', main(gke(''))],
+    ['a variable', main(bool('a', 'false') + auto('var.a'))],
+    // Judged on the entry of the override file, which is not merged (ROADMAP).
+    ['false in an override file', override('true', 'false')],
+    ['the default of a module', called('')],
+  ]
+  const NOT_KNOWN: Case[] = [
+    ['a variable without a value', main(bool('a') + auto('var.a'))],
+    ['a variable that is not declared', main(auto('var.nowhere'))],
+    ['a conditional', main(bool('a') + auto('var.a ? true : null'))],
+    // What `!` gives is not worked out, also where the variable has a value.
+    ['the opposite of a variable', main(bool('s', 'false') + auto('!var.s'))],
+    [
+      'what the call of a module does not know',
+      called('  a = var.b\n', bool('b')),
+    ],
+  ]
+
+  describe.each(Object.entries(RULES))('%s', (_, one) => {
+    const says = async (files: Record<string, string>) => {
+      const r = await check([one()], files)
+      return { verdict: verdict(r), passed: r.passed }
+    }
+    it.each(AUTOPILOT)('does not apply: %s', async (_name, files) => {
+      expect(await says(files)).toEqual({ verdict: 'pass', passed: 0 })
+    })
+    it.each(STANDARD)('flags a Standard cluster: %s', async (_name, files) => {
+      expect(await says(files)).toEqual({ verdict: 'violation', passed: 0 })
+    })
+    it.each(NOT_KNOWN)('is could-not-evaluate: %s', async (_name, files) => {
+      expect(await says(files)).toEqual({
+        verdict: 'could-not-evaluate',
+        passed: 0,
+      })
+    })
+    it('passes with the feature on, where that is not known', async () => {
+      expect(
+        await says(
+          main(bool('a') + gke(`  enable_autopilot = var.a\n${both}`)),
+        ),
+      ).toEqual({ verdict: 'pass', passed: 1 })
+    })
+    it('goes by each instance', async () => {
+      const r = await check(
+        [one()],
+        main(
+          gke(
+            '  for_each = { a = true, b = false }\n  enable_autopilot = each.value\n',
+          ),
+        ),
+      )
+      expect(r.violations.map((v) => v.resource)).toEqual([
+        'google_container_cluster.c[b]',
+      ])
+    })
+  })
+})
+
 // ── 6. a link through a conditional ────────────────────────────────────────
 describe('associations through a conditional (fix 6)', () => {
   const lifecycle = lazy(

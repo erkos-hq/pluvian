@@ -27,11 +27,16 @@ const BY_NAME = new Map<string, Environment>([
   ...SHORT_NAMES,
 ])
 
-/** `a, b or c`: the names that a text can be one of. */
-export const oneOf = (names: readonly string[]): string =>
+const listed = (names: readonly string[], last: 'and' | 'or'): string =>
   names.length < 2
     ? names.join('')
-    : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
+    : `${names.slice(0, -1).join(', ')} ${last} ${names[names.length - 1]}`
+
+/** `a, b or c`: the names that a text can be one of. */
+export const oneOf = (names: readonly string[]): string => listed(names, 'or')
+
+/** `a, b and c`: all of the names. */
+export const eachOf = (names: readonly string[]): string => listed(names, 'and')
 
 /**
  * The environment that a text names, in any letter case: `Production` and

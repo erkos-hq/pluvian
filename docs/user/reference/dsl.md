@@ -38,9 +38,10 @@ The rules can be in several files. Since 2.6.2, each `./` or `../` import has to
 | `.environment(Environment)`                | Scope to an environment.                                                    | optional                     |
 | `.providerAlias('…')`                      | Scope to a provider alias.                                                  | optional                     |
 | `.region(r1, r2, …)`                       | Scope to provider regions.                                                  | optional                     |
+| `.unlessTrue(attribute)`                   | Leave out resources where the attribute is `true` (2.12.0).                 | optional                     |
 | `.approvers(a1, a2, …)`                    | Who signs off (for `require_approval`).                                     | optional                     |
 
-A rule can have several conditions. Each one is judged on its own, and **one that fires is enough** for a violation: `.mustBeTrue(A).denyWhenTrue(B)` reports a resource that fails either of them, and one that fails both is reported twice. A rule cannot say "only if both".
+A rule can have several conditions. Each one is judged on its own, and **one that fires is enough** for a violation: `.mustBeTrue(A).denyWhenTrue(B)` reports a resource that fails either of them, and one that fails both is reported twice. The conditions of a rule cannot say "only if both". To leave out the resources where an attribute is `true`, use [`.unlessTrue()`](#scoping).
 
 ### What the builder refuses
 
@@ -61,7 +62,7 @@ It refuses:
 - **A port that does not exist.** A port is a whole number from 0 to 65535. There is no number for "all traffic", and none is needed: a security group rule for all traffic opens every port, so `.denyIngress(Port.SSH)` finds it too.
 - **A name that cannot be one:** empty text, or text with the word `undefined` anywhere in it, which is what a misspelled member leaves in `` `aws_db_instance.${…}` ``. This goes for types, attributes, tags, regions and the like. An id may have the word in it, but may not be empty. The same goes for a message and for the reason of `.couldNotEvaluateWhenLeftOut(…)`. The text of `.rationale(…)` may be any text.
 - **A value to compare that has the word `undefined` next to other text**, as in `undefined@example.com`. Any other text is taken as it is, also empty text and the word alone.
-- **The same setting twice,** as in `.resource(A).resource(B)`, because only the last one would count. A rule has one target (`.resource(…)` or `.allResources()`), and one of each of these: `.id()`, `.environment()`, `.providerAlias()`, `.region()`, `.onViolation()`, `.onCouldNotEvaluate()`, `.approvers()`, `.message()` and `.rationale()`. Give all types, regions or approvers in one call: `.resource(A, B)`. Conditions can be repeated.
+- **The same setting twice,** as in `.resource(A).resource(B)`, because only the last one would count. A rule has one target (`.resource(…)` or `.allResources()`), and one of each of these: `.id()`, `.environment()`, `.providerAlias()`, `.region()`, `.unlessTrue()`, `.onViolation()`, `.onCouldNotEvaluate()`, `.approvers()`, `.message()` and `.rationale()`. Give all types, regions or approvers in one call: `.resource(A, B)`. Conditions can be repeated.
 - **An entry of `spec` that is not a rule:** a list without its `...` (`cisAws` where `...cisAws` is meant), a misspelled name, or a comma too many.
 - **A `spec` with no rules.** It would pass everything.
 
@@ -350,25 +351,26 @@ Pair with `.allResources()`. The finding carries a synthetic `<project>:0` locat
 
 ## Scoping
 
-A rule with no scope applies to every matching resource. The three filters (independent, AND-combined):
+A rule with no scope applies to every matching resource. The four filters (independent, AND-combined):
 
 - `.environment(Environment.Production)` — the resource's environment (tag/label OR root-folder mapping). The key of the tag is `environment` in any letter case, and the value is read by [name](../how-to/scope-to-environment.md#the-names-of-an-environment): `Production`, `prod` and `prd` are production.
 - `.providerAlias('dr')` — the resource's `provider = aws.dr` alias (module `providers =` maps followed).
 - `.region('eu-west-1', …)` — the region of the resource's provider block, also where a local or a variable gives it.
+- `.unlessTrue(GcpAttribute.EnableAutopilot)` (since 2.12.0) — every resource but those where the attribute is `true`. It takes one attribute. See [where a setting makes the rule pointless](../how-to/scope-to-environment.md#leave-out-resources-where-an-attribute-is-true).
 
-A resource that a filter leaves out is not evaluated for that rule: one on another provider alias, and one whose environment or region is known to be another.
+A resource that a filter leaves out is not evaluated for that rule, which is not the same as a pass: nothing is reported, and no check is counted. That is one on another provider alias, one whose environment or region is known to be another, and one where the attribute of `.unlessTrue()` is known to be `true`.
 
-A resource whose environment or region is **not known** may be one that the rule is for. Since 2.9.0 the rule is evaluated on it:
+A resource whose environment, region or attribute is **not known** may be one that the rule is for. Since 2.9.0 (2.12.0 for the attribute of `.unlessTrue()`) the rule is evaluated on it:
 
-| The rule on that resource  | In the report                                                                                                                    |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| holds                      | A pass: it holds whatever the environment or region is.                                                                          |
-| would be a violation       | Could-not-evaluate, with the reason `environment is not known`, `region is not known` or `environment and region are not known`. |
-| cannot be evaluated anyway | Could-not-evaluate, with the reason of the condition.                                                                            |
+| The rule on that resource  | In the report                                                                                                                                                |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| holds                      | A pass: it holds whatever the environment, region or attribute is.                                                                                           |
+| would be a violation       | Could-not-evaluate. The reason names what is not known: `environment is not known`, `environment and region are not known`, `enable_autopilot is not known`. |
+| cannot be evaluated anyway | Could-not-evaluate, with the reason of the condition.                                                                                                        |
 
 The line below the finding says why it is not known, and what the rule would report: `no environment tag, and pluvian.json gives this root no environment. If it is production: must be true: storage_encrypted`. `.onCouldNotEvaluate()` and an ignore comment work on it as on any could-not-evaluate finding. Up to 2.8.2 such a resource was left out, and the report did not mention it.
 
-The scope methods count for the conditions on resources. A rule on outputs, variables, locals, `terraform` blocks or module calls, and one with `.requireResource()`, does not look at them.
+The filters count for the conditions on resources. A rule on outputs, variables, locals, `terraform` blocks or module calls, and one with `.requireResource()`, does not look at them.
 
 See [how to scope](../how-to/scope-to-environment.md).
 

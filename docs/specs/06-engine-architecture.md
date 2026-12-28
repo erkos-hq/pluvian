@@ -435,6 +435,9 @@ export interface Rule {
   readonly id:           string        // stable name for reporting/exceptions
   readonly target:       ResourceTarget
   readonly environment?: Environment   // scope filter
+  readonly providerAlias?: string      // scope filter
+  readonly regions?:     string[]      // scope filter
+  readonly unlessTrue?:  AnyAttribute  // scope filter: not where this is true
   readonly conditions:   Condition[]
   readonly effect:       Effect
   readonly message:      string

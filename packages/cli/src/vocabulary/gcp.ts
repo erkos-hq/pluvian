@@ -286,6 +286,7 @@ export enum GcpAttribute {
   CanIpForward = 'can_ip_forward',
   EnableSecureBoot = 'shielded_instance_config.enable_secure_boot',
   // GKE (google_container_cluster)
+  EnableAutopilot = 'enable_autopilot',
   EnableLegacyAbac = 'enable_legacy_abac',
   EnablePrivateNodes = 'private_cluster_config.enable_private_nodes',
   NetworkPolicyEnabled = 'network_policy.enabled',

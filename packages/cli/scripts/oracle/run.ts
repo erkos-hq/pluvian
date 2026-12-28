@@ -641,6 +641,8 @@ export async function labelCase(
     const target = rules.find((r) => r.id === id)?.target
     return new Set(target?.kind === 'resource' ? target.types : [])
   }
+  /** The attribute that, where it is true, leaves a resource out of the rule. */
+  const leftOut = (id: string) => rules.find((r) => r.id === id)?.unlessTrue
   // A rule that judges resources, none of whose types the case declares, has
   // nothing to judge in any world: no input makes a resource of a type no
   // block names. A child it judges with them the oracle does not read, nor a
@@ -664,7 +666,10 @@ export async function labelCase(
         notes[id] =
           `the case declares ${kin.type}, named like ${kin.like}: the oracle does not know whether the rule judges it`
       else labels[id] = 'P'
-    } else if (!planned(cond))
+    } else if (leftOut(id))
+      notes[id] =
+        `left out where ${leftOut(id)} is true, which the oracle does not read`
+    else if (!planned(cond))
       notes[id] = `${cond.kind} is not read by the oracle`
     else if (isAssociation(cond)) {
       const unknown = [...typesOf(id)].find(

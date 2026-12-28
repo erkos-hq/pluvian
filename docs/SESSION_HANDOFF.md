@@ -871,7 +871,7 @@ The reasons for each choice, what each change costs in 2,411 folders of public T
 - The OPEN items of `docs/ROADMAP.md` that name 2.11.0.
 
 **Next resume step (STOP after each step for its gate and PR):**
-1. The small preset fix that was decided with this design (decision 14 in the maintainer's private notes, the note that says START HERE). It needs no new design; it starts with a failing test.
+1. The small preset fix that was decided with this design (decision 14 in the maintainer's private notes, the note that says START HERE). ~~It needs no new design; it starts with a failing test.~~ (corrected 2026-12-28: it did need one, as no rule could say "unless" until then; see `docs/DECISIONS.md`, 2026-12-28)
 2. [Opus] The follow-up that the private notes name after it, with a design that the user answers before any code.
 3. [Opus] The preset rules get ids of their own (N+24's step 4), design first.
 4. [Opus] The other follow-ups that the maintainer's private notes hold, and N+13's steps 2 to 6, unchanged, each design first.

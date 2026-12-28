@@ -9,6 +9,77 @@ whether re-reading their spec is warranted.
 > Pre-2.0.0 entries below were published as `@dotzen/dotzen` — the same tool,
 > before the rebrand (see 2.0.0).
 
+## 2.12.0 (unreleased)
+
+A rule can now say where it does not apply, with `.unlessTrue()`. `cisGcp` uses it to stop two false findings on GKE
+Autopilot clusters.
+
+**The version in `pluvian.json` decides which pluvian the CLI runs.** To get this, raise it to `2.12.0`.
+
+### Fixed — GKE Autopilot clusters
+
+```hcl
+resource "google_container_cluster" "main" {
+  name             = "main"
+  location         = "us-central1"
+  enable_autopilot = true
+}
+```
+
+Google always has Workload Identity and Shielded Nodes on in such a cluster, and
+[nobody can turn them off](https://docs.cloud.google.com/kubernetes-engine/docs/resources/autopilot-standard-feature-comparison).
+Up to 2.11.0, `cisGcp` reported both as missing. For Shielded Nodes there was no way to do what the finding asks, as the
+provider refuses `enable_shielded_nodes` beside `enable_autopilot`.
+
+| `enable_autopilot`                                     | `gke-workload-identity` (block) and `gke-shielded-nodes` (warn)                             |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `true`                                                 | Do not apply to the cluster                                                                 |
+| `false`, `null` or left out                            | As before                                                                                   |
+| Not known, as in `var.autopilot` where nothing sets it | Could-not-evaluate where the finding was a violation. It names the variable. Else as before |
+
+The other rules on GKE clusters still apply to Autopilot clusters: Google does not list private nodes, nor legacy ABAC,
+among what it sets there itself.
+
+### Added — `.unlessTrue(attribute)`
+
+Your own rules can use it too:
+
+```ts
+rule()
+  .id('gke-workload-identity')
+  .resource(GcpResource.ContainerCluster)
+  .unlessTrue(GcpAttribute.EnableAutopilot)
+  .mustHaveBlock(Block.WorkloadIdentityConfig)
+  .message('GKE clusters must enable Workload Identity'),
+```
+
+- **It is a filter,** like `.region()`. On a resource that it leaves out, the rule reports nothing and counts no check
+  as passed.
+- **Only a `true` that pluvian knows leaves a resource out.** An attribute that is left out counts as not `true`, also
+  where the provider's default is `true`.
+- **It takes one attribute,** once per rule.
+- **It is not for exceptions.** For one resource that may break a rule, use an
+  [ignore comment](https://github.com/erkos-hq/pluvian/blob/main/docs/user/how-to/handle-exceptions.md) with a reason.
+
+[How to use it](https://github.com/erkos-hq/pluvian/blob/main/docs/user/how-to/scope-to-environment.md#leave-out-resources-where-an-attribute-is-true).
+
+The vocabulary has one more attribute, `GcpAttribute.EnableAutopilot`.
+
+### Before you upgrade
+
+- **The build can pass where it failed,** if its only blocking finding was `gke-workload-identity` on an Autopilot
+  cluster, or on a cluster of which pluvian does not know whether it is one. The second case is could-not-evaluate now,
+  which is reported but does not fail the build. Give the variable a value
+  [in a place that pluvian reads](https://github.com/erkos-hq/pluvian/blob/main/docs/user/how-to/understand-could-not-evaluate.md#where-the-value-of-a-variable-comes-from),
+  and pluvian knows. Or
+  [make such a gap stop the check](https://github.com/erkos-hq/pluvian/blob/main/docs/user/how-to/understand-could-not-evaluate.md#make-a-gap-stop-the-check).
+- **An ignore comment for one of the two rules on an Autopilot cluster** has nothing to waive any more. You can delete it.
+- **The number of checks that passed can be lower:** an Autopilot cluster that has a `workload_identity_config` block
+  passed the rule, and now the rule leaves it out.
+- **Where each cluster leaves `enable_autopilot` out, or has it as `false` or `null`, nothing changes.** That is so for
+  the 26 public repositories that we test each release on. In a sample of public Terraform with 90 GKE clusters, 14 of
+  them Autopilot, the 24 false findings are gone and no other finding changes.
+
 ## 2.11.0
 
 A nested block, such as `access_logs { … }` or `dynamic "ingress" { … }`, can be there once, more than once, or not

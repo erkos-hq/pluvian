@@ -1,8 +1,8 @@
-# How to scope rules to environment / region / provider
+# How to scope rules to environment / region / provider / attribute
 
-> **Audience:** spec authors. Most rules apply everywhere, but some controls are environment-specific ("prod requires MFA delete on buckets"), region-bound ("EU data must stay in approved regions"), or account-scoped ("the DR account enforces stricter encryption"). pluvian has three independent scope filters.
+> **Audience:** spec authors. Most rules apply everywhere, but some controls are environment-specific ("prod requires MFA delete on buckets"), region-bound ("EU data must stay in approved regions"), or account-scoped ("the DR account enforces stricter encryption"). And some do not apply to a resource with a certain setting. pluvian has four independent scope filters.
 
-## The three scope knobs
+## The four scope knobs
 
 Each is optional and independent — a rule with no scope applies to every matching resource.
 
@@ -11,6 +11,7 @@ Each is optional and independent — a rule with no scope applies to every match
 | **Environment**    | `.environment(Environment.Production)` | The resource's environment (from an `environment` tag/label OR the root-folder mapping) |
 | **Provider alias** | `.providerAlias('dr')`                 | The resource's `provider = aws.dr` alias                                                |
 | **Region**         | `.region('eu-west-1', 'europe-west1')` | The provider block's region (data-residency rules)                                      |
+| **An attribute**   | `.unlessTrue(attribute)`               | All but the resources where the attribute is `true` (since 2.12.0)                      |
 
 ## Environment scoping
 
@@ -165,9 +166,44 @@ A rule with `.region(...)` treats it as a rule with `.environment()` treats an e
 
 Up to 2.8.2 such a resource was left out, and the report did not mention it.
 
+## Leave out resources where an attribute is true
+
+Some settings make a rule pointless. On a GKE Autopilot cluster, Google always has Workload Identity on, and nobody can turn it off. So there is nothing to ask for in the Terraform code. Since 2.12.0 a rule can say so:
+
+```ts
+rule()
+  .id("gke-workload-identity")
+  .resource(GcpResource.ContainerCluster)
+  .unlessTrue(GcpAttribute.EnableAutopilot)
+  .mustHaveBlock(Block.WorkloadIdentityConfig)
+  .message("GKE clusters must enable Workload Identity");
+```
+
+This is the rule of `cisGcp`. What it says depends on `enable_autopilot`:
+
+| `enable_autopilot`                                     | The rule                                                                                        |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `true`                                                 | leaves the cluster out: nothing is reported, and no check is counted. It is not a pass.         |
+| `false`, `null` or left out                            | applies.                                                                                        |
+| not known, as in `var.autopilot` where nothing sets it | passes where it holds. Where it would not hold, the finding is could-not-evaluate and says why. |
+
+```
+── COULD NOT EVALUATE ──
+? google_container_cluster.main  (terraform/main.tf:5): enable_autopilot is not known (gke-workload-identity)
+    the value of enable_autopilot is not known: var.autopilot has no value in the project. If enable_autopilot is not true: missing workload_identity_config block
+```
+
+- **It goes by what the Terraform code says,** not by the default of the provider. An attribute that is left out counts as not `true`, also where the provider's default is `true`.
+- **A variable has the value that pluvian finds in the project.** If that is `true` and your command sets `false` with `-var-file`, the resource is left out all the same. [Where the value comes from](./understand-could-not-evaluate.md#where-the-value-of-a-variable-comes-from).
+- **It takes one attribute,** and a rule has it once.
+- **It reads the resource that the finding is on.** A rule on `aws_security_group` also judges each `aws_security_group_rule`, and that one does not have the attributes of its group.
+- **An attribute in a nested block** that is there more than once has to be `true` in each of the blocks.
+- **Use it only where the rule has nothing to ask for.** "Unless it is a test database" is an exception, and anyone who sets the attribute gets it. For that, [suppress the one resource](./handle-exceptions.md), with a reason in the diff.
+- **`pluvian.json` has to pin 2.12.0 or later.** An older version does not know the method, and stops with exit code 2.
+
 ## Combining scopes
 
-The three filters AND together. A rule with `.environment(Production).providerAlias('dr')` fires only on production resources in the DR account. Use this to express matrix policies cleanly rather than scattering ignore directives.
+The four filters AND together. A rule with `.environment(Production).providerAlias('dr')` fires only on production resources in the DR account. Use this to express matrix policies cleanly rather than scattering ignore directives.
 
 A resource that one filter leaves out is left out, whatever the others say. So a resource in `us-east-1` whose environment is not known gives no finding under a rule for production in the EU. Where both are not known, one finding says so: `environment and region are not known`.
 

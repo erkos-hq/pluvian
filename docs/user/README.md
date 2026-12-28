@@ -17,7 +17,7 @@ Use-case recipes for spec authors and security reviewers:
 
 - [Add a custom rule](./how-to/add-a-custom-rule.md) — the condition families and when to use each.
 - [Use the CIS / framework presets](./how-to/use-the-cis-presets.md) — compose `coreSecurity` + the right packs.
-- [Scope to environment / region / provider](./how-to/scope-to-environment.md) — prod-only, EU-only, DR-account rules.
+- [Scope to environment / region / provider / attribute](./how-to/scope-to-environment.md) — prod-only, EU-only, DR-account rules, and rules that a setting makes pointless.
 - [Handle exceptions](./how-to/handle-exceptions.md) — suppress a finding on a resource, with a reason.
 - [Protect the rules](./how-to/protect-the-rules.md) — which files decide what the check does, and who reviews them.
 - [Understand "could not evaluate"](./how-to/understand-could-not-evaluate.md) — the #1 confusion point, demystified.
