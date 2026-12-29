@@ -1853,3 +1853,23 @@ REST update verbs — the rulesets API is PUT-based.
 - **KEEP:** in one case, values from each place that can write one: the block itself, the element of its `for_each`, the
   module, the caller, and a module between the two that has *other* values for the same names. Such a table found two
   wrong answers that eight rounds of review had not, and the later rounds found theirs in the same mix.
+
+## 2026-12-28 — testing — a new setting of a rule: look for who reads the others
+
+- **AVOID:** to count on the compiler to show each place that has to know a new field of `Rule`. The field is optional, so
+  `scripts/oracle/run.ts` and `scripts/gen-rule-docs.ts` compiled without it. The oracle would have given a label for
+  resources that the rule leaves out, and the rule catalog would not have said that there are any.
+- **KEEP:** a search for a field of the same kind (`git grep -l providerAlias -- packages/cli`), the scripts included, before
+  the first test is written. The design had named one of the two scripts.
+
+## 2026-12-28 — testing — a mutation check starts with a copy that passes
+
+- **AVOID:** to change a line in a copy of the code whose tests were never run there unchanged. The copy had no `examples/`
+  and no `demo/`, so tests failed in it anyway, and any change would have looked caught.
+- **KEEP:** the whole suite in the copy first, without a change. It has to pass, or the run says nothing.
+
+## 2026-12-28 — process — "needs no new design" is a claim to check too
+
+- **AVOID:** to write in a handoff that a step needs no design because it is small. N+28 said so of a fix for two rules, but no
+  rule could say "unless", so it took a new public method and six decisions.
+- **KEEP:** write down the rule as it would read after the fix. If the DSL cannot say it, the step needs a design.
