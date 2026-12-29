@@ -871,9 +871,43 @@ The reasons for each choice, what each change costs in 2,411 folders of public T
 - The OPEN items of `docs/ROADMAP.md` that name 2.11.0.
 
 **Next resume step (STOP after each step for its gate and PR):**
-1. The small preset fix that was decided with this design (decision 14 in the maintainer's private notes, the note that says START HERE). ~~It needs no new design; it starts with a failing test.~~ (corrected 2026-12-28: it did need one, as no rule could say "unless" until then; see `docs/DECISIONS.md`, 2026-12-28)
+1. ~~The small preset fix that was decided with this design (decision 14 in the maintainer's private notes, the note that says START HERE).~~ (done — #222, released in 2.12.0, 2026-12-28) ~~It needs no new design; it starts with a failing test.~~ (corrected 2026-12-28: it did need one, as no rule could say "unless" until then; see `docs/DECISIONS.md`, 2026-12-28)
 2. [Opus] The follow-up that the private notes name after it, with a design that the user answers before any code.
 3. [Opus] The preset rules get ids of their own (N+24's step 4), design first.
 4. [Opus] The other follow-ups that the maintainer's private notes hold, and N+13's steps 2 to 6, unchanged, each design first.
+
+Start with `npm run context` from `packages/cli/`.
+
+## Session N+29 — 2026-12-28 — a rule can say where it does not apply, and 2.12.0 released
+
+**Goal:** the first step of N+28's list: two rules of `cisGcp` that were wrong on every GKE Autopilot cluster, by a design that the user had answered before the session (6 decisions), built, released and checked.
+
+**Shipped (all in 2.12.0):**
+- **#222 (`6772a0a`), the filter `.unlessTrue(attribute)`:** a rule leaves out the resources where the attribute is known to be `true`. Where it is not known, a finding that would be a violation is could-not-evaluate and names the variable. `gke-workload-identity` and `gke-shielded-nodes` call it with the new `GcpAttribute.EnableAutopilot`. Code: `attributeApplies` and `scopeOf` in `packages/cli/src/engine/evaluate.ts`, `src/spec/rule.ts`, `src/spec/arguments.ts`, `src/presets/cis-gcp.ts`. Tests: `src/engine/evaluate.unless.test.ts`, and whole projects in `src/presets/false-positives.test.ts`.
+- **What it changes:** in a sample of public Terraform with 90 GKE clusters, 14 of them Autopilot, 24 false findings are gone (10 block, 14 warn) and no other finding moved.
+- **#223 (`cdd2e0a`), tag `v2.12.0`, run 52407518906:** all seven jobs passed at the first attempt, and npm (as `latest`), the VS Code Marketplace and Open VSX serve 2.12.0. Checked on the published package, outside the repository: the violating, the clean and the CIS GCP fixture, the example of the CHANGELOG, and a spec that calls `.unlessTrue()` itself, each with the same report as the local build; the re-run on a pin both ways; the refusal with `PLUVIAN_NO_REEXEC=1`.
+- **Dogfood:** 453 violations and 2,364 could-not-evaluate, as on 2.11.0; no finding moved. The baseline is recorded on `6772a0a`.
+
+The reasons for each choice, what was rejected, and how it was checked are in `docs/DECISIONS.md` (two entries of 2026-12-28).
+
+**Gotchas:**
+- A build that failed on 2.11.0 can pass: on an Autopilot cluster, and on a cluster of which pluvian does not know whether it is one. The CHANGELOG says so under "Before you upgrade".
+- A rule with `.unlessTrue()` gets no label from the corpus oracle on a type that the case declares, but a note (`leftOut`, `packages/cli/scripts/oracle/run.ts`). The oracle does not read which resources such a rule leaves out.
+- Override files are still not merged into a resource (ROADMAP). So a cluster that is an Autopilot one only by its override file is still reported.
+- `.unlessTrue()` goes by the resource that the finding is on. A rule on `aws_security_group` also judges each `aws_security_group_rule`, and that one does not have the attributes of its group.
+
+**Deferred / open:**
+- The maintainer has not yet checked 2.12.0 of the extension in VS Code (open `demo/`, one finding).
+- `gke-shielded-nodes` warns on a Standard cluster that leaves the argument out, though the provider's default is `true` since 4.0.0: OPEN in `docs/ROADMAP.md`, not decided.
+- `.claude/skills/pluvian-release/SKILL.md` ("Post-release verification") still runs the published package on fixtures inside the repository. Their specs import the DSL from `packages/cli/src`, so that does not test the DSL of the package (LESSONS, 2026-12-22). To be corrected.
+- #212 (Renovate, development packages of the CLI) and #221 (Renovate, lock files, new) are open and were not looked at.
+- `docs/launch/launch-post.md` still names 2.10.0. Its figures are those of 2.12.0 too. Whether the posts are already published is not answered yet.
+- No Terraform binary was used: OpenTofu 1.13 was run.
+- Four moderate Dependabot alerts (`minimatch`, development packages only, since 2026-12-02) stay as decided then.
+
+**Next resume step (STOP after each step for its gate and PR):**
+1. [Opus] The follow-up that the maintainer's private notes name as the next item, with a design that the user answers before any code.
+2. [Opus] The preset rules get ids of their own (N+24's step 4), design first.
+3. [Opus] The other follow-ups that the maintainer's private notes hold, and N+13's steps 2 to 6, unchanged, each design first.
 
 Start with `npm run context` from `packages/cli/`.
