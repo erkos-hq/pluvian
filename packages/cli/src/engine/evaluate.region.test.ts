@@ -1,11 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { evaluate } from './evaluate'
-import {
-  normalize,
-  buildScope,
-  providerRegions,
-  mergeProviderRegions,
-} from '../hcl/normalize'
+import { normalize, buildScope, providerRegions } from '../hcl/normalize'
 import { rule, Rule } from '../spec/rule'
 import { AwsResource, AwsAttribute } from '../vocabulary'
 
@@ -38,7 +33,7 @@ describe('providerRegions — extraction', () => {
     expect([...map]).toEqual([['aws', known('us-east-1')]])
   })
 
-  it('has no entry for a block without a region', () => {
+  it('has an entry without a region for a block that gives none', () => {
     const map = providerRegions([
       {
         provider: {
@@ -47,30 +42,22 @@ describe('providerRegions — extraction', () => {
         },
       } as never,
     ])
-    expect(map.size).toBe(0)
+    expect([...map]).toEqual([
+      ['aws', undefined],
+      ['aws.eu', undefined],
+      ['azurerm', undefined],
+    ])
+  })
+
+  it('takes the region of the second of two blocks where the first has none', () => {
+    const map = providerRegions([
+      { provider: { aws: [{}, { region: 'eu-west-1' }, {}] } } as never,
+    ])
+    expect([...map]).toEqual([['aws', known('eu-west-1')]])
   })
 
   it('returns an empty map when no provider blocks', () => {
     expect(providerRegions([{} as never]).size).toBe(0)
-  })
-
-  it('mergeProviderRegions: child overrides the parent of the same name', () => {
-    const parent = new Map([
-      ['aws', known('us-east-1')],
-      ['aws.eu', known('eu-west-1')],
-    ])
-    const child = new Map([['aws.eu', known('eu-central-1')]])
-    const merged = mergeProviderRegions(parent, child)
-    expect([...merged]).toEqual([
-      ['aws', known('us-east-1')],
-      ['aws.eu', known('eu-central-1')],
-    ])
-  })
-
-  it('mergeProviderRegions: child inherits parent when child is empty', () => {
-    const parent = new Map([['aws', known('us-east-1')]])
-    const merged = mergeProviderRegions(parent, undefined)
-    expect([...merged]).toEqual([['aws', known('us-east-1')]])
   })
 })
 

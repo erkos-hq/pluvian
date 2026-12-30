@@ -184,6 +184,8 @@ rule()
 
 Accepts your own enum (a closed org taxonomy). `merge()` tag maps resolve; an unresolvable `var.tags` degrades to could-not-evaluate.
 
+The `default_tags` of the resource's AWS provider block are tags of the resource too, and so are the `default_labels` of a `google` or `google-beta` block (since 2.13.0). Many Google resources have no `labels`, such as networks, firewall rules and `google_sql_database_instance`, and get none from the provider. pluvian does not know which, so a label that the provider block has counts there too. Name the resource types that have labels in such a rule.
+
 ### Lists
 
 | Method                              | Fires when                                               |

@@ -22,8 +22,8 @@
  *     a missing field, a directive, an escape) is evaluated now, against this
  *     element and the caller's scope; if it does not settle to a plain literal
  *     it becomes `UNKNOWN_ARGUMENT`.
- *  3. An unkeyed call (no `for_each`, or an unresolvable one) has no element:
- *     every `each.*` in its arguments is `UNKNOWN_ARGUMENT`.
+ *  3. An unkeyed call (no `for_each`, or an element of it that is not known) has
+ *     no element: every `each.*` in its arguments is `UNKNOWN_ARGUMENT`.
  *  4. The caller's `var`/`local` refs resolve in the caller's scope, inside
  *     lists and maps too; a sole ref with no value there is `UNKNOWN_ARGUMENT`,
  *     never the child's variable of the same name. Carried: a compound

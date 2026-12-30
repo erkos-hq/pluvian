@@ -249,14 +249,16 @@ export interface NormalizedResource {
    * The `for_each` element key when this resource is one of several expanded
    * instances (e.g. `for_each = toset(["dev","prd"])` → two instances with
    * instanceKey "dev" / "prd"). Absent for a plain single-instance resource
-   * and for an UNRESOLVABLE for_each (followed once, no key). Used only for
+   * and for an element that is not known, of an UNRESOLVABLE for_each or
+   * beside others (followed once, no key). Used only for
    * DISPLAY (the violation `resource` field shows `type.name[key]`); the
    * association index and `address()` use the BASE `type.name` so a child
    * referencing `aws_s3_bucket.x.id` matches regardless of which instance
    * (the static tool cannot disambiguate instances — that is honest).
    */
   readonly instanceKey?: string
-  /** Its `count` or `for_each` is not known, so there may be none of it. */
+  /** Its `count` or `for_each`, or this element of it, is not known, so there may be
+   *  none of it. */
   readonly maybeNone?: true
   readonly ingress: IngressRule[]
   /** What a network ACL's `deny` entries close to ingress. */

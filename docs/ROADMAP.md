@@ -518,9 +518,12 @@ a false violation.
 ### Terraform structure coverage (DONE)
 
 - ✅ **Provider `default_tags`/`default_labels` inheritance** — a provider's
-  default tags merge into every resource's tag set; threaded through module
+  default tags merge into the resource's tag set; threaded through module
   following (nested modules inherit the root's defaults). Fixes a false
-  violation on tagless resources whose tags come from the provider.
+  violation on tagless resources whose tags come from the provider. Until
+  2.13.0 those of all provider blocks were one set for every resource, and
+  `default_labels` was looked for as a block, which it is not (see "The
+  default tags of a provider block" below).
 - ✅ **Resource `count = 0` / `for_each`-empty skip** — disabled resources
   are skipped silently (no false violation). Unresolvable `count`/`for_each`
   followed once (honest).
@@ -1446,7 +1449,7 @@ own-the-WASM future mitigation.
   `dogfood/baseline.json` is recorded on the engine they were measured on.
 - **Resources a root never creates are checked as if created** — OPEN,
   **2.6.0** (DECISIONS 2026-12-08, "the dogfood review"). `countIsZero`
-  and `forEachIsEmpty` decide only a literal zero or empty collection, or
+  and `expandForEach` decide only a literal zero or empty collection, or
   one plain reference; `count = local.create_role &&
   var.attach_policy ? 1 : 0` is followed once. On the dogfood repos, 198
   of 535 violations are on resources the root never creates (examples that
@@ -1983,9 +1986,13 @@ How to read them on `main`:
 - **What a module does not take of an object is still asked for** — OPEN, LOW, precision.
   The caller has `object({ a = optional(string), b = optional(string) })` and leaves out
   `b`; the module has `object({ a = string })`. Terraform gives the module no `b`, but a
-  `dynamic` block over the object is could-not-evaluate there. Fix: keep the names of what
-  is left out (`leavesOut`, `variables.ts`), and drop those that the type of the module
-  does not have.
+  `dynamic` block over the object is could-not-evaluate there. So is the `for_each` of a
+  resource or of a module call since 2.13.0, but only where the value also has a key that
+  the type of the caller drops. And what is left out is kept for the object: where a call
+  gives one local to two variables, what the type of one has and the local leaves out
+  counts as left out for the other too. Fix: keep the names of what is left out
+  (`leavesOut`, `variables.ts`), and drop those that the type of the module does not
+  have.
 - **A `dynamic` block in a `dynamic` block is read in part** — OPEN, precision. The
   elements of the outer one are not put into a block in it: with `inner { v =
   outer.value }`, `v` is not known, nor is what an inner `for_each` gives that is made of
@@ -2328,7 +2335,8 @@ How to read them on `main`:
     `tcp`, and of an Azure or GCP rule whose direction, access, ports or sources
     are read wrongly. Also: the `for_each` of a resource or of a module call over an
     object whose fields all come from `optional(…, default)` counts as empty (that of
-    a `dynamic` block is not known since 2.11.0).
+    a `dynamic` block is not known since 2.11.0). The same goes for one such
+    attribute that an object leaves out beside others.
   - **A very large set of rules fills the memory** — OPEN, LOW (found by the
     security gate; AWS before 2.5.1 too). Each element of a `dynamic` block gets a
     rule for each of its ports, so a file of 47 KB with 6,000 elements and 6,000
@@ -3191,12 +3199,49 @@ How to read them on `main`:
   in a key as `$${`, where the `merge(…)` reader gives Terraform's `${`.
   Fix: read a key holding an unescaped `${` or `%{` as unknown, bounded by
   its known text, as `object-keys.ts` does.
-- **Provider `default_tags` pluvian cannot read are dropped** — OPEN, INFO,
-  pre-existing (2.5.0 step 8g's security gate, round 2). With
-  `default_tags { tags = var.dt }` unresolved, a resource whose own tag set
-  is complete (or bounded) is flagged for a tag the provider may supply: a
-  false violation. Fix: an unread `default_tags` makes the resource's set
-  incomplete.
+- ✅ **The default tags of a provider block went to every resource** — DONE
+  (2.13.0; `ProviderDefaults`, `keysIn`, `configurationsIn`, `normalize.ts`).
+  A **silent false pass** (pre-existing): a resource without the tag passed
+  `mustHaveTags` where any provider block of the folder has it. Now a resource
+  has the default tags of its own provider configuration, read with the names
+  of the folder that has the block; a module's own block takes nothing from
+  the caller's, no region either; and `default_labels` of a Google provider is
+  read as the argument that it is. Default tags that pluvian does not know as
+  a whole make a missing tag could-not-evaluate (the item "Provider
+  `default_tags` pluvian cannot read are dropped", of 2.5.0 step 8g). What is
+  left:
+  - **Default tags are read from a map, a name and a `merge` of these** —
+    OPEN, precision. `tomap({ … })`, a conditional, `var.cfg.tags` and a `for`
+    are not known, nor is a name in an expression that the call of a module
+    gives, nor a long row of names (eight levels are read).
+  - **A Google type without `labels` counts as labelled** — OPEN, LOW, a
+    **silent false pass**, new in 2.13.0 (a violation before). The provider
+    gives its `default_labels` to types with a `labels` argument only, and
+    many have none: networks, firewall rules, IAM members and bindings, service
+    accounts, a `google_sql_database_instance`. `mustHaveTags` on such a type,
+    which it cannot meet, passes where the provider block has the label. Such a
+    type takes its environment from there too, so a rule for another
+    environment leaves it out, where it was could-not-evaluate before. An AWS
+    type without `tags`, such as `aws_security_group_rule`, takes it from
+    `default_tags` in the same way, before 2.13.0 too. Fix: a list of the types
+    with `labels`.
+  - **A provider that a module calls by another name** — OPEN, LOW. The root
+    has `amazon = { source = "hashicorp/aws" }` in `required_providers` and
+    the module calls it `aws`, with no `providers` in the call. pluvian goes
+    by the name, so the module's resources have neither the default tags nor
+    the region of that block: mostly a false violation, and a rule for one
+    environment can leave out a resource that has only the tag of the
+    provider in the right letter case. Fix: read `required_providers`.
+- ✅ **A key that the type of a variable does not name was kept** — DONE
+  (2.13.0; `withoutUnnamed`, `object-type.ts`). A **silent false pass**
+  (pre-existing): Terraform drops what an object has and its type does not
+  name, so a tag that only the value has is not there. It is dropped where
+  the value is known. Where the object then leaves out an `optional(…)`
+  attribute, as with a key that is misspelled, the `for_each` of a resource or
+  of a module call has an element that is not known in the place of the key
+  (`hasOneUnseen`, `variables.ts`). What a module drops of an object is still
+  asked for by a `dynamic` block ("What a module does not take of an object is
+  still asked for", above).
 - **`merge(…)` follows a `var`/`local` chain again at every use** — OPEN,
   INFO, availability, pre-existing (2.5.0 step 8g's security gate, round 2).
   `resolveMergeMap` does not remember a reference it resolved, so the cost
@@ -3206,12 +3251,21 @@ How to read them on `main`:
   (5,000 arguments × 100 resources: 1.0 s, `main` 0.74 s), since each
   argument's keys are now read as well as its values; a constant factor.
   Fix: remember each resolved reference per scope.
-- **A tag set to `null` counts as set** — OPEN, INFO, to check
+- **A tag set to `null` counts as set** — OPEN, LOW, a **silent false pass**
   (pre-existing; 2.5.0 step 8g's quality gate, round 3). `merge({ team =
-  null, … })` and `tags = { team = null }` pass `mustHaveTags('team')`.
-  Terraform keeps the key, with a null value; if the provider then sends no
-  tag (not checked), this is a silent pass. Fix, if so: a key whose value
-  is the literal `null` does not count.
+  null, … })` and `tags = { team = null }` pass `mustHaveTags('team')`, and
+  so do default tags like these, since 2.13.0 also in a `merge`. Terraform
+  keeps the key, with a null value, and the SDK that providers are made with
+  leaves such a key out of a map (`hcl2shim/values.go`; read, not run). In a
+  `merge`, an `optional(…)` attribute that a later object leaves out is such
+  a `null` too, and pluvian still counts the tag of the earlier map. Fix: a
+  key whose value is `null` does not count, and in a `merge` it takes an
+  earlier one away.
+- **A tag that is the default of an `optional(…)` attribute is not seen** —
+  OPEN, LOW, a false violation (pre-existing). With `type = object({ team =
+  string, owner = optional(string, "platform") })` and a value without
+  `owner`, Terraform sets the tag, and `mustHaveTags('owner')` reports it as
+  missing. Fix: read the default (`object-type.ts`).
 - ✅ **`merge(…)` reads a key from inside a string value** — FIXED in 2.5.0
   (step 8g; a **silent false pass**, pre-existing on `main`; 7c quality gate
   round 8). The `OBJECT_KEY` fallback scanned the whole argument text, so

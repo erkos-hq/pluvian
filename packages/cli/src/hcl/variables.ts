@@ -4,12 +4,22 @@
  * a `.tfvars` file or the call of a module. What it then compares is the result:
  * a `default = 1` of a `string` is `"1"`, and that is not equal to `1`.
  *
- * Only a value of a simple type is converted here. Of an object, all that is kept
- * is what it leaves out (`object-type.ts`) and that a `null` in it can stand for a
- * default (`mayHaveDefaults`): each attribute that is `optional(…)` is there.
+ * Only a value of a simple type is converted here. An object loses what its type does
+ * not name, and all that is kept of the rest of its type is what it leaves out
+ * (`object-type.ts`) and that a `null` in it can stand for a default
+ * (`mayHaveDefaults`): each attribute that is `optional(…)` is there.
  */
 import type { Hcl2JsonRoot, Scope } from './normalize'
-import { addLeavingOut, shapeOf, type Shape } from './object-type'
+import {
+  addLeavingOut,
+  beforeLoss,
+  canHave,
+  copyLoss,
+  hasLostKey,
+  shapeOf,
+  withoutUnnamed,
+  type Shape,
+} from './object-type'
 import { holdsExpression } from './outside'
 import { toBool, toNumber } from './scalar'
 import { RESERVED_UNKNOWN_VARIABLE } from './unwritten'
@@ -22,7 +32,7 @@ interface Types {
   /** The variables with an `optional(…)` in their type, or in that of a variable that the
    *  call of the module gives them. */
   readonly withOptional: Set<string>
-  /** The shapes of the types in which something is optional. */
+  /** The shapes of the types, where they have one. */
   readonly shapes: Map<string, Shape>
   /** The objects that leave something out of the type that a variable here has. */
   readonly leavingOut: WeakSet<object>
@@ -113,11 +123,24 @@ function converted(value: unknown, type: unknown): unknown {
 }
 
 /** A value as the variable `name` of the folder of `scope` holds it. */
-export const asVariable = (
+export function asVariable(
   scope: Scope,
   name: string,
   value: unknown,
-): unknown => converted(value, typesIn(scope)?.typeOf.get(name))
+): unknown {
+  const types = typesIn(scope)
+  return withoutUnnamed(
+    converted(value, types?.typeOf.get(name)),
+    types?.shapes.get(name),
+  )
+}
+
+/**
+ * Whether the variable `name` can have a key in its value. `asVariable` drops one that
+ * its type does not name, but not in an expression: that is a text.
+ */
+export const canHaveKey = (scope: Scope, name: string, key: string): boolean =>
+  canHave(typesIn(scope)?.shapes.get(name), key)
 
 /**
  * Whether a value is one of a type, where that is `number` or `string`, as far as
@@ -139,7 +162,8 @@ export function bindVariable(scope: Scope, name: string, value: unknown): void {
   const types = typesIn(scope)
   const held = asVariable(scope, name, value)
   scope.set(`var.${name}`, held)
-  if (types) addLeavingOut(types.leavingOut, held, types.shapes.get(name))
+  if (types?.withOptional.has(name))
+    addLeavingOut(types.leavingOut, held, types.shapes.get(name))
   if (isOfType(held, types?.typeOf.get(name))) types?.unlike.delete(name)
   else types?.unlike.add(name)
 }
@@ -182,11 +206,9 @@ export function declareVariables(
   for (const [name, said] of declaredVariables(roots)) {
     const type = said.get('type')
     typeOf.set(name, type)
-    if (/\boptional\b/.test(String(type))) {
-      withOptional.add(name)
-      const shape = shapeFor(type, roots)
-      if (shape) shapes.set(name, shape)
-    }
+    if (/\boptional\b/.test(String(type))) withOptional.add(name)
+    const shape = shapeFor(type, roots)
+    if (shape) shapes.set(name, shape)
     if (said.has('default')) bindVariable(scope, name, said.get('default'))
   }
 }
@@ -243,7 +265,13 @@ const givenLeavingOut = new WeakSet<object>()
  *  attribute of its type out: Terraform has that one too. */
 export const leavesOut = (value: unknown, scope: Scope): boolean =>
   isObject(value) &&
-  (givenLeavingOut.has(value) || typesIn(scope)?.leavingOut.has(value) === true)
+  (givenLeavingOut.has(beforeLoss(value)) ||
+    typesIn(scope)?.leavingOut.has(value) === true)
+
+/** Whether an object has another element in the place of a key that it lost to its type:
+ *  an attribute that it leaves out. */
+export const hasOneUnseen = (value: object, scope: Scope): boolean =>
+  hasLostKey(value) && leavesOut(value, scope)
 
 /** Whether a value has something in it although it reads as an empty map: an object of
  *  which each attribute is optional. */
@@ -251,9 +279,11 @@ export const isOnlyLeftOut = (value: unknown, scope: Scope): boolean =>
   isObject(value) && Object.keys(value).length === 0 && leavesOut(value, scope)
 
 /** Remembers for the copy of an object, which a call gives, what `leavesOut` says of it
- *  in the scope of the caller. */
+ *  in the scope of the caller, and whether it has lost something (`hasLost`). */
 export function passOn(object: object, copy: unknown, caller: Scope): void {
-  if (isObject(copy) && leavesOut(object, caller)) givenLeavingOut.add(copy)
+  if (!isObject(copy)) return
+  if (leavesOut(object, caller)) givenLeavingOut.add(copy)
+  copyLoss(object, copy)
 }
 
 /** Whether a value is a list or a map that is written, maybe in a local: there is no

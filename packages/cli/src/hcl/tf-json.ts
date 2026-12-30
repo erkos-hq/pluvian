@@ -101,7 +101,9 @@ const TOP_LEVEL: Record<string, BlockReading> = {
     cloud: block(NESTED),
     required_providers: block(ARGUMENTS),
   }),
-  provider: block(NESTED, 1),
+  // The default labels of a Google provider are a map; the default tags of an
+  // AWS one are a block with such a map in it.
+  provider: block({ ...NESTED, default_labels: 'value' }, 1),
   variable: block(
     {
       rest: 'value',

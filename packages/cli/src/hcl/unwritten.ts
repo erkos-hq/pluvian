@@ -26,6 +26,7 @@
  * a scanner that accepts only what it knows; everything else is "not shown".
  */
 import type { Scope } from './normalize'
+import { hasLost } from './object-type'
 
 /**
  * The variable name pluvian reserves for an unknown module argument
@@ -132,6 +133,8 @@ function value(v: unknown, scope: Scope, w: Walk): boolean {
     return true
   }
   if (typeof v === 'object') {
+    // What it has lost can be a text, which is written all the same.
+    if (hasLost(v)) return false
     const o = v as Record<string, unknown>
     for (const k in o)
       if (Object.hasOwn(o, k) && !value(o[k], scope, w)) return false

@@ -21,6 +21,7 @@ pluvian reads HCL statically — no `terraform plan`, no cloud, no state. A rule
   cidr_blocks = var.allowed_cidrs   # nothing sets var.allowed_cidrs → unknown
   ```
 - **A compound expression pluvian doesn't model.** pluvian evaluates common Terraform built-ins (`toset`, `concat`, `flatten`, `merge`, conservative ternaries, single-interpolation string concat) — but not everything. `length(var.x)`, a function call pluvian doesn't recognize, or arithmetic stays unresolved.
+- **Default tags that are not known.** The `default_tags` of the provider block can have the tag that a resource leaves out. Where pluvian does not know them all, as in `tags = var.default_tags` where nothing sets the variable, a missing tag is could-not-evaluate since 2.13.0. Before, it was a violation. The same goes for the `default_labels` of a Google provider.
 - **A resource-attribute reference.** `member = google_service_account.x.email` — pluvian can't see the apply-time email address.
 - **A block that may not be there.** With `for_each = var.x ? [1] : []`, and nothing that says what `var.x` is, pluvian judges the resource with the `dynamic` block and without it. If the two differ, the finding says `… block is a dynamic block with an unresolvable for_each — presence unknown`. A rule that follows references says it in the line below: `whether aws_ecs_service.a has this network_configuration block is not known` ([details](../reference/dsl.md#blocks-that-are-there-more-than-once)).
 - **A registry/remote module.** A `module {}` whose source pluvian can't read locally (`terraform-aws-modules/...`) surfaces its internals as could-not-evaluate under the stable rule id `pluvian.module-following` — never a silent `0 checks`.
@@ -39,8 +40,9 @@ pluvian takes the value that a plain `terraform plan` in that folder would take.
 
 The variables of a module get their values from the call, or from their defaults. A `.tfvars` file in the module's folder is ignored, as in Terraform.
 
-Four things to know:
+Five things to know:
 
+- **A key that the type does not name is not there.** With `type = object({ team = string })`, Terraform drops an `owner` that the value has. Since 2.13.0 pluvian does so too for a value that it knows, so a rule that asks for the tag `owner` reports it as missing.
 - **Other files are not read.** `prod.tfvars` only counts for Terraform when a command names it (`-var-file=prod.tfvars`), and pluvian cannot see that command. The same goes for `-var` and `TF_VAR_…`. If one of these sets a variable to something else, pluvian judges the value it knows.
 - **A file that is not committed is not there in CI.** Many projects keep `terraform.tfvars` out of Git. Then a check on your machine uses its values and CI does not, so the two can differ. If a rule depends on a variable, give that variable a default, or commit its value in a file without secrets.
 - **Write `terraform.tfvars` in small letters.** macOS and Windows usually find `Terraform.tfvars` by that name too. Terraform uses it there, and so does pluvian. Linux does not, and CI often runs on Linux.
@@ -71,7 +73,9 @@ That tells you: _the `require-org-tags` rule couldn't decide on `aws_s3_bucket.d
 | `pluvian knows no value for it in the for_each`                    | An element of a `dynamic` block leaves the attribute out, or has `null`. Or the `for_each` goes over an object that leaves out an `optional(…)` attribute: Terraform makes a block for that one too. The type of the variable can have a default for it (`optional(bool, true)`), which pluvian does not read. Write the value in the element, or in the object. |
 | `the blocks of the resource have more in them than pluvian reads`  | The `dynamic` blocks of the resource, or the lists in its blocks, make more than 50,000 blocks, arguments and list items. pluvian stops there, and does not read each element of the rest. |
 | `an expression that pluvian does not work out, with var.x`         | The value is a function, a condition or a text with more than one part. The names are references in it, three at most.                                                                                           |
-| `a key that pluvian does not work out`                             | A `merge` of tags has a key that is an expression, such as `"${var.x}" = "y"`. So pluvian does not know which tags there are.                                                                                    |
+| `two blocks of this provider configuration write default tags`     | Two `provider` blocks with the same name and alias have `default_tags` (or `default_labels`: then the line says `labels`). Terraform refuses that, unless one of them is in an override file. Write them in one block. |
+| `a dynamic block makes the default tags of this provider configuration` | pluvian does not read a `dynamic "default_tags"` block. Write `default_tags` itself. |
+| `a key that pluvian does not work out`                             | A `merge` of tags, or a map of default tags, has a key that is an expression, such as `"${var.x}" = "y"`. So pluvian does not know which tags there are.                                                                                    |
 
 If it ends with `(through local.y)`, the resource names `local.y`, and the rest is about what that local stands for.
 

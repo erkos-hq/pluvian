@@ -454,6 +454,6 @@ ${DB('provider = aws.by_region["us-west-2"]')}`,
     const start = performance.now()
     const read = providerDefaults([{ provider: { aws: [block] } }], scope)
     expect(performance.now() - start).toBeLessThan(300)
-    expect(read?.tagKeys).toHaveLength(4_000)
+    expect(read.get('aws.a')?.keys?.keys).toHaveLength(4_000)
   })
 })
