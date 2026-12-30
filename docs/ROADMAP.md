@@ -3211,13 +3211,21 @@ How to read them on `main`:
   does not write itself is could-not-evaluate. And where the variable has an
   `object({…})` type, a tag that the type does not name does not count, also in
   a `merge(…)` of the call. The default tags are read in the same way. Left:
-  - **A `null` that the call gives for tags is not known** — OPEN, precision. It
-    is mostly "no tags", but a variable with `nullable = false` has its default
-    then. Fix: as for the `null` of `ipv6_cidr_blocks`, above.
+  - **A `null` that the call gives for tags is not known** — OPEN, precision, for
+    the tags and for the environment. It is mostly "no tags", but a variable with
+    `nullable = false` has its default then. Fix: as for the `null` of
+    `ipv6_cidr_blocks`, above.
   - **A tag that the text writes itself counts one module deep** — OPEN,
     precision, as for the environment ("Tags that the call of a module gives as
     an expression", above). In a module that the module passes the tags on to, it
     is could-not-evaluate.
+- ✅ **The environment was read from other tags where the call of a module gives
+  `null`** — DONE (2.13.0; `environmentInVariable`, `normalize.ts`). A **silent
+  false pass** (pre-existing). For `tags = null` in the call, Terraform takes the
+  default of a variable with `nullable = false`, and pluvian took none: the
+  environment was that of the provider's tags, or of an earlier map of a `merge`,
+  and a rule for another one left the resource out. It could be a false violation,
+  too. The environment is not known now, as the tags are not.
 - ✅ **The default tags of a provider block went to every resource** — DONE
   (2.13.0; `ProviderDefaults`, `keysIn`, `configurationsIn`, `normalize.ts`).
   A **silent false pass** (pre-existing): a resource without the tag passed

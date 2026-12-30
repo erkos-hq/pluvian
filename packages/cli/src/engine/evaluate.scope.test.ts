@@ -163,6 +163,51 @@ describe('a rule for an environment, and a resource whose environment is not kno
     )
   })
 
+  it('does not take the tag of the provider where the call of a module gives `null`', async () => {
+    // Terraform gives the variable its default then, as it says `nullable = false`.
+    const files = (provider: string, module: string, tags: string) => ({
+      'main.tf': `
+        provider "aws" {
+          default_tags {
+            tags = { environment = "${provider}" }
+          }
+        }
+        module "m" {
+          source = "./m"${tags}
+        }`,
+      'm/main.tf': `
+        variable "tags" {
+          type     = map(string)
+          default  = { environment = "${module}" }
+          nullable = false
+        }${db('  tags = var.tags\n')}`,
+    })
+    const both = [
+      ['development', 'production'],
+      ['production', 'development'],
+    ] as const
+    for (const [provider, module] of both) {
+      const report = await reportOf(files(provider, module, '\ntags = null'), [
+        inProduction(),
+      ])
+      expect(said(report)).toEqual({
+        ...NOTHING,
+        couldNotEvaluate: [
+          {
+            resource: 'aws_db_instance.x',
+            reason: 'environment is not known',
+            detail: `the environment tag is not known: var.tags is null in the project. If it is production: ${BROKEN}`,
+          },
+        ],
+      })
+      const left = await reportOf(files(provider, module, ''), [inProduction()])
+      expect(said(left).violations).toHaveLength(
+        module === 'production' ? 1 : 0,
+      )
+      expect(left.couldNotEvaluate).toEqual([])
+    }
+  })
+
   it('follows a reference that a map in a merge gives the tag', async () => {
     const tags = '  tags = merge({ Name = "x" }, { environment = var.env })\n'
     const report = await reportOf(

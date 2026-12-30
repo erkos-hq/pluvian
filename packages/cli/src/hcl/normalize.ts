@@ -3065,6 +3065,7 @@ function environmentInVariable(
   depth: number,
 ): TagsRead {
   const { value, callers, given } = mapInVariable(name, scope)
+  if (value === null && isArgumentOfCall(name, scope)) return UNREAD
   const read = environmentIn(value, scope, depth, callers)
   const { exact, other } = read
   const has = (key: string): boolean => canHaveKey(scope, name, key)
@@ -3100,6 +3101,14 @@ function mapInVariable(
   const callers = typeof value === 'string' || holdsExpression(value)
   return { value, callers, given: false }
 }
+
+/**
+ * Whether a variable is an argument of the call of this module. A `null` that it gives
+ * is not known to be one, so it is not read as no tags: Terraform can take a default
+ * for it, that of the variable (`nullable = false`) or of an `optional(…)` in the caller.
+ */
+const isArgumentOfCall = (name: string, scope: Scope): boolean =>
+  scope.has(argumentVerdict(name))
 
 /** What is known of the keys that a map writes: those that are read, and what each
  *  other one starts with. */
@@ -3236,9 +3245,7 @@ function keysIn(
 /** The keys of the map that a variable holds: those that its type names. */
 function keysInVariable(name: string, scope: Scope, depth: number): TagKeys {
   const { value, callers } = mapInVariable(name, scope)
-  // Terraform can take a default for a `null` that the call gives: that of the
-  // variable (`nullable = false`), or of an `optional(…)` in the caller.
-  if (value === null && scope.has(argumentVerdict(name))) return NO_KEY_KNOWN
+  if (value === null && isArgumentOfCall(name, scope)) return NO_KEY_KNOWN
   const read = keysIn(value, scope, depth, callers)
   const keys = read.keys.filter((key) => canHaveKey(scope, name, key))
   return keys.length === read.keys.length ? read : { ...read, keys }

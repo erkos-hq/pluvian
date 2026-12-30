@@ -51,7 +51,7 @@ const CALLERS_VALUE =
   'the call of this module gives a value that pluvian does not know'
 const NO_VALUE = (name: string) =>
   `the call of this module gives ${name} no value that pluvian knows`
-const notKnown = (because?: string) =>
+const notKnown = (because?: unknown) =>
   because === undefined
     ? expect.objectContaining({ kind: 'unresolved' })
     : expect.objectContaining({ kind: 'unresolved', because })
@@ -1944,6 +1944,97 @@ describe('a map of tags that many resources share', () => {
     const few = await time(plain)
     expect((await time(spelled)) / few).toBeLessThan(5)
   }, 120_000)
+})
+
+describe('a `null` that the call of a module gives for its tags', () => {
+  // Terraform can have a default in its place: that of the variable, where the
+  // variable says `nullable = false`, or that of an `optional(…)` in the caller.
+  const NULL = 'var.tags is null in the project'
+  const variable = (type: string, value: string) =>
+    `\nvariable "tags" {\n  type     = ${type}\n  default  = ${value}\n  nullable = false\n}`
+  const MAP = variable('map(string)', '{ environment = "production" }')
+  const OBJECT = variable(
+    'object({ environment = optional(string) })',
+    '{ environment = "production" }',
+  )
+  const DEVELOPMENT = '{ environment = "development" }'
+  const NONE =
+    '\nvariable "none" {\n  default = null\n}\nlocals {\n  none = null\n}'
+  const call = (tags: string, source = './m', more = '') =>
+    `\nmodule "of" {\n  source = "${source}"${more}\n  tags   = ${tags}\n}`
+  const defaults = (tags: string) =>
+    `\nprovider "aws" {\n  default_tags {\n    tags = ${tags}\n  }\n}`
+  const all = (map: string) => `\nlocals {\n  all = ${map}\n}`
+
+  const RESOURCES = [
+    db('var.tags'),
+    defaults(DEVELOPMENT) + db('var.tags'),
+    db(`merge(${DEVELOPMENT}, var.tags)`),
+    db('merge(var.tags, { team = "a" })'),
+    all(`merge(${DEVELOPMENT}, var.tags)`) + db('local.all'),
+    // The default tags are read in the same way.
+    defaults('var.tags') + db(),
+    defaults(`merge(${DEVELOPMENT}, var.tags)`) + db('{ team = "a" }'),
+    '\nresource "google_storage_bucket" "x" {\n  labels = var.tags\n}',
+  ]
+
+  it.each(['null', 'var.none', 'local.none'])(
+    'can be the default of the variable: %s',
+    async (given) => {
+      for (const declared of [MAP, OBJECT])
+        for (const resource of RESOURCES)
+          expect(
+            await environmentOf({
+              'main.tf': NONE + call(given),
+              'm/main.tf': declared + resource,
+            }),
+          ).toEqual(notKnown(expect.stringContaining(NULL)))
+    },
+  )
+
+  it('can be that one through one more module, and in an element', async () => {
+    const nullable = '\nvariable "tags" {\n  default = null\n}'
+    const inModule = MAP + db(`merge(${DEVELOPMENT}, var.tags)`)
+    expect(
+      await environmentOf({
+        'main.tf': call('null'),
+        'm/main.tf': nullable + call('var.tags', '../n'),
+        'n/main.tf': inModule,
+      }),
+    ).toEqual(notKnown(NULL))
+    // With a text beside it in the element, too.
+    for (const element of ['{ tags = null }', '{ n = "x", tags = null }'])
+      expect(
+        await environmentOf({
+          'main.tf': call(
+            'each.value.tags',
+            './m',
+            `\n  for_each = { a = ${element} }`,
+          ),
+          'm/main.tf': inModule,
+        }),
+      ).toEqual(notKnown(NULL))
+  })
+
+  it('does not count where the module writes the tag after it', async () => {
+    expect(
+      await environmentOf({
+        'main.tf': call('null'),
+        'm/main.tf': MAP + db(`merge(var.tags, ${DEVELOPMENT})`),
+      }),
+    ).toEqual(known('development'))
+  })
+
+  it('is no tags where no call gives it', async () => {
+    const map = `merge(${DEVELOPMENT}, var.none, local.none)`
+    expect(await environmentOf(NONE + db(map))).toEqual(known('development'))
+    expect(
+      await environmentOf({
+        'main.tf': '\nmodule "of" {\n  source = "./m"\n}',
+        'm/main.tf': NONE + db(map),
+      }),
+    ).toEqual(known('development'))
+  })
 })
 
 describe('a value of the tag that reads a text that the call of the module gives', () => {
