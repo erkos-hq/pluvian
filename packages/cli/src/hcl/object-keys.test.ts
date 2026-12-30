@@ -8,11 +8,11 @@ const names = (text: string) => {
 }
 
 describe('objectKeys', () => {
-  it('reads the keys of an object, each with its text as written', () => {
+  it('reads the keys of an object, each with the text of its value', () => {
     expect(objectKeys('{ a = 1, "b\\tc" = 2 }')).toEqual({
       keys: [
-        { key: 'a', raw: 'a', value: '1' },
-        { key: 'b\tc', raw: 'b\\tc', value: '2' },
+        { key: 'a', value: '1' },
+        { key: 'b\tc', value: '2' },
       ],
       unknown: [],
     })

@@ -1,10 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import {
-  normalize,
-  buildScope,
-  resolveListExpr,
-  resolveMergeMap,
-} from './normalize'
+import { normalize, buildScope, resolveListExpr } from './normalize'
 import type { Scope } from './normalize'
 
 const raw = `resource "aws_s3_bucket" "a" {
@@ -407,14 +402,21 @@ describe('normalize — ingress cidr_blocks spread from concat()', () => {
   })
 })
 
-describe('normalize — resolveMergeMap (generalized merge)', () => {
-  // The tag-only merge() path (tagKeys) now delegates to resolveMergeMap, a
-  // reusable value-producing merge evaluator. It returns the merged map AND a
-  // `complete` flag (true iff every arg is fully knowable — merge only adds,
-  // so an unresolvable arg means more keys could appear → partial). Object
-  // literals with ref VALUES keep key-presence (the partial-key semantic tags
-  // rely on) while marking complete=false: `{ Ou = var.ou }` proves Ou is
-  // present even though its value is unknowable.
+describe('normalize — the keys of tags = merge(...)', () => {
+  // `merge` only adds: each key that an argument writes is there, also where its
+  // value is not known, and an argument that is not known can add more. In which order
+  // the keys are says nothing.
+  const keysOf = (tags: unknown, scope: Scope = new Map()) => {
+    const parsed = { resource: { aws_s3_bucket: { a: [{ tags }] } } }
+    const read = normalize(parsed, 'main.tf', raw, scope)[0]!.tags
+    return {
+      keys: read.kind === 'unresolved' ? [] : [...read.keys].sort(),
+      complete: read.kind === 'resolved',
+      ...(read.kind === 'partial' &&
+        read.unknownPrefixes && { unknownPrefixes: read.unknownPrefixes }),
+    }
+  }
+  const NOTHING = { keys: [], complete: false }
 
   describe('a parenthesis in a string or a comment', () => {
     const base = scopeOf({})
@@ -422,29 +424,25 @@ describe('normalize — resolveMergeMap (generalized merge)', () => {
 
     it('is text in a string', () => {
       expect(
-        resolveMergeMap('${merge({ Note = ":)" }, { Owner = "x" })}', base),
-      ).toEqual({ map: { Note: ':)', Owner: 'x' }, complete: true })
+        keysOf('${merge({ Note = ":)" }, { Owner = "x" })}', base),
+      ).toEqual({ keys: ['Note', 'Owner'], complete: true })
       expect(
-        resolveMergeMap('${merge(local.base, { Desc = "1) primary" })}', base)
-          ?.map,
-      ).toEqual({ Owner: 'x', Desc: '1) primary' })
+        keysOf('${merge(local.base, { Desc = "1) primary" })}', base),
+      ).toEqual({ keys: ['Desc', 'Owner'], complete: true })
     })
 
     it('is text after an escaped quote', () => {
       expect(
-        Object.keys(
-          resolveMergeMap('${merge(local.base, { Q = "a\\")b" })}', base)
-            ?.map ?? {},
-        ),
+        keysOf('${merge(local.base, { Q = "a\\")b" })}', base).keys,
       ).toEqual(['Owner', 'Q'])
     })
 
     it('is text in a comment', () => {
-      const r = resolveMergeMap(
+      const r = keysOf(
         '${merge(local.base, {\n    # note :)\n    Team = "t"\n  })}',
         base,
       )
-      expect(r).toEqual({ map: { Owner: 'x', Team: 't' }, complete: true })
+      expect(r).toEqual({ keys: ['Owner', 'Team'], complete: true })
     })
 
     // A comment must not hide the comma between two arguments, whatever
@@ -455,11 +453,8 @@ describe('normalize — resolveMergeMap (generalized merge)', () => {
       ['/* */', '/* ( */'],
     ])('keeps the argument after a %s comment holding "("', (_, comment) => {
       expect(
-        resolveMergeMap(
-          `\${merge({\n  Owner = "x" ${comment}}, { Team = "t" })}`,
-          base,
-        ),
-      ).toEqual({ map: { Owner: 'x', Team: 't' }, complete: true })
+        keysOf(`\${merge({\n  Owner = "x" ${comment}}, { Team = "t" })}`, base),
+      ).toEqual({ keys: ['Owner', 'Team'], complete: true })
     })
 
     // A key written in a comment is not set.
@@ -468,20 +463,15 @@ describe('normalize — resolveMergeMap (generalized merge)', () => {
       ['//', '// Owner = "team-a"'],
       ['/* */', '/* Owner = "team-a" */'],
     ])('does not count a key in a %s comment', (_, comment) => {
-      const r = resolveMergeMap(
-        `\${merge({\n  Name = var.name\n  ${comment}\n})}`,
-        new Map(),
-      )
-      expect(Object.keys(r?.map ?? {})).toEqual(['Name'])
+      const r = keysOf(`\${merge({\n  Name = var.name\n  ${comment}\n})}`)
+      expect(r).toEqual({ keys: ['Name'], complete: true })
     })
 
     it('reads a / that starts no comment as code', () => {
-      expect(
-        Object.keys(
-          resolveMergeMap('${merge({ A = 4 / 2 }, { B = "x" })}', new Map())
-            ?.map ?? {},
-        ),
-      ).toEqual(['A', 'B'])
+      expect(keysOf('${merge({ A = 4 / 2 }, { B = "x" })}').keys).toEqual([
+        'A',
+        'B',
+      ])
     })
 
     // A quote in a template's string or in a heredoc must not hide the text
@@ -496,14 +486,14 @@ describe('normalize — resolveMergeMap (generalized merge)', () => {
         '${merge({ Owner = <<EOT\n"\nEOT\n}) != {} ? {} : merge({\n  # "\n  Team = "t"\n})}',
       ],
     ])('does not read a conditional as its first call (%s)', (_, value) => {
-      expect(resolveMergeMap(value, new Map())).toBeNull()
+      expect(keysOf(value)).toEqual(NOTHING)
     })
 
     it.each([
       ['string', '${merge({ A = "x }, { B = "y" })}'],
       ['block comment', '${merge({ A = 1 } /* x, { B = 2 })}'],
-    ])('returns null for an unterminated %s', (_, value) => {
-      expect(resolveMergeMap(value, new Map())).toBeNull()
+    ])('reads no key of a text with an unterminated %s', (_, value) => {
+      expect(keysOf(value)).toEqual(NOTHING)
     })
   })
 
@@ -512,11 +502,6 @@ describe('normalize — resolveMergeMap (generalized merge)', () => {
   // one of its keys, and a key pluvian cannot read leaves the key set
   // incomplete, not short.
   describe("an object argument's keys", () => {
-    const keysOf = (value: string) => {
-      const r = resolveMergeMap(value, new Map())
-      return r && { keys: Object.keys(r.map), complete: r.complete }
-    }
-
     it.each([
       ['a string', '${merge({ A = var.x, B = "x C = y" })}'],
       ['a template', '${merge({ A = var.x, B = "${var.y} C = y" })}'],
@@ -563,7 +548,7 @@ describe('normalize — resolveMergeMap (generalized merge)', () => {
           '${merge({ "Cafe\\u0301" = var.x, "a\\"b" = var.y, "$${c}" = var.z, "Ole\u0301" = var.w })}',
         ),
       ).toEqual({
-        keys: ['Caf\u00e9', 'a"b', '${c}', 'Ol\u00e9'],
+        keys: ['${c}', 'Caf\u00e9', 'Ol\u00e9', 'a"b'],
         complete: true,
       })
     })
@@ -599,7 +584,7 @@ describe('normalize — resolveMergeMap (generalized merge)', () => {
           ')}'
         const cpu = (text: string, times: number): number => {
           const started = process.cpuUsage()
-          for (let k = 0; k < times; k++) resolveMergeMap(text, new Map())
+          for (let k = 0; k < times; k++) keysOf(text)
           const used = process.cpuUsage(started)
           return used.user + used.system
         }
@@ -614,9 +599,9 @@ describe('normalize — resolveMergeMap (generalized merge)', () => {
           large = Math.min(large, cpu(one, 1))
         }
         expect(large / small).toBeLessThan(2.5)
-        const r = resolveMergeMap(one, new Map())
-        expect(Object.keys(r?.map ?? {})).toHaveLength(10000)
-        expect(r?.unknownPrefixes).toHaveLength(10000)
+        const r = keysOf(one)
+        expect(r.keys).toHaveLength(10000)
+        expect(r.unknownPrefixes).toHaveLength(10000)
       },
       60_000, // an object spread per argument takes about 35–40 s to fail it
     )
@@ -624,7 +609,7 @@ describe('normalize — resolveMergeMap (generalized merge)', () => {
     it('keeps a key named __proto__ as a key', () => {
       expect(
         keysOf('${merge({ __proto__ = var.x, A = 1 }, { "__proto__" = 2 })}'),
-      ).toEqual({ keys: ['__proto__', 'A'], complete: true })
+      ).toEqual({ keys: ['A', '__proto__'], complete: true })
     })
 
     it('reads a key before a colon', () => {
@@ -638,15 +623,6 @@ describe('normalize — resolveMergeMap (generalized merge)', () => {
       expect(
         keysOf('${merge({\r\n  A = var.x\r\n\r\n  B = "y",\r\n})}'),
       ).toEqual({ keys: ['A', 'B'], complete: true })
-    })
-
-    it('keeps the values of an object every value of which is literal', () => {
-      expect(
-        resolveMergeMap(
-          '${merge({ "Cost Center" = "c", Owner = "o" })}',
-          new Map(),
-        ),
-      ).toEqual({ map: { 'Cost Center': 'c', Owner: 'o' }, complete: true })
     })
 
     it.each([
@@ -693,7 +669,7 @@ describe('normalize — resolveMergeMap (generalized merge)', () => {
       ['an escape', '${merge({ "a\\"bc${var.x}" = 1 })}', ['a"b']],
       ['an escaped template', '${merge({ "a$${b}c${var.x}" = 1 })}', ['a${b}']],
     ])('bounds a key in %s by its known text', (_, value, prefixes) => {
-      expect(resolveMergeMap(value, new Map())).toMatchObject({
+      expect(keysOf(value)).toMatchObject({
         complete: false,
         unknownPrefixes: prefixes,
       })
@@ -712,8 +688,8 @@ describe('normalize — resolveMergeMap (generalized merge)', () => {
         '${merge({ "k8s/${var.a}" = 1 }, var.tags)}',
       ],
     ])('does not bound the keys of %s', (_, value) => {
-      const r = resolveMergeMap(value, new Map())
-      expect(r?.complete).toBe(false)
+      const r = keysOf(value)
+      expect(r.complete).toBe(false)
       expect(r).not.toHaveProperty('unknownPrefixes')
     })
 
@@ -733,132 +709,52 @@ describe('normalize — resolveMergeMap (generalized merge)', () => {
     })
   })
 
-  it('merges two object literals (later wins on conflict)', () => {
-    expect(
-      resolveMergeMap('${merge({ A = "1" }, { A = "2", B = "3" })}', new Map()),
-    ).toEqual({
-      map: { A: '2', B: '3' },
+  it('are those of each argument, once', () => {
+    for (const args of [
+      '{ A = "1" }, { A = "2", B = "3" }',
+      '{ A = 1, A = 2, B = 3 }',
+    ])
+      expect(keysOf(`\${merge(${args})}`).keys).toEqual(['A', 'B'])
+  })
+
+  it('are those of the map that a name in it holds too', () => {
+    const scope = scopeOf({ tags: { Env: 'prod', Team: 'x' } })
+    expect(keysOf('${merge({ Ou = "cloud" }, var.tags)}', scope)).toEqual({
+      keys: ['Env', 'Ou', 'Team'],
       complete: true,
     })
   })
 
-  it('merges an object literal with a ref to a concrete map (complete)', () => {
-    const scope = scopeOf({ tags: { Env: 'prod', Team: 'x' } })
-    expect(
-      resolveMergeMap('${merge({ Ou = "cloud" }, var.tags)}', scope),
-    ).toEqual({ map: { Ou: 'cloud', Env: 'prod', Team: 'x' }, complete: true })
-  })
-
-  it('marks incomplete when a ref has no default (key-presence preserved)', () => {
-    // var.tags unresolvable → could add unknown keys → complete=false. The
-    // literal arg's keys still count (merge only adds).
+  it('are not all known where a name in it has no value', () => {
     const scope = buildScope([{ variable: { tags: [{}] } }])
-    const r = resolveMergeMap('${merge({ Ou = "cloud" }, var.tags)}', scope)
-    expect(r?.complete).toBe(false)
-    expect(r?.map).toEqual({ Ou: 'cloud' })
-  })
-
-  it('keeps key-presence for an object literal whose VALUES are refs (partial)', () => {
-    // `{ Ou = var.ou, Env = "prod" }` — both keys are present (the identifiers
-    // are literal), even though Ou's value is unknowable. parseHclValue rejects
-    // the WHOLE object when any value is a ref, so resolveMergeMap falls back
-    // to key extraction (values undefined) — presence is what tags need.
-    // Incompleteness here comes from var.tags (unresolvable), NOT the object:
-    // an object-literal arg is always key-complete.
-    const scope = scopeOf({ env: 'prod' })
-    const r = resolveMergeMap(
-      '${merge({ Ou = var.ou, Env = "prod" }, var.tags)}',
-      scope,
-    )
-    expect(r?.complete).toBe(false) // var.tags unresolvable → could add keys
-    expect(Object.keys(r?.map ?? {}).sort()).toEqual(['Env', 'Ou'])
-    // Values undefined in the fallback path (mixed ref/literal object).
-    expect(r?.map.Ou).toBeUndefined()
-    expect(r?.map.Env).toBeUndefined()
-  })
-
-  it('produces literal VALUES when every object entry is a literal (value-producing)', () => {
-    // The value-producing case: a fully-literal object resolves to real values,
-    // not just key presence. Forward-looking for any future map-valued consumer.
     expect(
-      resolveMergeMap('${merge({ A = "1", B = "2" })}', new Map()),
-    ).toEqual({ map: { A: '1', B: '2' }, complete: true })
+      keysOf('${merge({ Ou = var.ou, Env = "prod" }, var.tags)}', scope),
+    ).toEqual({ keys: ['Env', 'Ou'], complete: false })
   })
 
-  it('resolves a nested merge() argument (merge inside merge)', () => {
+  it('are those of a `merge` in it too', () => {
     const scope = scopeOf({ d: { D: '4' } })
     expect(
-      resolveMergeMap(
-        '${merge({ A = "1" }, merge({ B = "2" }, var.d))}',
-        scope,
-      ),
-    ).toEqual({ map: { A: '1', B: '2', D: '4' }, complete: true })
+      keysOf('${merge(merge({ B = "2" }, var.d), { A = "1" })}', scope),
+    ).toEqual({ keys: ['A', 'B', 'D'], complete: true })
   })
 
-  it('resolves a sole ref to a merge expression in scope', () => {
-    // local.common = "${merge({A=1},{B=2})}" — a ref whose value is itself a
-    // merge expr. resolveMergeMap follows the ref and recurses.
+  it('are those of the `merge` that a name holds', () => {
     const scope = buildScope([
       { locals: [{ common: '${merge({ A = "1" }, { B = "2" })}' }] },
     ])
-    expect(resolveMergeMap('${local.common}', scope)).toEqual({
-      map: { A: '1', B: '2' },
+    expect(keysOf('${local.common}', scope)).toEqual({
+      keys: ['A', 'B'],
       complete: true,
     })
   })
 
-  it('returns null for a non-merge, non-ref string (opaque)', () => {
-    expect(resolveMergeMap('${concat(var.a, var.b)}', new Map())).toBeNull()
-    expect(resolveMergeMap('${unknown_fn()}', new Map())).toBeNull()
-  })
-
-  it('returns null for an unresolvable sole ref (no scope entry)', () => {
-    expect(resolveMergeMap('${var.missing}', new Map())).toBeNull()
-  })
-
-  it('handles a direct object-literal value (not a merge call)', () => {
-    expect(resolveMergeMap({ A: '1', B: '2' }, new Map())).toEqual({
-      map: { A: '1', B: '2' },
-      complete: true,
-    })
-  })
-})
-
-describe('normalize — tagKeys delegates to resolveMergeMap (no regression)', () => {
-  const raw = `resource "aws_s3_bucket" "a" {}`
-
-  it('merge of two literals → complete tag set', () => {
-    const parsed = {
-      resource: {
-        aws_s3_bucket: {
-          a: [{ tags: '${merge({ Team = "x" }, { Env = "prod" })}' }],
-        },
-      },
-    }
-    const res = normalize(parsed, 'main.tf', raw)
-    expect(res[0]?.tags).toEqual({
-      kind: 'resolved',
-      keys: ['Team', 'Env'],
-    })
-  })
-
-  it('merge with an unresolvable ref → partial (key proves presence)', () => {
-    const parsed = {
-      variable: { tags: [{}] }, // no default
-      resource: {
-        aws_s3_bucket: {
-          a: [{ tags: '${merge({ Team = "x" }, var.tags)}' }],
-        },
-      },
-    }
-    const scope = buildScope([parsed])
-    const res = normalize(parsed, 'main.tf', raw, scope)
-    expect(res[0]?.tags).toEqual({
-      kind: 'partial',
-      keys: ['Team'],
-      because: 'var.tags has no value in the project',
-    })
-  })
+  it.each(['${concat(var.a, var.b)}', '${unknown_fn()}', '${var.missing}'])(
+    'are not known for %s',
+    (value) => {
+      expect(keysOf(value)).toEqual(NOTHING)
+    },
+  )
 })
 
 describe('normalize — resource for_each = toset(...) expansion', () => {

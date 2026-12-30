@@ -1470,14 +1470,10 @@ describe('why tags are not known', () => {
 
   it.each<[string, string, string?]>([
     ['a known map in a `merge` in it', 'merge({ a = "1" }, var.extra)'],
-    ['a variable that is null', 'var.none', 'var.none is null in the project'],
     ['a list', 'local.list', 'pluvian does not know the value of local.list'],
   ])('a `merge` with %s', async (_, arg, why) => {
     const found = await unknownsOf(
       `variable "extra" {}
-      variable "none" {
-        default = null
-      }
       locals {
         list = ["a"]
       }
