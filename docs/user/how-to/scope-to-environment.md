@@ -18,6 +18,11 @@ Each is optional and independent — a rule with no scope applies to every match
 A rule scoped to `Production` fires **only** on resources whose environment resolves to `production`. Environments come from two places:
 
 1. **An `environment` tag/label** on the resource (`environment = "production"` / GCP `environment` label). pluvian reads it directly, also where the tags are a local, a variable with a value, or a `merge(...)` of such maps. The `default_tags` of an AWS provider block are tags of the resource too, read the same way: a tag that the resource writes replaces the same key of the provider.
+
+   Since 2.13.0 a resource has only the default tags of its own provider block: with `provider = aws.west`, those of the block with `alias = "west"`. The `default_labels` of a `google` or `google-beta` block count in the same way, and what this page says of `default_tags` holds for them too.
+
+   A resource takes its environment from the default tags of its provider block also where its type has no tags or labels, such as `google_project_iam_member`, `google_compute_firewall` or `aws_security_group_rule`. So with `environment = "development"` in the provider block, a rule for production leaves such a resource out.
+
 2. **A root-folder mapping** in `pluvian.json`, for a repo laid out as `env/prod`, `env/dev`. It sets the environment for every resource of that root, also over a tag, so no tag is needed:
 
    ```json
@@ -66,7 +71,7 @@ pluvian does not know the environment of a resource outside a mapped root when:
 - the tag is written in another letter case (`Environment`) and a part of the tags is not known, before it or after it, as in `merge(var.extra_tags, { Environment = "production" })`. That part can hold `environment` itself, which would count. So it is where the `default_tags` of the provider are not known and the resource writes `Environment`. Write the key as `environment`, or give the variable a value;
 - the `default_tags` of the resource's provider block are such a `merge(...)`, with the tag before a part that is not known, and the resource does not write `environment` itself;
 - those `default_tags` are not known at all, as in `tags = var.default_tags` where nothing sets the variable, or a `dynamic "default_tags"` block makes them, and the resource does not write `environment` itself;
-- two blocks of the resource's provider configuration have `default_tags`, and pluvian does not know those of one of them as a whole (a `merge(...)`, a variable that nothing sets, or a `dynamic` block). Here too a resource that writes `environment` itself is known;
+- two blocks of the resource's provider configuration have `default_tags`. Terraform takes that only where one of them is in an override file. Here too a resource that writes `environment` itself is known;
 - the tags of the resource are not known, as in `tags = var.tags` where nothing sets `var.tags`. This holds also where the `default_tags` of the provider name an environment: a tag of the resource replaces the one of the provider, so tags that are not known can name another environment;
 - a key of the tags is not known and can be `environment`, as in `(var.key) = "production"`. A key that starts with other text is not the tag: `"kubernetes.io/${var.name}" = "owned"`;
 - the call of a module gives the tags as an expression, as in `tags = merge(local.common, { Name = "db" })` in a `module` block. pluvian reads the tag if that expression writes `environment` itself after the names in it, and does not follow the names. A map that the call gives whole is read: `tags = local.common`. In a map that the call writes, a value that is an expression is read where pluvian works it out, and is not known where it does not: `tags = { environment = var.live ? "production" : "development" }`, where nothing sets `var.live`. Where the module passes the tags on to a module that it calls, a map that the call gives whole or writes is read there in the same way, and the tag that such a `merge(...)` writes is not known there;
@@ -134,7 +139,7 @@ rule()
 
 ### Where the region comes from
 
-The region of a resource is the `region` of its provider block: the block of its own provider (an `aws_…` resource never takes the region of a `google` block), with the alias that the resource names. In a module, a configuration that the call gives it (`providers = { aws = aws.eu }`) is that one of the caller, also in a module that this module calls. Since 2.9.0 a region given by a reference is worked out as any other value is, from a local, the default of a variable or a `.tfvars` file that Terraform loads by itself:
+The region of a resource is the `region` of its provider block: the block of its own provider (an `aws_…` resource never takes the region of a `google` block), with the alias that the resource names. In a module, a configuration that the call gives it (`providers = { aws = aws.eu }`) is that one of the caller, also in a module that this module calls. A module that has a provider block of its own takes nothing from the caller's block of that name: not the region, and not the default tags (since 2.13.0). Since 2.9.0 a region given by a reference is worked out as any other value is, from a local, the default of a variable or a `.tfvars` file that Terraform loads by itself:
 
 ```hcl
 variable "region" {
@@ -152,7 +157,7 @@ Up to 2.8.2 such a region was not known to `.region(...)`, and `denyNonApprovedR
 
 pluvian does not know the region of a resource when:
 
-- no provider block of its provider is in the root, or the block has no `region`. An `azurerm` block never has one, so this goes for every Azure resource;
+- no provider block of its provider is in the root, or the block has no `region`. The block can be the module's own, also where the caller's has a region. An `azurerm` block never has one, so this goes for every Azure resource;
 - the `region` is a reference with no value in the project, as in `region = var.region` where nothing sets `var.region`;
 - the provider block is in a module, and its `region` reads an expression that the call of the module gives and pluvian does not work out there, as in `region = "${var.continent}-west-1"` in the `module` block with no value for `var.continent`.
 

@@ -163,7 +163,7 @@ describe('normalize — merge() with a concrete threaded var.tags', () => {
 })
 
 // Provider default_tags / default_labels (AWS/Azure `default_tags`, GCP
-// `default_labels`) are inherited by every resource at apply time. pluvian
+// `default_labels`) are tags of every resource of that provider at apply time. pluvian
 // threads them so a `mustHaveTags` rule does not flag a resource whose
 // required tag is supplied by the provider rather than the resource block.
 describe('normalize — provider default_tags / default_labels', () => {
@@ -231,15 +231,14 @@ describe('normalize — provider default_tags / default_labels', () => {
     if (r.tags.kind === 'resolved') expect(r.tags.keys).toEqual(['Env'])
   })
 
-  it('reads GCP default_labels (not default_tags)', () => {
+  it('reads GCP default_labels, which is an argument (not default_tags)', () => {
     const r = norm({
       provider: {
-        google: [{ default_labels: [{ labels: { env: 'dev' } }] }],
+        google: [{ default_labels: { env: 'dev' } }],
       },
       resource: { google_storage_bucket: { x: [{}] } },
     })[0]!
-    expect(r.tags.kind).toBe('resolved')
-    if (r.tags.kind === 'resolved') expect(r.tags.keys).toEqual(['env'])
+    expect(r.tags).toEqual({ kind: 'resolved', keys: ['env'] })
   })
 
   it('omits provider keys whose value is an unresolvable reference', () => {
@@ -257,6 +256,19 @@ describe('normalize — provider default_tags / default_labels', () => {
     expect(r.tags).toMatchObject({ kind: 'unresolved' })
   })
 
+  it('is partial, with no key, where only the default tags are not known', () => {
+    const resources = norm({
+      variable: { base: [{}] },
+      provider: { aws: [{ default_tags: [{ tags: '${var.base}' }] }] },
+      resource: { aws_s3_bucket: { x: [{}], y: [{ tags: { team: 'a' } }] } },
+    })
+    const because = 'var.base has no value in the project'
+    expect(resources.map((r) => r.tags)).toEqual([
+      { kind: 'partial', keys: [], because },
+      { kind: 'partial', keys: ['team'], because },
+    ])
+  })
+
   it('resolves a provider default_tags that references a var with a default', () => {
     const r = norm({
       variable: { base: [{ default: { Env: 'prod', Team: 'infra' } }] },
@@ -270,17 +282,23 @@ describe('normalize — provider default_tags / default_labels', () => {
       expect(r.tags.keys.sort()).toEqual(['Env', 'Team'])
   })
 
-  it('unions keys across multiple provider blocks', () => {
-    const r = norm({
+  it('gives a resource the keys of its own provider, and of no other', () => {
+    const resources = norm({
       provider: {
         aws: [{ default_tags: [{ tags: { Env: 'prod' } }] }],
-        google: [{ default_labels: [{ labels: { team: 'core' } }] }],
+        google: [{ default_labels: { team: 'core' } }],
       },
-      resource: { aws_s3_bucket: { x: [{}] } },
-    })[0]!
-    expect(r.tags.kind).toBe('resolved')
-    if (r.tags.kind === 'resolved')
-      expect(r.tags.keys.sort()).toEqual(['Env', 'team'])
+      resource: {
+        aws_s3_bucket: { x: [{}] },
+        google_storage_bucket: { x: [{}] },
+        azurerm_storage_account: { x: [{}] },
+      },
+    })
+    expect(resources.map((r) => r.tags)).toEqual([
+      { kind: 'resolved', keys: ['Env'] },
+      { kind: 'resolved', keys: ['team'] },
+      { kind: 'resolved', keys: [] },
+    ])
   })
 
   it('leaves tags unresolved when no provider declares default_tags', () => {
@@ -291,5 +309,54 @@ describe('normalize — provider default_tags / default_labels', () => {
       },
     })[0]!
     expect(r.tags).toMatchObject({ kind: 'unresolved' })
+  })
+})
+
+describe('the keys of default tags', () => {
+  it('are joined in one go, and those of one name once', () => {
+    const many = (name: string, n: number) =>
+      Object.fromEntries(Array.from({ length: n }, (_, i) => [name + i, 'x']))
+    const merge = (names: string[]) => `\${merge(${names.join(', ')})}`
+    const time = (locals: Record<string, unknown>) => {
+      const roots = [
+        {
+          locals: [locals],
+          provider: { aws: [{ default_tags: [{ tags: '${local.all}' }] }] },
+        },
+      ] as never[]
+      const scope = buildScope(roots)
+      const start = process.cpuUsage()
+      const { keys } = providerDefaults(roots, scope).get('aws')!.keys
+      return { ms: process.cpuUsage(start).user / 1000, keys: keys.length }
+    }
+    const repeated = time({
+      a: many('k', 20_000),
+      b: merge([...Array<string>(900).fill('local.a'), 'local.z']),
+      // Another one, or there is nothing to join.
+      z: { k0: 'x' },
+      all: merge([...Array<string>(900).fill('local.b'), 'local.z']),
+    })
+    expect(repeated.keys).toBe(20_000)
+    expect(repeated.ms).toBeLessThan(300)
+    // The same for keys that are not known, of which only the start is.
+    const open = time({
+      a: Object.fromEntries(
+        Object.keys(many('k', 20_000)).map((k) => [`${k}/\${var.k}`, 'x']),
+      ),
+      b: { 'z/${var.k}': 'x', known: 'x' },
+      all: merge([...Array<string>(900).fill('local.a'), 'local.b']),
+    })
+    expect(open.keys).toBe(1)
+    expect(open.ms).toBeLessThan(300)
+    // 400 maps with 50 keys each: every key is put in one set, once.
+    const maps = Object.fromEntries(
+      Array.from({ length: 400 }, (_, i) => [`m${i}`, many(`k${i}_`, 50)]),
+    )
+    const apart = time({
+      ...maps,
+      all: merge(Object.keys(maps).map((name) => `local.${name}`)),
+    })
+    expect(apart.keys).toBe(20_000)
+    expect(apart.ms).toBeLessThan(150)
   })
 })

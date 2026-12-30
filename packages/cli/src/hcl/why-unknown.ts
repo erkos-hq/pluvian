@@ -11,7 +11,7 @@
  * names (`isOwn`). Of such a text, only its names are said.
  */
 import { expressionIn, matchBracket, splitText, withTexts } from './expression'
-import type { Scope, TagsRead } from './normalize'
+import type { Scope, TagKeys, TagsRead } from './normalize'
 import {
   isDeclared,
   RESERVED_UNKNOWN_VARIABLE,
@@ -46,6 +46,8 @@ export interface Said {
   readonly tagsOfText: Map<string, TagsRead>
   /** The same for a variable or a local, by the depth left and its name. */
   readonly tagsOfName: Map<string, TagsRead>
+  /** The keys of the default tags that a name holds, by the same. */
+  readonly keysOfName: Map<string, TagKeys>
 }
 
 export const nothingSaid = (): Said => ({
@@ -54,6 +56,7 @@ export const nothingSaid = (): Said => ({
   keysKnown: new Map(),
   tagsOfText: new Map(),
   tagsOfName: new Map(),
+  keysOfName: new Map(),
 })
 
 /**

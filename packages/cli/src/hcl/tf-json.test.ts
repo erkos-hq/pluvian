@@ -32,7 +32,7 @@ describe('readTfJson — the same as the native syntax', () => {
             { region: 'us-east-1', default_tags: { tags: { team: 'x' } } },
             { alias: 'dr', region: 'eu-west-1' },
           ],
-          x: { default_labels: { labels: { team: 'x' } } },
+          x: { default_labels: { team: 'x' } },
         },
         variable: {
           size: {
@@ -111,9 +111,7 @@ provider "aws" {
   }
 }
 provider "x" {
-  default_labels {
-    labels = { team = "x" }
-  }
+  default_labels = { team = "x" }
 }
 provider "aws" {
   alias  = "dr"

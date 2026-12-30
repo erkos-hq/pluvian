@@ -1350,7 +1350,7 @@ module "b" {
     if (b.tags.kind === 'resolved') expect(b.tags.keys).toEqual(['Env'])
   })
 
-  it('a child module with its own provider defaults merges with inherited (union, child wins)', async () => {
+  it('a child module with its own provider block has the defaults of that block alone', async () => {
     const dir = scratch({
       [`${ENV}/main.tf`]: caller(`provider "aws" {
   default_tags {
@@ -1379,9 +1379,7 @@ resource "aws_s3_bucket" "this" {
     expect(r.ok).toBe(true)
     if (!r.ok) return
     const b = r.value.resources[0]!
-    expect(b.tags.kind).toBe('resolved')
-    if (b.tags.kind === 'resolved')
-      expect(b.tags.keys.sort()).toEqual(['Env', 'Team'])
+    expect(b.tags).toEqual({ kind: 'resolved', keys: ['Team'] })
   })
 
   it('a nested (two-deep) module inherits the root provider defaults through the chain', async () => {

@@ -49,12 +49,8 @@ import {
   elementIn,
   expandForEach,
   providerDefaults,
-  providerBlocks,
-  mergeProviderDefaults,
-  givenProviderDefaults,
   providerRegions,
-  givenProviderRegions,
-  mergeProviderRegions,
+  configurationsIn,
   buildDataPolicies,
   buildGcpPolicies,
   buildModuleOutputPolicies,
@@ -542,21 +538,17 @@ async function followModules(
   installed: Installed,
   /** The real paths of the dirs on the current follow-path (cycle bound): a
    *  link can lead back to one by ever longer paths. */
-  pathStack: Set<string> = new Set(),
+  pathStack: Set<string>,
   /**
-   * Provider default_tags/default_labels inherited from enclosing dirs. A
-   * child module with no provider block of its own inherits these (Terraform
-   * provider inheritance); a child's own provider defaults merge in (child
-   * wins on key conflicts). Threaded to `normalize` and to the recursive
-   * `followModules` so deep modules see the full inherited chain.
+   * The default tags of the provider configurations of the caller. A module
+   * has these but for the ones that it has a block for, or that the call gives
+   * it (`configurationsIn`). Threaded to `normalize` and to the recursive
+   * `followModules`, so a deep module has what the chain gives it.
    */
-  inheritedPd?: ProviderDefaults,
-  /** Inherited regions of the provider configurations (from enclosing dirs). A child
-   *  module with no provider block of its own inherits the root's regions
-   *  (Terraform provider inheritance); a child's own provider blocks merge
-   *  in (child's aliases override). Threaded to `normalize` and the recursive
-   *  `followModules` for GDPR/LGPD residency rules. */
-  inheritedRegions?: ProviderRegionMap,
+  callersDefaults: ProviderDefaults,
+  /** The regions of the same configurations, threaded in the same way, for
+   *  GDPR/LGPD residency rules. */
+  callersRegions: ProviderRegionMap,
 ): Promise<Result<FollowedModules, EngineError>> {
   const out: NormalizedResource[] = []
   const skips: ModuleSkip[] = []
@@ -697,21 +689,14 @@ async function followModules(
             if (!allRead || from.has(NOT_ALL_READ)) own.set(NOT_ALL_READ, true)
             return own
           })
-          // Provider defaults for this module dir, merged with the inherited
-          // chain: the child's own provider blocks (resolved against the
-          // child's scope) override the inherited defaults on key conflicts.
-          // Tags that are read part by part are kept by configuration, as the
-          // regions below: a block of the child replaces the caller's of that
-          // name, and a configuration that the call gives (`providers`) has
-          // the caller's reading.
+          // The default tags of the module's provider configurations: the
+          // caller's, but a block of the module (worked out in the module's
+          // scope) replaces the caller's of that name, and a configuration
+          // that the call gives (`providers`) is that one of the caller.
           const childRoots = parsedModule.value.map((f) => f.parsed)
-          const childPd = givenProviderDefaults(
-            mergeProviderDefaults(
-              inheritedPd,
-              providerDefaults(childRoots, moduleScope),
-              providerBlocks(childRoots),
-            ),
-            inheritedPd,
+          const childPd = configurationsIn(
+            providerDefaults(childRoots, moduleScope),
+            callersDefaults,
             block.providers,
           )
           // Provider-alias remap from the module call's `providers = { aws =
@@ -734,22 +719,17 @@ async function followModules(
               }
             }
           }
-          // Provider regions: the child dir's own provider blocks over the
-          // inherited chain (child's aliases override parent's), and for each
-          // configuration that the call gives the module (`providers`, read
-          // whole here, at every depth) the region of the caller's. Threaded
-          // to `normalize` so a resource's `providerRegion` resolves. The
-          // remap above is for `.providerAlias()` alone, and is as it was.
-          const childRegions = givenProviderRegions(
-            mergeProviderRegions(
-              inheritedRegions,
-              providerRegions(childRoots, moduleScope),
-            ),
-            inheritedRegions,
+          // The regions of the same configurations, in the same way: `providers`
+          // is read whole here, at every depth. Threaded to `normalize` so a
+          // resource's `providerRegion` resolves. The remap above is for
+          // `.providerAlias()` alone, and is as it was.
+          const childRegions = configurationsIn(
+            providerRegions(childRoots, moduleScope),
+            callersRegions,
             block.providers,
           )
           // Per-instance trace. for_each expansions append `[key]`. An
-          // `unkeyed` element (no for_each, or an unresolvable one: one
+          // `unkeyed` element (no for_each, or one that is not known: one
           // iteration, no each bindings) has no tag — decided by the marker,
           // never by the key text, so the real keys `""` and `"?"` stay
           // distinct instances (`[]`, `[?]`).
@@ -941,9 +921,9 @@ export async function parseTf(
   const scope = rootScope()
   if (bindVarFiles(scope, declared, values.value))
     setWithoutFiles(scope, rootScope())
-  // Provider default_tags/default_labels declared in this root dir — every
-  // direct resource inherits them, and they're threaded into followed modules
-  // (a child with no provider block inherits the root's defaults).
+  // The default tags of the provider configurations of this root dir: each
+  // resource has those of its own. They're threaded into followed modules too
+  // (`configurationsIn`).
   const pd = providerDefaults(roots, scope)
   // The regions of the provider configurations of this root dir — threaded to `normalize`
   // (for providerRegion on resources) and into `followModules` (children

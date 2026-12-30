@@ -64,6 +64,108 @@ resource "aws_db_instance" "x" { password = var.pw }`,
     ).toMatchObject({ notWritten: true })
   })
 
+  // What the type of a variable drops is still written in the file.
+  it('leaves unmarked a part of an object that has a text', async () => {
+    const type =
+      'type = object({ on = optional(bool), pw = optional(string, "x") })'
+    const objectWith = (rest: string) => `
+variable "db" {
+  ${type}
+  default = { ${rest} }
+}`
+    for (const rest of [
+      'on = true, pw = "y"',
+      'on = true, note = "y"',
+      'on = true, note = { a = "y" }',
+      'note = "y"',
+    ]) {
+      const v = await passwordOf({
+        'env/main.tf': `${objectWith(rest)}
+resource "aws_db_instance" "x" { password = var.db.pw }`,
+      })
+      expect(v?.kind).toBe('unresolved')
+      expect(v?.notWritten).toBeUndefined()
+      const given = await passwordOf(call('pw = var.db.pw', objectWith(rest)))
+      expect(given?.kind).toBe('unresolved')
+      expect(given?.notWritten).toBeUndefined()
+    }
+  })
+
+  it('leaves unmarked a part of such an object in a copy that a call makes', async () => {
+    const TYPE = 'object({ on = bool, pw = optional(string, "x") })'
+    const objects = `
+variable "dbs" {
+  type    = map(${TYPE})
+  default = { a = { on = true, note = "y" } }
+}
+locals {
+  dbs = var.dbs
+}`
+    const inModule = (value: string, type = TYPE) => `
+variable "db" {
+  type = ${type}
+}
+resource "aws_db_instance" "x" { password = ${value} }`
+    const each = (dbs: string, args: string, module: string) => ({
+      'env/main.tf': `${objects}
+module "m" {
+  source   = "../m"
+  for_each = ${dbs}
+  ${args}
+}`,
+      'm/main.tf': module,
+    })
+    const cases = [
+      each('var.dbs', 'db = each.value', inModule('var.db.pw')),
+      each('local.dbs', 'db = each.value', inModule('var.db.pw')),
+      each('var.dbs', 'db = each.value.pw', inModule('var.db', 'string')),
+      each('var.dbs', 'db = merge(each.value, {})', inModule('var.db.pw')),
+      each('{ b = var.dbs["a"] }', 'db = each.value', inModule('var.db.pw')),
+      each(
+        'var.dbs',
+        'db = { of = each.value }',
+        inModule('var.db.of.pw', `object({ of = ${TYPE} })`),
+      ),
+      {
+        'env/main.tf': `${objects}
+module "m" {
+  source = "../m"
+  dbs    = var.dbs
+}`,
+        'm/main.tf': `
+variable "dbs" {
+  type = map(${TYPE})
+}
+module "n" {
+  source   = "../n"
+  for_each = var.dbs
+  db       = each.value
+}`,
+        'n/main.tf': inModule('var.db.pw'),
+      },
+      {
+        'env/main.tf': `${objects}
+module "m" {
+  source = "../m"
+  dbs    = var.dbs
+}`,
+        'm/main.tf': `
+variable "dbs" {
+  type = map(${TYPE})
+}
+resource "aws_db_instance" "x" {
+  for_each = var.dbs
+  password = each.value.pw
+}`,
+      },
+    ]
+    for (const files of cases) {
+      const v = await passwordOf(files)
+      expect(v?.kind).toBe('unresolved')
+      expect(v?.notWritten, files['env/main.tf']).toBeUndefined()
+    }
+  })
+
   it('leaves unmarked a reference to an undeclared resource', async () => {
     const v = await passwordOf({
       'env/main.tf': `resource "aws_db_instance" "x" { password = user.value.password }`,

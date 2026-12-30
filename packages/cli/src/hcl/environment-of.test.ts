@@ -1427,9 +1427,7 @@ describe('the tags of the provider, and the mapping of pluvian.json', () => {
         type = map(string)
       }
       provider "google" {
-        default_labels {
-          labels = merge(var.extra, { environment = "production" })
-        }
+        default_labels = merge(var.extra, { environment = "production" })
       }
       resource "google_sql_database_instance" "x" {
         database_version = "POSTGRES_15"

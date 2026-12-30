@@ -11,6 +11,7 @@ import {
 import { parseTf } from './parse'
 import {
   asVariable,
+  bindVariable,
   declaredVariables,
   isOnlyLeftOut,
   mayHaveDefaults,
@@ -37,6 +38,34 @@ describe('what a folder says of its variables', () => {
     })
     expect(declared.get('y')?.size).toBe(0)
   })
+})
+
+describe('a value that each instance of a module is given', () => {
+  it.each([
+    [{ x: { a: '1', b: '2' } }, { x: { a: '1' } }],
+    [{ x: { a: '1' } }, { x: { a: '1' } }],
+  ])(
+    'is gone through once, where nothing of its type is optional: %j',
+    (value, expected) => {
+      let reads = 0
+      const given = new Proxy(value, {
+        ownKeys: (v) => (reads++, Reflect.ownKeys(v)),
+      })
+      const roots = [
+        { variable: { v: [{ type: '${map(object({ a = string }))}' }] } },
+      ] as unknown as Hcl2JsonRoot[]
+      const bind = () => {
+        const scope = buildScope(roots)
+        bindVariable(scope, 'v', given)
+        return scope.get('var.v')
+      }
+      const first = bind()
+      expect(reads).toBe(1)
+      expect(bind()).toBe(first)
+      expect(reads).toBe(1)
+      expect(first).toEqual(expected)
+    },
+  )
 })
 
 describe('a value of a variable', () => {
@@ -234,6 +263,175 @@ describe('an argument of a module call', () => {
       'remote_access',
     ])
     expect(await read('map(string)')).toBe('none')
+  })
+
+  it('has what the caller left out, also without what the type of the module drops', async () => {
+    const variable = (type: string) =>
+      `variable "x" {\n  type = ${type}\n  default = { b = "1" }\n}\n`
+    const group =
+      'resource "aws_eks_node_group" "r" {\n  dynamic "remote_access" {\n    for_each = var.x\n    content {}\n  }\n}\n'
+    const [inModule] = await resourcesOf({
+      'env/main.tf': `${variable('object({ a = optional(string), b = string })')}module "m" {\n  source = "../m"\n  x = var.x\n}\n`,
+      'm/main.tf': `variable "x" {\n  type = object({ a = string })\n}\n${group}`,
+    })
+    // `a` is `null` there, so there is a block for it.
+    expect(inModule?.conditionalBlocks).toEqual(['remote_access'])
+    // The same where one type does both.
+    const [own] = await resourcesOf({
+      'env/main.tf': variable('object({ a = optional(string) })') + group,
+    })
+    expect(own?.conditionalBlocks).toEqual(['remote_access'])
+  })
+
+  it('has no element that its type does not name, for a dynamic block', async () => {
+    const portsWith = async (type: string) => {
+      const [group] = await resourcesOf({
+        'env/main.tf': `variable "x" {\n  type = ${type}\n  default = { web = 443, ssh = 22 }\n}\nresource "aws_security_group" "g" {\n  dynamic "ingress" {\n    for_each = var.x\n    content {\n      from_port = ingress.value\n      to_port = ingress.value\n      protocol = "tcp"\n      cidr_blocks = ["0.0.0.0/0"]\n    }\n  }\n}\n`,
+      })
+      return group?.ingress.map((i) => i.fromPort)
+    }
+    const port = (value: number) => ({ kind: 'literal', value })
+    expect(await portsWith('object({ web = number })')).toEqual([port(443)])
+    expect(await portsWith('map(number)')).toHaveLength(2)
+  })
+
+  describe('that a `for_each` goes over', () => {
+    const BUCKET = 'resource "aws_s3_bucket" "b" {\n  for_each = var.x\n}\n'
+    const variable = (type: string, value?: string) =>
+      `variable "x" {\n  type = ${type}\n${value === undefined ? '' : `  default = ${value}\n`}}\n`
+    const call = (args: string) =>
+      `module "m" {\n  source = "../m"\n  ${args}\n}\n`
+    /** The keys of the instances: `?` for one that is not known. */
+    const instances = async (files: Record<string, string>) =>
+      (await resourcesOf(files)).map((r) =>
+        r.maybeNone ? '?' : (r.instanceKey ?? r.file.split(' (')[1]),
+      )
+    const O = 'object({ a = optional(string), b = optional(string) })'
+
+    it.each([
+      // Terraform has an element for each attribute that is left out.
+      ['{ aa = "1" }', ['?']],
+      ['{ a = "1", bb = "2" }', ['a', '?']],
+      ['{ a = "1", b = null }', ['a', 'b']],
+      ['{ a = "1", b = "2", c = "3" }', ['a', 'b']],
+    ])(
+      'has one that is not known for a key that the type drops: %s',
+      async (value, expected) => {
+        const root = variable(O, value)
+        expect(await instances({ 'env/main.tf': root + BUCKET })).toEqual(
+          expected,
+        )
+        const local = `locals {\n  l = var.x\n}\n${BUCKET.replace('var.x', 'local.l')}`
+        expect(await instances({ 'env/main.tf': root + local })).toEqual(
+          expected,
+        )
+        // The module's own type, and that of the caller for a module without one.
+        expect(
+          await instances({
+            'env/main.tf': call(`x = ${value}`),
+            'm/main.tf': variable(O) + BUCKET,
+          }),
+        ).toEqual(expected)
+        expect(
+          await instances({
+            'env/main.tf': root + call('x = var.x'),
+            'm/main.tf': 'variable "x" {}\n' + BUCKET,
+          }),
+        ).toEqual(expected)
+      },
+    )
+
+    it('makes a module for one that is not known', async () => {
+      const inModule = async (value: string) =>
+        (
+          await resourcesOf({
+            'env/main.tf': variable(O, value) + call('for_each = var.x'),
+            'm/main.tf': 'resource "aws_s3_bucket" "b" {}\n',
+          })
+        ).map((r) => /\(m(.*)\)$/.exec(r.file)?.[1])
+      expect(await inModule('{ aa = "1" }')).toEqual([''])
+      expect(await inModule('{ a = "1", bb = "2" }')).toEqual(['[a]', ''])
+      expect(await inModule('{ a = "1", b = "2" }')).toEqual(['[a]', '[b]'])
+    })
+
+    it('has one for what the caller left out, where the module drops the rest', async () => {
+      expect(
+        await instances({
+          'env/main.tf':
+            variable(
+              'object({ a = optional(string), b = string })',
+              '{ b = "1" }',
+            ) + call('x = var.x'),
+          'm/main.tf': variable('object({ a = string })') + BUCKET,
+        }),
+      ).toEqual(['?'])
+    })
+
+    it('has it in a module too, whose type drops something else', async () => {
+      const type = (inner: string) =>
+        `object({ a = optional(object({ ${inner} })), b = optional(string) })`
+      expect(
+        await instances({
+          'env/main.tf':
+            variable(
+              type('k = string, j = string'),
+              '{ a = { k = "1", j = "2" }, bb = "3" }',
+            ) + call('x = var.x'),
+          'm/main.tf': variable(type('k = string')) + BUCKET,
+        }),
+      ).toEqual(['a', '?'])
+    })
+
+    it('goes by its own type, not by that of another variable with the same value', async () => {
+      const both = (value: string, type: string) =>
+        instances({
+          'env/main.tf': `locals {\n  l = ${value}\n}\n${call('x = local.l\n  y = local.l')}`,
+          'm/main.tf':
+            variable(type) + variable(O).replace('"x"', '"y"') + BUCKET,
+        })
+      expect(await both('{}', 'map(string)')).toEqual([])
+      expect(await both('{ aa = "1" }', 'map(string)')).toEqual(['aa'])
+      expect(await both('{ a = "1" }', 'object({ a = string })')).toEqual(['a'])
+      // What the caller leaves out and the module does not take is not there.
+      expect(
+        await instances({
+          'env/main.tf': variable(O, '{ a = "1" }') + call('x = var.x'),
+          'm/main.tf': variable('object({ a = string })') + BUCKET,
+        }),
+      ).toEqual(['a'])
+    })
+
+    it('has no other one where only an object in it loses a key', async () => {
+      const type =
+        'object({ a = optional(object({ k = string })), b = optional(string) })'
+      const root = variable(type, '{ a = { k = "1", j = "2" } }')
+      expect(await instances({ 'env/main.tf': root + BUCKET })).toEqual(['a'])
+      // Nor in a module that is given it.
+      expect(
+        await instances({
+          'env/main.tf': root + call('x = var.x'),
+          'm/main.tf': 'variable "x" {}\n' + BUCKET,
+        }),
+      ).toEqual(['a'])
+    })
+
+    it('has no other one where nothing is left out', async () => {
+      for (const [type, value] of [
+        ['object({})', '{ a = "1" }'],
+        ['map(string)', '{}'],
+        ['map(object({ a = optional(string) }))', '{}'],
+      ] as const)
+        expect(
+          await instances({ 'env/main.tf': variable(type, value) + BUCKET }),
+        ).toEqual([])
+      expect(
+        await instances({
+          'env/main.tf':
+            variable('map(object({ a = optional(string) }))', '{ k = {} }') +
+            BUCKET,
+        }),
+      ).toEqual(['k'])
+    })
   })
 
   it('is of its type too without what the call gave', async () => {
