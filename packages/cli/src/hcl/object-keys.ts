@@ -17,12 +17,10 @@
 
 import { codeMask } from './code-mask'
 
-/** A key the object sets: `key` as HCL reads it, `raw` as written (between
- *  its quotes, for a quoted key), and `value`, the text of its value as
- *  written, with its comments blanked. */
+/** A key the object sets: `key` as HCL reads it, and `value`, the text of its
+ *  value as written, with its comments blanked. */
 export interface ObjectKey {
   readonly key: string
-  readonly raw: string
   readonly value: string
 }
 
@@ -35,13 +33,10 @@ export interface ObjectKeys {
   readonly unknown: readonly string[]
 }
 
-/** A key as `readKey` reads it: its value ends where its entry does. */
-type KeyRead = Omit<ObjectKey, 'value'>
-
 /** What an entry's key is: read, or not known (with the text it starts
  *  with). */
 type Entry =
-  | { readonly kind: 'key'; readonly key: KeyRead; readonly end: number }
+  | { readonly kind: 'key'; readonly key: string; readonly end: number }
   | { readonly kind: 'unknown'; readonly prefix: string }
 
 const UNKNOWN: Entry = { kind: 'unknown', prefix: '' }
@@ -88,10 +83,11 @@ export function objectKeys(text: string): ObjectKeys | null {
   let atEntry = true // where an entry, and so its key, starts
   let first = true
   // The key whose value is being read, and where that value starts.
-  let reading: { readonly key: KeyRead; readonly from: number } | null = null
+  let reading: { readonly key: string; readonly from: number } | null = null
   const endEntry = (at: number): void => {
     if (reading === null) return
-    keys.push({ ...reading.key, value: code.slice(reading.from, at).trim() })
+    const value = code.slice(reading.from, at).trim()
+    keys.push({ key: reading.key, value })
     reading = null
   }
   let i = open + 1
@@ -151,17 +147,16 @@ export function objectKeys(text: string): ObjectKeys | null {
  *  read when it is an identifier or a quoted string with no template;
  *  unknown otherwise, with the text a template key starts with. */
 function readKey(code: string, mask: string, at: number): Entry {
-  let key: KeyRead | null
+  let key: string | null
   let prefix = ''
   let i: number
   if (mask[at] === '"') {
     // A string's insides are blank on the mask, so the next quote ends it.
     const close = mask.indexOf('"', at + 1)
     if (close === -1) return UNKNOWN
-    const raw = code.slice(at + 1, close)
-    const read = decodeHclString(raw)
+    const read = decodeHclString(code.slice(at + 1, close))
     if (read === null) return UNKNOWN
-    key = read.whole ? { key: read.text.normalize('NFC'), raw } : null
+    key = read.whole ? read.text.normalize('NFC') : null
     if (!read.whole) prefix = knownPrefix(read.text)
     i = close + 1
   } else {
@@ -170,7 +165,7 @@ function readKey(code: string, mask: string, at: number): Entry {
     if (name === undefined) return UNKNOWN
     // Terraform makes the name a string, which cty NFC-normalizes (hcl2json,
     // which does not evaluate, keeps it as written).
-    key = { key: name.normalize('NFC'), raw: name }
+    key = name.normalize('NFC')
     i = at + name.length
   }
   i = skipSpaces(mask, i, false)

@@ -1007,7 +1007,8 @@ own-the-WASM future mitigation.
   the tag-only `tagKeys` path now delegates to a reusable, value-producing
   `resolveMergeMap` (returns the merged map + a `complete` flag; object
   literals with ref VALUES keep key-presence — the partial-key semantic tags
-  rely on — while marking values undefined). Any non-list / unresolvable /
+  rely on — while marking values undefined). Since 2.13.0 `keysIn` reads the
+  keys, for these tags and the default tags. Any non-list / unresolvable /
   unknown-function argument degrades honestly to unresolved
   (could-not-evaluate) — never a guess, never a false verdict. The
   `NormalizedValue.literal.value` type widened to `Scalar | readonly Scalar[]`
@@ -2080,8 +2081,8 @@ How to read them on `main`:
   value`. In an object argument of `merge(…)`, a
   key it cannot read (`(var.k) = …`, `"${var.k}" = …`, a `for` expression,
   whatever follows its `for`; `provider::ns::fn(…) = …`) makes the set
-  incomplete: the tag is could-not-evaluate, not missing (an object
-  hcl2json converts itself is the open entry below). A template key's text
+  incomplete: the tag is could-not-evaluate, not missing (since 2.13.0 also in
+  an object that hcl2json converts itself, see below). A template key's text
   before its first `${` or `%{` still bounds it (printable ASCII, less its
   last character, since Terraform NFC-normalizes the whole key; a `${~`
   takes the spaces before it off first, by Go's count, U+0085 included): `"kubernetes.io/cluster/${var.name}"` cannot be
@@ -3186,8 +3187,9 @@ How to read them on `main`:
   name. The only possible effect is a wrong refusal (could-not-evaluate),
   and the setup needs a nested iterated call over a value pluvian refuses
   to write. Fix: read it in the call's own scope.
-- **An object hcl2json converts calls a key it cannot read a key** —
-  OPEN, INFO, pre-existing (2.5.0 step 8g's quality and security gates).
+- ✅ **An object hcl2json converts calls a key it cannot read a key** —
+  DONE (2.13.0; `keysInMap`, `normalize.ts`), pre-existing (2.5.0 step 8g's
+  quality and security gates).
   hcl2json converts an object written as a value (inside no expression but
   another object or list) itself, and gives a key it cannot read as text:
   `tags = { team =
@@ -3195,10 +3197,27 @@ How to read them on `main`:
   = local.t` or `merge(local.t, …)`, has the keys `team` and `${(var.k)}`,
   and the set is called complete, so `mustHaveTags('cost_center')` is a
   violation even when `var.k` is `"cost_center"` (a false violation, never
-  a pass: such a key always holds `${`). hcl2json also writes a literal `${`
-  in a key as `$${`, where the `merge(…)` reader gives Terraform's `${`.
-  Fix: read a key holding an unescaped `${` or `%{` as unknown, bounded by
-  its known text, as `object-keys.ts` does.
+  a pass: such a key always holds `${`). Now such a key is not known, but for
+  the text that it starts with, and the tag is could-not-evaluate. Left, OPEN,
+  INFO: hcl2json also writes a literal `${` in a key as `$${`, where the
+  `merge(…)` reader gives Terraform's `${`.
+- ✅ **The tags that a call gives a resource were read with the names of the
+  module** — DONE (2.13.0; `tagsOf`, `keysIn`, `normalize.ts`). A **silent false
+  pass** (pre-existing). For `tags = var.tags` in a module and `tags =
+  merge(local.common, { … })` in the call, pluvian looked `local.common` up in the
+  module. Where that has a local of the same name with the tag, `mustHaveTags`
+  passed for a resource without it. It could be a false violation, too. The names
+  in such a text are the caller's, and are not followed now: a tag that the text
+  does not write itself is could-not-evaluate. And where the variable has an
+  `object({…})` type, a tag that the type does not name does not count, also in
+  a `merge(…)` of the call. The default tags are read in the same way. Left:
+  - **A `null` that the call gives for tags is not known** — OPEN, precision. It
+    is mostly "no tags", but a variable with `nullable = false` has its default
+    then. Fix: as for the `null` of `ipv6_cidr_blocks`, above.
+  - **A tag that the text writes itself counts one module deep** — OPEN,
+    precision, as for the environment ("Tags that the call of a module gives as
+    an expression", above). In a module that the module passes the tags on to, it
+    is could-not-evaluate.
 - ✅ **The default tags of a provider block went to every resource** — DONE
   (2.13.0; `ProviderDefaults`, `keysIn`, `configurationsIn`, `normalize.ts`).
   A **silent false pass** (pre-existing): a resource without the tag passed
@@ -3210,8 +3229,8 @@ How to read them on `main`:
   a whole make a missing tag could-not-evaluate (the item "Provider
   `default_tags` pluvian cannot read are dropped", of 2.5.0 step 8g). What is
   left:
-  - **Default tags are read from a map, a name and a `merge` of these** —
-    OPEN, precision. `tomap({ … })`, a conditional, `var.cfg.tags` and a `for`
+  - **Tags are read from a map, a name and a `merge` of these** — OPEN,
+    precision. For those of a resource and the default tags, `tomap({ … })`, a conditional, `var.cfg.tags` and a `for`
     are not known, nor is a name in an expression that the call of a module
     gives, nor a long row of names (eight levels are read).
   - **A Google type without `labels` counts as labelled** — OPEN, LOW, a
@@ -3242,15 +3261,12 @@ How to read them on `main`:
   (`hasOneUnseen`, `variables.ts`). What a module drops of an object is still
   asked for by a `dynamic` block ("What a module does not take of an object is
   still asked for", above).
-- **`merge(…)` follows a `var`/`local` chain again at every use** — OPEN,
-  INFO, availability, pre-existing (2.5.0 step 8g's security gate, round 2).
-  `resolveMergeMap` does not remember a reference it resolved, so the cost
-  grows with the product of the fan-outs: three levels of 200 in a 6 KB file
-  take 2.3 s (`main` too). Related (8g's quality gate, round 3): many
-  resources reading one large merged `local` cost about 1.4 times `main`
-  (5,000 arguments × 100 resources: 1.0 s, `main` 0.74 s), since each
-  argument's keys are now read as well as its values; a constant factor.
-  Fix: remember each resolved reference per scope.
+- ✅ **`merge(…)` follows a `var`/`local` chain again at every use** — DONE
+  (2.13.0; `keysNamedBy`, `normalize.ts`), INFO, availability, pre-existing
+  (2.5.0 step 8g's security gate, round 2). The cost grew with the product of the
+  fan-outs. What a name holds is read once for a folder now: three levels of 200
+  in a 6 KB file take 0.2 s, before 3.0 s, and 100 resources that read one
+  `local` of 5,000 arguments 0.3 s, before 1.4 s.
 - **A tag set to `null` counts as set** — OPEN, LOW, a **silent false pass**
   (pre-existing; 2.5.0 step 8g's quality gate, round 3). `merge({ team =
   null, … })` and `tags = { team = null }` pass `mustHaveTags('team')`, and

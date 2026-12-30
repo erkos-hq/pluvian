@@ -182,7 +182,7 @@ rule()
 | -------------------------- | ----------------------------------------------------------------- |
 | `.mustHaveTags(t1, t2, …)` | The resource's tag/label map is missing any of the required keys. |
 
-Accepts your own enum (a closed org taxonomy). `merge()` tag maps resolve; an unresolvable `var.tags` degrades to could-not-evaluate.
+Accepts your own enum (a closed org taxonomy). `merge()` tag maps resolve; an unresolvable `var.tags` degrades to could-not-evaluate. So does a missing tag where a key of the map is an expression that can be it (`(var.key) = "x"`), since 2.13.0. A tag that the `object({…})` type of a variable does not name is not there, as in Terraform. Tags that are `null` by default are none, as `{}` is.
 
 The `default_tags` of the resource's AWS provider block are tags of the resource too, and so are the `default_labels` of a `google` or `google-beta` block (since 2.13.0). Many Google resources have no `labels`, such as networks, firewall rules and `google_sql_database_instance`, and get none from the provider. pluvian does not know which, so a label that the provider block has counts there too. Name the resource types that have labels in such a rule.
 

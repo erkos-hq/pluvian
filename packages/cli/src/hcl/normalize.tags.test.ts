@@ -312,6 +312,48 @@ describe('normalize — provider default_tags / default_labels', () => {
   })
 })
 
+describe('a large map of tags that many resources add to', () => {
+  it('is not gone through for each of them', () => {
+    const names = Array.from({ length: 20_000 }, (_, i) => `k${i}`)
+    const big = Object.fromEntries(names.map((name) => [name, 'x']))
+    const times = <T>(of: (i: number) => T): T[] =>
+      Array.from({ length: 200 }, (_, i) => of(i))
+    const root = {
+      locals: [{ big }],
+      resource: {
+        aws_db_instance: Object.fromEntries(
+          times((i) => [
+            `d${i}`,
+            [{ tags: `\${merge(local.big, { own${i} = "x" })}` }],
+          ]),
+        ),
+      },
+    } as never
+    // The fastest of three, in the CPU time of this process.
+    const fastest = (work: () => void): number =>
+      Math.min(
+        ...[1, 2, 3].map(() => {
+          const start = process.cpuUsage()
+          work()
+          const { user, system } = process.cpuUsage(start)
+          return user + system
+        }),
+      )
+    const read = fastest(() => {
+      const all = normalize(root, 'main.tf', '', buildScope([root]))
+      expect(all).toHaveLength(200)
+      const { tags } = all[199]!
+      expect(tags.kind === 'resolved' && tags.keys.length).toBe(20_001)
+    })
+    // Next to a set of the names for each resource: some 0.15, and more than 1
+    // where such a set is made.
+    const sets = fastest(() => {
+      expect(times(() => new Set(names)).length).toBe(200)
+    })
+    expect(read / sets).toBeLessThan(0.6)
+  })
+})
+
 describe('the keys of default tags', () => {
   it('are joined in one go, and those of one name once', () => {
     const many = (name: string, n: number) =>

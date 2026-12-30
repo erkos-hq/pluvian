@@ -86,7 +86,7 @@ describe('normalize — environment tag extraction', () => {
 
   // Only the reading of the environment looks at what a variable is marked
   // with (`argumentGiven`), so each look at this map is one of its own.
-  it('reads what a map says of the environment once, wherever the map is read', () => {
+  it('reads a map once for the environment and once for its keys, wherever it is read', () => {
     let read = 0
     const kept = new Proxy(
       { environment: 'production', a: 'x' },
@@ -117,7 +117,7 @@ describe('normalize — environment tag extraction', () => {
       for (const r of all)
         expect(r.environment).toEqual({ kind: 'literal', value: 'production' })
     }
-    expect(read).toBe(1)
+    expect(read).toBe(2)
   })
 
   it("keeps what a map says as the map of a call apart from what it says as the module's own", () => {
@@ -447,7 +447,7 @@ describe('providerDefaults — what each provider block gives', () => {
     const pd = providerDefaults([root], buildScope([root]))
     expect(performance.now() - start).toBeLessThan(300)
     expect(pd.get('aws')?.keys).toEqual({
-      keys: ['owner', 'team'],
+      keys: ['team', 'owner'],
       complete: true,
     })
   })

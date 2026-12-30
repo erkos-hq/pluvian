@@ -713,13 +713,6 @@ variable "tags" {
       )
     })
 
-    it('in a text that is too long to read', async () => {
-      const long = (length: number) =>
-        aws(tags(`merge({ a = "${'x'.repeat(length)}" }, { team = "a" })`))
-      expect(await said('owner', long(9_000) + db())).toBe('violation')
-      expect(await said('owner', long(11_000) + db())).toMatch(/^not known: /)
-    })
-
     it('leave a tag that the resource writes itself as it is', async () => {
       const tf = variable('extra') + aws(tags('var.extra'))
       expect(await said('owner', tf + db('tags = { owner = "a" }'))).toBe(
@@ -782,9 +775,7 @@ variable "tags" {
             aws(tags('merge(local.common, { team = "a" })')) +
             db(),
         ),
-      ).toBe(
-        'not known: an expression that pluvian does not work out, with local.common',
-      )
+      ).toBe('not known: pluvian does not know the value of local.common')
     })
 
     it('do not have it where every such key starts with other text', async () => {

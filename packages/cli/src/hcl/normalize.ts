@@ -38,6 +38,7 @@ import {
   RESERVED_UNKNOWN_VARIABLE,
   DECLARED,
   ROOT_SCOPE,
+  argumentVerdict,
   isUnwritten,
 } from './unwritten'
 import {
@@ -50,6 +51,7 @@ import {
   isGivenContent,
   readsGiven,
   readsOutside,
+  TEXTS,
 } from './outside'
 import { toBool, toNumber } from './scalar'
 import {
@@ -877,7 +879,7 @@ const CALL_START = /^([a-z_][a-z0-9_]*)\s*\(/
  * function, unresolvable ref, or structural mismatch — so the caller degrades
  * honestly to `unresolved` (could-not-evaluate) rather than guessing. Map-
  * yielding functions (`merge`) are handled separately by the tag path
- * (`resolveMergeMap`); they are not list-yielding and have no scalar-attribute
+ * (`keysIn`); they are not list-yielding and have no scalar-attribute
  * consumer, so they deliberately return undefined here.
  *
  * Discipline (matches tryEvalTernary/tryEvalConcat): one evaluator per
@@ -1163,17 +1165,10 @@ function tagsGiven(map: unknown, scope: Scope): ProviderTags {
     return notReadTags(
       'a dynamic block makes the default tags of this provider configuration',
     )
-  const keys = keysIn(map, scope, MAX_DEPTH)
-  if (keys.complete) return { keys, environment: environmentGiven(map, scope) }
-  // Of a map that hcl2json gives whole, only a key can be unknown.
-  const because =
-    typeof map === 'object' && !Array.isArray(map)
-      ? KEY_NOT_KNOWN
-      : whyTagsUnknown(map, scope)
+  const written = tagsWritten(map, scope)
   return {
-    keys,
-    ...(because !== undefined && { because }),
-    environment: environmentGiven(map, scope, because),
+    ...written,
+    environment: environmentGiven(map, scope, written.because),
   }
 }
 
@@ -2516,7 +2511,8 @@ const ARG_REF = /^\$?\{?\s*(var|local)\.([A-Za-z0-9_-]+)\s*\}?$/
  * whole (an unterminated string or comment) or its brackets do not balance.
  * `fname` is a lowercase identifier, as `CALL_START` reads one; any other
  * name gets null. Used by the function-call evaluator
- * (`tryEvalFunctionCall`) and by `resolveMergeMap`.
+ * (`tryEvalFunctionCall`) and by the readers of a `merge` (`keysIn`,
+ * `environmentIn`).
  */
 function callArgs(value: string, fname: string): string[] | null {
   // A fixed pattern, then the name compared: no regular expression is built
@@ -2548,207 +2544,53 @@ function callArgs(value: string, fname: string): string[] | null {
 }
 
 /**
- * A merged map, and what is known of its keys: `complete` when every key is
- * in `map`. When not, `unknownPrefixes`, if present, bounds the others: each
+ * What is known of the keys of a map of tags, each once: `complete` when every key is in
+ * `keys`. When not, `unknownPrefixes`, if present, bounds the others: each
  * starts with one of them (a template key, `"kubernetes.io/cluster/${…}"`);
- * absent, a key not in `map` can be anything. Never present and empty.
+ * absent, a key not in `keys` can be anything. Never present and empty.
  */
-export interface MergeResult {
-  map: Record<string, unknown>
-  complete: boolean
-  unknownPrefixes?: string[]
-}
-
-/**
- * `map` with the keys an object did not let pluvian read (`objectKeys`'s
- * `unknown`): complete when there are none; bounded when every one starts
- * with known text.
- */
-function withUnknownKeys(
-  map: Record<string, unknown>,
-  unknown: readonly string[],
-): MergeResult {
-  if (unknown.length === 0) return { map, complete: true }
-  return unknown.every((p) => p.length > 0)
-    ? { map, complete: false, unknownPrefixes: [...new Set(unknown)] }
-    : { map, complete: false }
-}
-
-/**
- * Resolve ONE `merge(...)` argument to a partial map result, or null.
- * Shared by `resolveMergeMap`. An arg may be: an object literal (`{ K = V }`),
- * a sole `var`/`local` reference, or a nested function call (merge or other).
- * An object literal's keys are read at its own level (`objectKeys`), so text
- * in a string, a heredoc or a nested object is not a key; its values are the
- * literal ones when parseHclValue reads them all, and unknown (undefined)
- * otherwise — a ref-valued key like `{ Ou = var.ou }` still proves Ou is
- * present, the partial-key semantic tags rely on. Returns `{map, complete}`:
- * `complete` is true only when the arg is fully knowable (merge only adds
- * keys, so an incomplete arg means the merged set could grow): an object
- * with a key pluvian cannot read (`(var.k) = …`, `"${var.k}" = …`) is not.
- */
-function resolveMergeArg(
-  arg: string,
-  scope: Scope,
-  depth: number,
-): MergeResult | null {
-  const s = arg.trim()
-  if (s.length === 0) return { map: {}, complete: true }
-  // Object literal — the keys come from `objectKeys`, which reads them at
-  // the object's own level; ref values make a VALUE unknowable (stored
-  // undefined), not the key's presence. Text after the object (an index, an
-  // operator) makes the argument something else: nothing known.
-  if (s[0] === '{') {
-    const read = objectKeys(s)
-    if (read === null) return { map: {}, complete: false }
-    const parsed = parseHclValue(s)
-    const values =
-      parsed !== UNRESOLVED &&
-      parsed &&
-      typeof parsed === 'object' &&
-      !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>)
-        : {}
-    // parseHclValue names a quoted key by its text between the quotes.
-    // `fromEntries` defines each key, `__proto__` included, as its own.
-    const map = Object.fromEntries(
-      read.keys.map(({ key, raw }) => [
-        key,
-        Object.hasOwn(values, raw) ? values[raw] : undefined,
-      ]),
-    )
-    return withUnknownKeys(map, read.unknown)
-  }
-  // Sole var/local ref — follow to its value and recurse (handles a ref whose
-  // value is itself a merge expr or another ref chain).
-  const ref = ARG_REF.exec(s)
-  if (ref && ref[1] !== undefined && ref[2] !== undefined) {
-    const key = `${ref[1]}.${ref[2]}`
-    if (!scope.has(key)) return { map: {}, complete: false }
-    return resolveMergeMap(scope.get(key), scope, depth - 1)
-  }
-  // Nested function call — recurse for merge; other functions degrade.
-  if (CALL_START.test(s)) {
-    return resolveMergeMap(s, scope, depth - 1)
-  }
-  return { map: {}, complete: false } // opaque (scalar, compound expr)
-}
-
-/**
- * Resolve a map-valued expression to a merged map and a `complete` flag, or
- * null when it cannot be statically determined. Handles three top-level
- * shapes: a literal object map (hcl2json-direct), a sole `var`/`local`
- * reference (followed through scope, possibly to another merge expr), and a
- * `merge(...)` call (each arg resolved via `resolveMergeArg`, later args
- * overriding earlier on key conflict — Terraform's merge semantics). The
- * `complete` flag is true iff every arg is fully knowable; merge only adds
- * keys, so an incomplete arg means the result could grow → callers (tagKeys)
- * treat a missing required key as could-not-evaluate rather than a false
- * absence claim.
- *
- * This is the generalized, value-producing form of the former tag-only
- * `tagKeys` merge path (ROADMAP "compound caller inputs": only `merge()` was
- * partially handled, for tags). tagKeys now delegates and projects to keys.
- * No scalar-attribute consumer reads map values today, so the merged map is
- * forward-looking — but the resolver is reusable for any future map-valued
- * condition. (Exported for direct unit testing.)
- */
-export function resolveMergeMap(
-  value: unknown,
-  scope: Scope,
-  depth = 8,
-): MergeResult | null {
-  if (value === undefined) return { map: {}, complete: true }
-  if (value && typeof value === 'object' && !Array.isArray(value))
-    return { map: value as Record<string, unknown>, complete: true }
-  if (typeof value !== 'string' || depth <= 0) return null
-
-  // Sole var/local ref — follow the chain to its value.
-  const ref = SOLE_REF.exec(value)
-  if (ref && ref[1] !== undefined && ref[2] !== undefined) {
-    const key = `${ref[1]}.${ref[2]}`
-    return scope.has(key)
-      ? resolveMergeMap(scope.get(key), scope, depth - 1)
-      : null
-  }
-
-  // Only treat `merge(...)` as the TOP-LEVEL call (strip a `${…}` wrapper
-  // first). merge nested inside another function is opaque → null.
-  const stripped = value.replace(/^\$\{/, '').replace(/\}$/, '').trim()
-  if (/^merge\s*\(/.test(stripped)) {
-    const args = callArgs(stripped, 'merge')
-    if (args === null) return null
-    // A Map adds each key once (later wins) and keeps `__proto__` a key.
-    const merged = new Map<string, unknown>()
-    let complete = true
-    // What every key not in `merged` starts with; null: it can be anything.
-    let prefixes: Set<string> | null = new Set()
-    for (const arg of args) {
-      const sub = resolveMergeArg(arg, scope, depth - 1)
-      if (sub === null) {
-        complete = false // unresolvable — could add unknown keys
-        prefixes = null
-        continue
-      }
-      for (const [k, v] of Object.entries(sub.map)) merged.set(k, v)
-      if (!sub.complete) {
-        complete = false
-        if (sub.unknownPrefixes === undefined) prefixes = null
-        else for (const p of sub.unknownPrefixes) prefixes?.add(p)
-      }
-    }
-    const map = Object.fromEntries(merged)
-    return complete || prefixes === null
-      ? { map, complete }
-      : { map, complete, unknownPrefixes: [...prefixes] }
-  }
-
-  return null // not a merge, not a ref, not an object → opaque
-}
-
-/**
- * Keys known to be present on a tags value, and whether that set is
- * COMPLETE (when not, what the other keys start with, if known: see
- * `MergeResult`). Delegates to `resolveMergeMap` (the generalized merge
- * resolver) and projects to the key set. Returns `null` when nothing can be
- * determined (an unresolvable reference or an opaque expression) — which
- * becomes "could not evaluate".
- */
-function tagKeys(value: unknown, scope: Scope, depth = 8): TagKeys | null {
-  const m = resolveMergeMap(value, scope, depth)
-  if (m === null) return null
-  const keys = Object.keys(m.map)
-  return m.unknownPrefixes === undefined
-    ? { keys, complete: m.complete }
-    : { keys, complete: m.complete, unknownPrefixes: m.unknownPrefixes }
-}
-
-/** The keys of a map of tags: `MergeResult` without its values. */
 export interface TagKeys {
   readonly keys: string[]
   readonly complete: boolean
   readonly unknownPrefixes?: string[]
 }
 
+/** The keys of a map of tags, to look one up. */
+const keySets = new WeakMap<TagKeys, ReadonlySet<string>>()
+function keySetOf(map: TagKeys): ReadonlySet<string> {
+  const had = keySets.get(map)
+  if (had !== undefined) return had
+  const answer = new Set(map.keys)
+  keySets.set(map, answer)
+  return answer
+}
+
 /**
  * The keys of several maps of tags of one resource. They are put together in one go,
  * and a map that is there again, as a name can be in a `merge`, adds nothing: a `merge`
- * can have a thousand arguments.
+ * can have a thousand arguments. The largest map is gone through only where another
+ * one has keys, and once for each list (`keySetOf`). Where no other adds to it, its
+ * list is the answer's: thousands of resources can have a large one.
  */
 function joinKeys(maps: readonly TagKeys[]): TagKeys {
   const apart = new Set(maps)
-  const [first] = apart
-  if (first && apart.size === 1) return first
-  const all = new Set<string>()
-  for (const map of apart) for (const key of map.keys) all.add(key)
-  const keys = [...all]
+  const [first = NO_KEYS] = apart
+  if (apart.size < 2) return first
+  const most = [...apart].reduce((a, b) =>
+    b.keys.length > a.keys.length ? b : a,
+  )
+  const more = new Set<string>()
+  for (const map of apart) {
+    if (map === most || map.keys.length === 0) continue
+    const known = keySetOf(most)
+    for (const key of map.keys) if (!known.has(key)) more.add(key)
+  }
+  const keys = more.size === 0 ? most.keys : most.keys.concat([...more])
   const open = [...apart].filter((map) => !map.complete)
   if (open.length === 0) return { keys, complete: true }
   // What a key that is not known starts with is known only if it is so for all of them.
-  const prefixes = open.flatMap((k) => k.unknownPrefixes ?? [''])
-  return prefixes.includes('')
-    ? { keys, complete: false }
-    : { keys, complete: false, unknownPrefixes: [...new Set(prefixes)] }
+  const starts = open.flatMap((k) => k.unknownPrefixes ?? [''])
+  return { ...writtenKeys([], starts), keys }
 }
 
 /** Tags of which no key is known, and any can be there. */
@@ -2757,14 +2599,28 @@ const NO_KEY_KNOWN: TagKeys = { keys: [], complete: false }
 /** No tags. */
 const NO_KEYS: TagKeys = { keys: [], complete: true }
 
+/** The keys of a map of tags (`keysIn`), and why they are not all known. */
+function tagsWritten(
+  map: unknown,
+  scope: Scope,
+): { keys: TagKeys; because?: string } {
+  const keys = keysIn(map, scope, MAX_DEPTH)
+  if (keys.complete) return { keys }
+  // Of a map that hcl2json gives whole, only a key can be unknown.
+  const because =
+    typeof map === 'object' && !Array.isArray(map)
+      ? KEY_NOT_KNOWN
+      : whyTagsUnknown(map, scope)
+  return because === undefined ? { keys } : { keys, because }
+}
+
 /**
- * Tags: a literal map (or a `var`/`local` reference resolved to one) gives
- * a complete key set; `merge(<literal>, var.tags)` gives a PARTIAL set
- * (known-present keys, may be more); anything else is unresolved. The default
- * tags of the resource's provider configuration (`pd`) are tags of it too, so
- * the keys are those of both, and they are all known only where they are in
- * both. Resource-level tags win on conflicts (Terraform semantics), which does
- * not matter here: `tagsOf` only tracks KEY PRESENCE.
+ * Tags: those that the resource has itself (`tagsWritten`), and the default
+ * tags of its provider configuration (`pd`). They are all known only where
+ * they are in both. Where not, the set is PARTIAL (known-present keys, may be
+ * more), or unresolved: a reference, or another expression, of which nothing is
+ * known. A tag of the resource replaces the same one of the provider, which does
+ * not matter here: only the keys are looked at.
  */
 function tagsOf(
   type: string,
@@ -2773,19 +2629,19 @@ function tagsOf(
   pd?: ProviderDefaults,
 ): TagsInfo {
   const raw = block?.[tagField(type)]
-  const own = tagKeys(raw, scope)
+  const own = tagsWritten(raw, scope)
   const given = givenBy(pd, type, block) ?? NO_DEFAULT_TAGS
-  const { keys, complete, unknownPrefixes } = joinKeys([
-    given.keys,
-    own ?? NO_KEY_KNOWN,
-  ])
+  const { keys, complete, unknownPrefixes } = joinKeys([given.keys, own.keys])
   if (complete) return { kind: 'resolved', keys }
-  const because = joinReasons([
-    own?.complete ? undefined : whyTagsUnknown(raw, scope),
-    given.because,
-  ])
+  const because = joinReasons([own.because, given.because])
   const why = because === undefined ? {} : { because }
-  if (keys.length === 0 && own === null) return { kind: 'unresolved', ...why }
+  // Of its own tags nothing is known: any can be there. A map or a `merge` that is
+  // written here is no reference.
+  const open = !own.keys.complete && own.keys.unknownPrefixes === undefined
+  const written =
+    typeof raw === 'string' ? MERGE_TEXT.test(raw) : !Array.isArray(raw)
+  if (keys.length === 0 && open && !written)
+    return { kind: 'unresolved', ...why }
   return {
     kind: 'partial',
     keys,
@@ -2794,10 +2650,13 @@ function tagsOf(
   }
 }
 
+/** A text that starts with a `merge`. */
+const MERGE_TEXT = /^\s*\$\{\s*merge\b/
+
 /** The arguments, if a text is a `merge` and nothing more. Most are none, and can
  *  be long: those are not read. */
 function mergeArgs(text: string, scope: Scope): readonly string[] | null {
-  if (text.length > MAX_TEXT || !/^\s*\$\{\s*merge\b/.test(text)) return null
+  if (text.length > MAX_TEXT || !MERGE_TEXT.test(text)) return null
   const said = saidIn(scope).merged
   const had = said.get(text)
   if (had !== undefined) return had
@@ -2814,10 +2673,9 @@ const MAX_CALLS = 20
 
 /**
  * Whether pluvian knows every key of an argument of a `merge`: what
- * `resolveMergeArg` says in `complete`, without the maps, which can be large and
- * of which each has all of those that it is made from. Also yes where it stops
- * reading, and for a row of `merge` calls that is too long for `resolveMergeArg`:
- * then nothing is said of the argument.
+ * `keysIn` says in `complete`, but that it goes through a longer row of locals.
+ * Also yes where it stops reading, and for a row of `merge` calls that is too long
+ * for `keysIn`: then nothing is said of the argument.
  */
 function keysKnown(arg: string, scope: Scope, depth = MAX_ROW): boolean {
   const said = saidIn(scope).keysKnown
@@ -2835,14 +2693,14 @@ function keysKnown(arg: string, scope: Scope, depth = MAX_ROW): boolean {
       if ([...arg.matchAll(/\bmerge\s*\(/g)].length > MAX_CALLS) return true
       return every(callArgs(arg, 'merge'))
     }
-    const key = `${ref[1]}.${ref[2]}`
-    const held = scope.get(key)
-    if (typeof held === 'string') {
+    const name = `${ref[1]}.${ref[2]}`
+    const held = scope.get(name)
+    // The text of a local only: one that a variable holds is the caller's.
+    if (typeof held === 'string' && ref[1] === 'local') {
       const inner = /^\$\{([^{].*)\}$/s.exec(held)?.[1]?.trim()
       return every(inner ? [inner] : null)
     }
-    if (held === undefined) return scope.has(key)
-    return held !== null && typeof held === 'object' && !Array.isArray(held)
+    return keysNamedBy(name, scope, MAX_DEPTH, false).complete
   }
   const answer = known()
   said.set(arg, answer)
@@ -3096,9 +2954,9 @@ function environmentSaid(read: TagsRead): TagEnvironment {
 }
 
 /**
- * How many references and calls deep a map of tags is followed. This and
- * `MAX_TEXT` bound the work for one text, as each variable and local is read
- * once for a folder (`environmentNamedBy`).
+ * How many references and calls deep a map of tags is followed. This bounds the
+ * work for one text, and for the environment `MAX_TEXT` does too, as each variable
+ * and local is read once for a folder (`environmentNamedBy`, `keysNamedBy`).
  */
 const MAX_DEPTH = 8
 
@@ -3146,7 +3004,7 @@ function writtenValue(text: string, callers: boolean): unknown {
   return quotedText(text) ?? `\${${text}}`
 }
 
-/** One argument of a `merge`, as `resolveMergeArg` takes them. */
+/** One argument of a `merge`, as `readTagsText` takes them. */
 function environmentInArgument(
   arg: string,
   scope: Scope,
@@ -3243,25 +3101,117 @@ function mapInVariable(
   return { value, callers, given: false }
 }
 
-/** What is known of the keys that a map writes, from those that are read. */
-const writtenKeys = (
-  keys: string[],
-  unknownPrefixes: readonly string[],
-): TagKeys =>
-  joinKeys([
-    { keys, complete: true },
-    {
-      keys: [],
-      complete: unknownPrefixes.length === 0,
-      unknownPrefixes: [...unknownPrefixes],
-    },
-  ])
+/** What is known of the keys that a map writes: those that are read, and what each
+ *  other one starts with. */
+function writtenKeys(
+  read: readonly string[],
+  starts: readonly string[],
+): TagKeys {
+  const keys = [...new Set(read)]
+  if (starts.length === 0) return { keys, complete: true }
+  return starts.includes('')
+    ? { keys, complete: false }
+    : { keys, complete: false, unknownPrefixes: [...new Set(starts)] }
+}
+
+/** The keys that `keysInMap` read in a map: as `mapsRead`, for the same maps. */
+const keysOfMap = new WeakMap<object, TagKeys>()
 
 /**
- * The keys of one map of default tags. It is read as `environmentIn` reads
+ * The keys of a map that hcl2json gives whole. One that is a template is not
+ * known, but for the text that it starts with.
+ */
+function keysInMap(map: object): TagKeys {
+  const had = keysOfMap.get(map)
+  if (had !== undefined) return had
+  const keys: string[] = []
+  const starts: string[] = []
+  for (const key of Object.keys(map)) {
+    const start = templateKeyPrefix(key)
+    if (start === null) keys.push(key)
+    else starts.push(start)
+  }
+  const answer = writtenKeys(keys, starts)
+  keysOfMap.set(map, answer)
+  return answer
+}
+
+/** What a text that is a `merge` has: the keys that it writes itself, also in a
+ *  `merge` in it, and the variables and locals that it names. */
+interface TagsText {
+  readonly written: TagKeys
+  readonly names: readonly string[]
+}
+
+/** What `tagsTextOf` read, for a root and every module under it, and how long the
+ *  texts are that are kept. */
+interface TagsTexts {
+  readonly read: Map<string, TagsText>
+  size: number
+}
+const tagsTexts = new WeakMap<object, TagsTexts>()
+/** More characters are not kept: the arguments of a call can be a text for each
+ *  instance of a module, as for `SharedTexts` (`outside.ts`). */
+const MAX_KEPT = 10_000_000
+
+/**
+ * What a text has, whatever the names in it are: the same in each scope. So it is
+ * read once for a root: a module that is called for thousands of elements has it in
+ * each instance, and a resource with a `count` too.
+ */
+function tagsTextOf(text: string, scope: Scope): TagsText {
+  const of = (scope.get(TEXTS) as object | undefined) ?? saidIn(scope)
+  const kept = tagsTexts.get(of) ?? {
+    read: new Map<string, TagsText>(),
+    size: 0,
+  }
+  tagsTexts.set(of, kept)
+  const had = kept.read.get(text)
+  if (had !== undefined) return had
+  const answer = readTagsText(text)
+  if (kept.size + text.length <= MAX_KEPT) {
+    kept.size += text.length
+    kept.read.set(text, answer)
+  }
+  return answer
+}
+
+function readTagsText(text: string): TagsText {
+  const maps: TagKeys[] = []
+  const names: string[] = []
+  const read = (code: string, depth: number): void => {
+    const call = code.replace(/^\$\{/, '').replace(/\}$/, '').trim()
+    const args =
+      depth > 0 && /^merge\s*\(/.test(call) ? callArgs(call, 'merge') : null
+    if (args === null) maps.push(NO_KEY_KNOWN)
+    for (const arg of args ?? []) {
+      const ref = ARG_REF.exec(arg)
+      if (arg.startsWith('{')) maps.push(keysInObject(arg))
+      else if (ref) names.push(`${ref[1]}.${ref[2]}`)
+      else read(arg, depth - 1)
+    }
+  }
+  read(text, MAX_DEPTH)
+  return { written: joinKeys(maps), names }
+}
+
+/** The keys of an object that is an argument of a `merge`. */
+function keysInObject(arg: string): TagKeys {
+  const read = objectKeys(arg)
+  return read === null
+    ? NO_KEY_KNOWN
+    : writtenKeys(
+        read.keys.map(({ key }) => key),
+        read.unknown,
+      )
+}
+
+/**
+ * The keys of one map of tags. It is read as `environmentIn` reads
  * what names the environment: an object, a reference to one, or a `merge` of
  * such, and no name in a text of the caller (`callers`) is followed. A key
- * that is an expression is not known, but for the text that it starts with.
+ * that is an expression is not known, but for the text that it starts with. A text
+ * of any length is read: no value is worked out here.
  */
 function keysIn(
   value: unknown,
@@ -3270,60 +3220,33 @@ function keysIn(
   callers = false,
 ): TagKeys {
   if (value === undefined || value === null) return NO_KEYS
-  if (typeof value === 'object' && !Array.isArray(value)) {
-    const keys = Object.keys(value)
-    return writtenKeys(
-      keys.filter((key) => templateKeyPrefix(key) === null),
-      keys.flatMap((key) => templateKeyPrefix(key) ?? []),
-    )
-  }
-  if (typeof value !== 'string' || depth <= 0 || value.length > MAX_TEXT)
-    return NO_KEY_KNOWN
+  if (typeof value === 'object' && !Array.isArray(value))
+    return keysInMap(value)
+  if (typeof value !== 'string' || depth <= 0) return NO_KEY_KNOWN
   const ref = SOLE_REF.exec(value)
   if (ref && ref[1] !== undefined && ref[2] !== undefined)
     return keysNamedBy(`${ref[1]}.${ref[2]}`, scope, depth - 1, callers)
-  const text = value.replace(/^\$\{/, '').replace(/\}$/, '').trim()
-  const args = /^merge\s*\(/.test(text) ? callArgs(text, 'merge') : null
-  if (args === null) return NO_KEY_KNOWN
-  return joinKeys(
-    args.map((arg) => keysInArgument(arg, scope, depth - 1, callers)),
-  )
+  const { written, names } = tagsTextOf(value, scope)
+  return joinKeys([
+    written,
+    ...names.map((name) => keysNamedBy(name, scope, depth - 1, callers)),
+  ])
 }
 
-/** The keys of one argument of a `merge`, as `environmentInArgument`. */
-function keysInArgument(
-  arg: string,
-  scope: Scope,
-  depth: number,
-  callers: boolean,
-): TagKeys {
-  if (arg.startsWith('{')) {
-    const read = objectKeys(arg)
-    return read === null
-      ? NO_KEY_KNOWN
-      : writtenKeys(
-          read.keys.map(({ key }) => key),
-          read.unknown,
-        )
-  }
-  const ref = ARG_REF.exec(arg)
-  return ref && ref[1] !== undefined && ref[2] !== undefined
-    ? keysNamedBy(`${ref[1]}.${ref[2]}`, scope, depth, callers)
-    : keysIn(arg, scope, depth, callers)
-}
-
-/** The keys of the map that a variable holds, as `environmentInVariable`. */
+/** The keys of the map that a variable holds: those that its type names. */
 function keysInVariable(name: string, scope: Scope, depth: number): TagKeys {
   const { value, callers } = mapInVariable(name, scope)
+  // Terraform can take a default for a `null` that the call gives: that of the
+  // variable (`nullable = false`), or of an `optional(…)` in the caller.
+  if (value === null && scope.has(argumentVerdict(name))) return NO_KEY_KNOWN
   const read = keysIn(value, scope, depth, callers)
-  return {
-    ...read,
-    keys: read.keys.filter((key) => canHaveKey(scope, name, key)),
-  }
+  const keys = read.keys.filter((key) => canHaveKey(scope, name, key))
+  return keys.length === read.keys.length ? read : { ...read, keys }
 }
 
 /** The keys of the map that a name holds, read once for a folder, as
- *  `environmentNamedBy`. */
+ *  `environmentNamedBy`: by the depth left and the name, and what was read last by
+ *  the name. */
 function keysNamedBy(
   name: string,
   scope: Scope,
@@ -3338,8 +3261,16 @@ function keysNamedBy(
   const answer = name.startsWith('var.')
     ? keysInVariable(name.slice('var.'.length), scope, depth)
     : keysIn(scope.get(name), scope, depth)
-  said.set(at, answer)
-  return answer
+  // Farther away less is read, or the same. Then one list is kept: it can be long.
+  const other = said.get(name)
+  const one =
+    other?.complete === answer.complete &&
+    other.keys.length === answer.keys.length &&
+    other.unknownPrefixes?.length === answer.unknownPrefixes?.length
+      ? other
+      : answer
+  said.set(at, one).set(name, one)
+  return one
 }
 
 /** What the tags of a resource say of the environment: read once for each text of a folder. */
