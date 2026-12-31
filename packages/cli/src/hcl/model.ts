@@ -307,7 +307,8 @@ export interface NormalizedResource {
    * What says which environment the resource is in, used for rule scoping
    * (`.environment(X)`): the environment that `pluvian.json` gives the root,
    * else the value of the `environment` tag (the key in any letter case, also
-   * through a reference or a `merge`) among the provider's `default_tags` and
+   * through a reference or a `merge`) among the provider's `default_tags` (an Auto
+   * Scaling group has none of them) and
    * the tags of the resource, which replace those. The text is as written
    * (`Prod`): the evaluator reads the name. `unresolved` where the tag is
    * there with a value that is not known, and where the tags of the resource

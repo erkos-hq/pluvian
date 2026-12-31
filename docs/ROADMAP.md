@@ -3259,6 +3259,27 @@ How to read them on `main`:
     the region of that block: mostly a false violation, and a rule for one
     environment can leave out a resource that has only the tag of the
     provider in the right letter case. Fix: read `required_providers`.
+- ✅ **An Auto Scaling group had the default tags, and not its own** — DONE
+  (2.13.0; `tagsInBlocks`, `normalize.ts`). A **silent false pass**
+  (pre-existing), and a false violation. The AWS provider gives its
+  `default_tags` to all types with tags but `aws_autoscaling_group`, and pluvian
+  gave them to that one too. And it did not read the `tag { key = …, value = … }`
+  blocks, in which such a group writes its tags. So `mustHaveTags` passed for a
+  tag that only the provider block has, and reported one that the group writes.
+  The environment was the one of the provider block. The blocks are read now, those
+  of a `dynamic "tag"` too: its `for_each` as any map of tags where the key is
+  `tag.key`. What is left:
+  - **`data.aws_default_tags.x.tags` is not known** — OPEN, precision. With it as
+    the `for_each` a group takes the default tags all the same. Fix: read it as the
+    tags of its provider configuration.
+  - **`tag.value["key"]` in a `dynamic` block is not known** — OPEN, precision for
+    tags. `tag.value.key` is read. See "A `dynamic` block's custom `iterator`, or a
+    part of its element, is not read", above.
+  - **The tags of an `aws_autoscaling_group_tag` do not count for its group** —
+    OPEN, LOW, a false violation (pre-existing), where the group is in the project
+    too. Fix: follow `autoscaling_group_name`.
+  - **The list `tags`, which the provider took up to version 4, is not read** —
+    OPEN, INFO, precision.
 - ✅ **A key that the type of a variable does not name was kept** — DONE
   (2.13.0; `withoutUnnamed`, `object-type.ts`). A **silent false pass**
   (pre-existing): Terraform drops what an object has and its type does not

@@ -186,6 +186,8 @@ Accepts your own enum (a closed org taxonomy). `merge()` tag maps resolve; an un
 
 The `default_tags` of the resource's AWS provider block are tags of the resource too, and so are the `default_labels` of a `google` or `google-beta` block (since 2.13.0). Many Google resources have no `labels`, such as networks, firewall rules and `google_sql_database_instance`, and get none from the provider. pluvian does not know which, so a label that the provider block has counts there too. Name the resource types that have labels in such a rule.
 
+An Auto Scaling group (`aws_autoscaling_group`) is the exception among the AWS types: the provider gives it none of the `default_tags`. Since 2.13.0 its tags are those of its `tag` blocks, also of a `dynamic "tag"` block, as in `for_each = local.common_tags` with `key = tag.key`. A tag that only the provider block has is missing on the group. A group can take those tags with `for_each = data.aws_default_tags.current.tags` in a `dynamic "tag"` block. pluvian does not read that data source, so a tag that no other block writes is could-not-evaluate then. Before 2.13.0 the default tags counted for each group, and the `tag` blocks were not read.
+
 ### Lists
 
 | Method                              | Fires when                                               |

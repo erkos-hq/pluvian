@@ -21,6 +21,8 @@ A rule scoped to `Production` fires **only** on resources whose environment reso
 
    Since 2.13.0 a resource has only the default tags of its own provider block: with `provider = aws.west`, those of the block with `alias = "west"`. The `default_labels` of a `google` or `google-beta` block count in the same way, and what this page says of `default_tags` holds for them too.
 
+   An Auto Scaling group has none of those `default_tags`: the AWS provider leaves it out. Its environment is the one that its `tag` blocks say, with `key = "environment"`, since 2.13.0. Where two of its blocks write that tag, or one that pluvian does not know can write it, the environment is not known: blocks have no order.
+
    A resource takes its environment from the default tags of its provider block also where its type has no tags or labels, such as `google_project_iam_member`, `google_compute_firewall` or `aws_security_group_rule`. So with `environment = "development"` in the provider block, a rule for production leaves such a resource out.
 
 2. **A root-folder mapping** in `pluvian.json`, for a repo laid out as `env/prod`, `env/dev`. It sets the environment for every resource of that root, also over a tag, so no tag is needed:

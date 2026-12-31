@@ -149,7 +149,7 @@ const GIVEN = /(?<!\$)\$\{|(?<!%)%\{/
 export const GIVEN_BY_CALL =
   'the call of this module gives a value that pluvian does not know'
 
-const NOT_WORKED_OUT = 'an expression that pluvian does not work out'
+export const NOT_WORKED_OUT = 'an expression that pluvian does not work out'
 
 function sayReference(ref: Reference, scope: Scope, own: boolean): string {
   const { root, key, name } = ref
