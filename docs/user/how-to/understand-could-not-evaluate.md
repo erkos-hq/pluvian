@@ -76,7 +76,8 @@ That tells you: _the `require-org-tags` rule couldn't decide on `aws_s3_bucket.d
 | `an expression that pluvian does not work out, with var.x`         | The value is a function, a condition or a text with more than one part. The names are references in it, three at most.                                                                                           |
 | `two blocks of this provider configuration write default tags`     | Two `provider` blocks with the same name and alias have `default_tags` (or `default_labels`: then the line says `labels`). Terraform refuses that, unless one of them is in an override file. Write them in one block. |
 | `a dynamic block makes the default tags of this provider configuration` | pluvian does not read a `dynamic "default_tags"` block. Write `default_tags` itself. |
-| `a key that pluvian does not work out`                             | A map of tags or a `merge` of them has a key that is an expression, such as `"${var.x}" = "y"`. So pluvian does not know which tags there are.                                                                                    |
+| ``two `tag` blocks write the tag`` | Two `tag` blocks of an Auto Scaling group have the key `environment`. Blocks have no order, so pluvian does not choose one. Write one of them. |
+| `a key that pluvian does not work out`                             | A map of tags, a `merge` of them or a `tag` block has a key that is an expression, such as `"${var.x}" = "y"`. So pluvian does not know which tags there are.                                                                                    |
 
 If it ends with `(through local.y)`, the resource names `local.y`, and the rest is about what that local stands for.
 

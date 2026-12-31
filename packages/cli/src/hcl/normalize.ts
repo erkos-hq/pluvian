@@ -99,6 +99,7 @@ import { firstNameIn, RESOURCE } from './resources-named'
 import { INSTANCES, shownIn, type Shown } from './shown'
 import {
   GIVEN_BY_CALL,
+  NOT_WORKED_OUT,
   joinReasons,
   MAX_TEXT,
   NAMES,
@@ -136,16 +137,19 @@ export interface Hcl2JsonRoot {
 export type Scope = Map<string, unknown>
 
 /**
- * What the default tags of a provider configuration give a resource: AWS and
+ * The tags that a resource has beside the map of tags that it writes (`tagsGivenTo`).
+ * Mostly they are the default tags of its provider configuration: AWS and
  * Azure write a block, `default_tags { tags = … }`, and Google an argument,
  * `default_labels = …`. They are worked out where the provider block is, with
- * the names of its folder: a module can have another value for such a name.
+ * the names of its folder: a module can have another value for such a name. An Auto
+ * Scaling group has the tags of its `tag` blocks instead.
  */
-export interface ProviderTags {
+export interface GivenTags {
   readonly keys: TagKeys
   /** Why there may be more keys than those that are known. */
   readonly because?: string
-  /** What they say of the environment: each value is a `WorkedOut`. */
+  /** What they say of the environment. Each value of a default tag is a `WorkedOut`; one
+   *  of a `tag` block can be as written, with the names of the resource's folder. */
   readonly environment: TagsRead
 }
 
@@ -157,7 +161,7 @@ export interface ProviderTags {
  * has the block and the caller's block of that name gives some
  * (`configurationsIn`).
  */
-export type ProviderDefaults = ReadonlyMap<string, ProviderTags>
+export type ProviderDefaults = ReadonlyMap<string, GivenTags>
 
 /**
  * The region of each provider configuration of a directory, by the name that
@@ -1129,8 +1133,8 @@ export function buildScope(roots: readonly Hcl2JsonRoot[]): Scope {
   return scope
 }
 
-/** Default tags that are there, and of which nothing is known. */
-const notReadTags = (because: string): ProviderTags => ({
+/** Tags of which nothing is known. */
+const notReadTags = (because: string): GivenTags => ({
   keys: NO_KEY_KNOWN,
   because,
   environment: { ...UNREAD, whyUnread: because },
@@ -1160,7 +1164,7 @@ function mapsWritten(block: Record<string, unknown>): readonly unknown[] {
 }
 
 /** What a map of default tags gives, with the names of its provider block. */
-function tagsGiven(map: unknown, scope: Scope): ProviderTags {
+function tagsGiven(map: unknown, scope: Scope): GivenTags {
   if (map === MADE_BY_DYNAMIC)
     return notReadTags(
       'a dynamic block makes the default tags of this provider configuration',
@@ -1217,8 +1221,9 @@ function* providerBlocks(
 }
 
 /**
- * What a map of default tags says of the environment. The value of a tag is
- * worked out here, with the names of the provider block (`WorkedOut`).
+ * What a map of default tags says of the environment, or the map that a
+ * `dynamic "tag"` block goes over. The value of a tag is worked out here, with the
+ * names of the folder that the map is in (`WorkedOut`).
  * `because`: why the keys of the map are not all known, for a part that is not
  * read and says no reason itself.
  */
@@ -2615,22 +2620,162 @@ function tagsWritten(
 }
 
 /**
- * Tags: those that the resource has itself (`tagsWritten`), and the default
- * tags of its provider configuration (`pd`). They are all known only where
- * they are in both. Where not, the set is PARTIAL (known-present keys, may be
- * more), or unresolved: a reference, or another expression, of which nothing is
- * known. A tag of the resource replaces the same one of the provider, which does
- * not matter here: only the keys are looked at.
+ * The types that write their tags in blocks, `tag { key = …, value = … }`. They have
+ * none of the default tags of the provider (its documentation, `default_tags`).
+ */
+const TAGS_IN_BLOCKS: ReadonlySet<string> = new Set(['aws_autoscaling_group'])
+
+/** The tags of a resource beside the map of tags that it writes: those of its `tag`
+ *  blocks, or the default tags of its provider configuration. */
+const tagsGivenTo = (
+  type: string,
+  block: Record<string, unknown> | undefined,
+  scope: Scope,
+  pd: ProviderDefaults | undefined,
+): GivenTags =>
+  TAGS_IN_BLOCKS.has(type)
+    ? tagsInBlocks(asObject(block), scope)
+    : (givenBy(pd, type, block) ?? NO_DEFAULT_TAGS)
+
+/** The tags that the `tag` blocks of a resource make, also in `dynamic` ones. */
+function tagsInBlocks(block: Record<string, unknown>, scope: Scope): GivenTags {
+  const dynamic = asObject(block.dynamic).tag
+  // One limit for all `dynamic` blocks of the group (`MOST_ADDED`).
+  const out = { added: 0 }
+  const blocks = [
+    ...(Array.isArray(block.tag) ? block.tag : []).map((written) =>
+      tagOfBlock(asObject(written), scope),
+    ),
+    ...(Array.isArray(dynamic) ? dynamic : []).flatMap((written) =>
+      tagsOfDynamic(asObject(written), scope, out),
+    ),
+  ]
+  const because = joinReasons(blocks.map((b) => b.because))
+  return {
+    keys: joinKeys(blocks.map((b) => b.keys)),
+    ...(because !== undefined && { because }),
+    environment: blocks.map((b) => b.environment).reduce(beside, NO_TAGS),
+  }
+}
+
+/** The tag of one block. `maybe`: why it is not known whether the block is there. A
+ *  text that the call of the module gave has the caller's names, and is not read. */
+function tagOfBlock(
+  { key: written, value: held }: Record<string, unknown>,
+  scope: Scope,
+  maybe?: string,
+): GivenTags {
+  const read: NormalizedValue = isGivenContent(written, scope)
+    ? { kind: 'unresolved', expr: String(written), because: GIVEN_BY_CALL }
+    : scopingValueOf(written, scope)
+  const value = isGivenContent(held, scope) ? CALLERS_VALUE : held
+  const text = read.kind === 'literal' ? String(read.value) : String(written)
+  // A directive (`%{ if … }`) is not worked out: the text has it as it is written.
+  const template = templateKeyPrefix(text)
+  const key = read.kind === 'literal' && template === null ? text : undefined
+  if (key !== undefined && maybe === undefined)
+    return {
+      keys: writtenKeys([key], []),
+      environment: namedIn([[key, value]]),
+    }
+  const because =
+    maybe ??
+    (read.kind === 'unresolved' ? read.because : undefined) ??
+    KEY_NOT_KNOWN
+  const start = key ?? template ?? ''
+  const isEnvironment =
+    key === undefined ? canNameEnvironment(start) : ENVIRONMENT_KEY.test(key)
+  return {
+    keys: writtenKeys([], [start]),
+    because,
+    environment: isEnvironment ? { ...UNREAD, whyUnread: because } : NO_TAGS,
+  }
+}
+
+/**
+ * The tags that a `dynamic "tag"` block makes. Mostly it goes over a map of tags, and
+ * the key of the tag is that of the map: then the map is read as any map of tags. Else
+ * there is a block for each element, as for the attributes (`expandDynamicInto`).
+ */
+function tagsOfDynamic(
+  dynamic: Record<string, unknown>,
+  scope: Scope,
+  out: Pick<Extracted, 'added'>,
+): readonly GivenTags[] {
+  const { for_each: map, content, iterator } = dynamic
+  const name = String(iterator ?? 'tag').replace(/^\$\{|\}$/g, '')
+  const contents = (Array.isArray(content) ? content : []).map(asObject)
+  const own = elementsIn(map, scope)
+  const gives = own ? undefined : givesSome(map, scope)
+  if (gives?.some === false) return []
+  const [{ key, value } = {}] = contents
+  if (key === `\${${name}.key}`) {
+    const written = tagsWritten(map, scope)
+    const environment = environmentGiven(map, scope, written.because)
+    if (value === `\${${name}.value}`) return [{ ...written, environment }]
+    const made = { ...written, environment: withoutValue(environment) }
+    // The value of a variable can leave out an `optional(…)` attribute. Terraform goes
+    // over it too, with `null`, so a block that writes something else than `tag.value`
+    // makes a tag of it. Whether one is left out is not looked at.
+    return mayHaveDefaults(map, scope)
+      ? [made, notReadTags(NOT_WORKED_OUT)]
+      : [made]
+  }
+  // `each`, `var` or `local`: in the block it hides what has that name outside. In
+  // JSON a name can have spaces or a comment beside it.
+  const hides = scope.has(`${name}.key`) || scope.has(`${name}.value`)
+  if (hides || !/^[\w-]+$/.test(name)) return [notReadTags(NOT_WORKED_OUT)]
+  const given = own
+    ? { from: map, elementsOf: elementsIn }
+    : gives && { from: gives.from, elementsOf: chosenElements }
+  const made = given && eachElement(contents, name, given, scope, out)
+  if (made) return made.map((b) => tagOfBlock(b.content, b.scope))
+  const maybe = gives ? undefined : (whyUnknown(map, scope) ?? KEY_NOT_KNOWN)
+  return contents.map((written) => tagOfBlock(written, scope, maybe))
+}
+
+/** A reading of which the value of the tag is made from that in the map. */
+function withoutValue(read: TagsRead): TagsRead {
+  const raw = new NotRead(NOT_WORKED_OUT)
+  return {
+    ...read,
+    exact: read.exact && { ...read.exact, raw },
+    other: read.other && { ...read.other, raw },
+  }
+}
+
+/**
+ * Two readings that have no order, as blocks have none: a part that is not read can
+ * have any tag in place of the other's, and of a tag that both write none counts.
+ */
+function beside(one: TagsRead, two: TagsRead): TagsRead {
+  const read = then(one, two)
+  const raw = TWO_BLOCKS
+  if (one.exact && two.exact) return { ...read, exact: { raw, open: false } }
+  const exact = one.exact ? read.exact : then(two, one).exact
+  // Whether a part that is not read can replace this one does not matter: it can have
+  // the key `environment` itself, which counts then.
+  const other =
+    read.other && one.other && two.other ? { ...read.other, raw } : read.other
+  return { ...read, exact, other }
+}
+
+/**
+ * Tags: those that the resource has itself (`tagsWritten`), and those that it is
+ * `given` (`tagsGivenTo`). They are all known only where they are in both. Where
+ * not, the set is PARTIAL (known-present keys, may be more), or unresolved: a
+ * reference, or another expression, of which nothing is known. A tag of the resource
+ * replaces the same one of the provider, which does not matter here: only the keys
+ * are looked at.
  */
 function tagsOf(
   type: string,
   block: Record<string, unknown> | undefined,
   scope: Scope,
-  pd?: ProviderDefaults,
+  given: GivenTags,
 ): TagsInfo {
   const raw = block?.[tagField(type)]
   const own = tagsWritten(raw, scope)
-  const given = givenBy(pd, type, block) ?? NO_DEFAULT_TAGS
   const { keys, complete, unknownPrefixes } = joinKeys([given.keys, own.keys])
   if (complete) return { kind: 'resolved', keys }
   const because = joinReasons([own.because, given.because])
@@ -2749,6 +2894,7 @@ class NotRead {
 }
 const NOT_READ = new NotRead()
 const WRITTEN_TWICE = new NotRead('a map writes the tag twice')
+const TWO_BLOCKS = new NotRead('two `tag` blocks write the tag')
 const CALLERS_VALUE = new NotRead(GIVEN_BY_CALL)
 
 /** The value of a tag that is worked out already, where its map is written. */
@@ -2795,7 +2941,7 @@ const NO_TAGS: TagsRead = {
 const UNREAD: TagsRead = { ...NO_TAGS, unread: true }
 
 /** What a block without default tags gives. */
-const NO_DEFAULT_TAGS: ProviderTags = {
+const NO_DEFAULT_TAGS: GivenTags = {
   keys: NO_KEYS,
   environment: NO_TAGS,
 }
@@ -3293,10 +3439,11 @@ function tagsRead(raw: unknown, scope: Scope): TagsRead {
 
 /**
  * What says which environment a resource is in (for rule scoping), if
- * anything does: the `environment` tag of the resource. Its tags are those of
- * the provider (`default_tags`/`default_labels`) and then its own, which can
- * be a map, a reference to one, or a `merge` of such: a tag of the resource
- * replaces the same key of the provider, as a later map of a `merge` does.
+ * anything does: the `environment` tag of the resource. Its tags are those that it is
+ * `given` (`tagsGivenTo`: the default tags of its provider block, or those of its
+ * `tag` blocks) and then those of its own map, which can be written, a reference to
+ * one, or a `merge` of such: a tag of the resource replaces the same key of the
+ * provider, as a later map of a `merge` does.
  * The key can be in another letter case (`Environment`), and the key
  * `environment` itself counts where both are there (`environmentSaid`).
  * `environmentOverride` (a root's declared environment) is applied by the
@@ -3309,11 +3456,10 @@ function environmentOf(
   type: string,
   block: Record<string, unknown> | undefined,
   scope: Scope,
-  pd?: ProviderDefaults,
+  given: GivenTags,
 ): NormalizedValue | undefined {
   const raw = block?.[tagField(type)]
   const own = tagsRead(raw, scope)
-  const given = givenBy(pd, type, block) ?? NO_DEFAULT_TAGS
   const said = environmentSaid(then(given.environment, own))
   if (said.kind === 'value')
     return said.raw instanceof WorkedOut
@@ -3517,7 +3663,7 @@ function eachElement(
   iterator: string,
   { from, elementsOf }: { from: unknown; elementsOf: typeof elementsIn },
   scope: Scope,
-  out: Extracted,
+  out: Pick<Extracted, 'added'>,
 ): readonly MadeBlock[] | undefined {
   const found = elementsOf(from, scope)
   if (!found) return undefined
@@ -5319,6 +5465,7 @@ function normalizeOne(
 ): NormalizedResource {
   const extracted = extractAttrs(type, block, scope)
   const grants = block && grantsOf(type, block, scope, gcpPolicies)
+  const given = tagsGivenTo(type, block, scope, pd)
   // The scope to read the block in once more, as it is written in the files.
   const inFiles =
     withoutFiles(scope) ?? (extracted.leftSome ? scope : undefined)
@@ -5336,7 +5483,7 @@ function normalizeOne(
         ? naclIngress(type, block, scope, 'deny')
         : undefined,
     egress: withPorts(egressFor(type, block, scope)),
-    tags: tagsOf(type, block, scope, pd),
+    tags: tagsOf(type, block, scope, given),
     attributes: extracted.attributes,
     lists: extracted.lists,
     ...(grants && {
@@ -5377,7 +5524,7 @@ function normalizeOne(
     environment:
       environmentOverride !== undefined
         ? { kind: 'literal', value: environmentOverride }
-        : environmentOf(type, block, scope, pd),
+        : environmentOf(type, block, scope, given),
   }
 }
 
